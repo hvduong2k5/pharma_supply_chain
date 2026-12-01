@@ -1,0 +1,100 @@
+Pharma Supply Chain,Chuỗi cung ứng dược phẩm
+Pharma Overview,Tổng quan dược phẩm
+Prescription,Đơn thuốc
+Prescription Item,Dòng thuốc kê đơn
+Drug Recall,Thu hồi lô thuốc
+Drug Recall Batch,Lô thuốc thu hồi
+Pharma Batch Release,Duyệt nhả lô
+Pharmacy Settings,Cấu hình dược phẩm
+Pharma Batch Balance,Tồn kho theo lô dược
+Reason and Source,Lý do và nguồn thông tin
+Affected Batches,Các lô bị ảnh hưởng
+Approved By,Người phê duyệt
+Quarantine Warehouse,Kho cách ly
+Sales Warehouse,Kho bán hàng
+Expiry Alert Days,Số ngày cảnh báo cận hạn
+Inspection Result,Kết quả kiểm nhận
+Release Quantity in Stock UOM,Số lượng nhả theo đơn vị tồn kho
+Material Transfer,Điều chuyển kho
+Prescription Date,Ngày kê đơn
+Patient Name,Tên bệnh nhân
+Prescriber Name,Tên người kê đơn
+Prescription Attachment,Tệp đính kèm đơn thuốc
+Verified By,Người xác minh
+Verified On,Thời điểm xác minh
+Verified Prescription,Đơn thuốc đã xác minh
+Sales Invoice,Hóa đơn bán hàng
+Purchase Invoice,Hóa đơn mua hàng
+Purchase Order,Đơn đặt mua
+Purchase Receipt,Phiếu nhập hàng
+Stock Entry,Chứng từ kho
+Stock Ledger,Sổ kho
+Batch-Wise Balance History,Lịch sử tồn kho theo lô
+Item,Mặt hàng
+Items,Danh sách mặt hàng
+Batch,Lô
+Warehouse,Kho
+Quantity,Số lượng
+UOM,Đơn vị tính
+Instructions,Hướng dẫn
+Series,Mẫu đánh số
+Status,Trạng thái
+Active Ingredient,Hoạt chất
+Strength,Hàm lượng
+Dosage Form,Dạng bào chế
+Registration Number,Số đăng ký
+Storage Condition,Điều kiện bảo quản
+Manufacturer,Nhà sản xuất
+Pharma Quality Status,Trạng thái chất lượng lô
+Quality Status,Trạng thái chất lượng
+Expiry Date,Hạn dùng
+Stock Qty,Số lượng tồn
+Near expiry only,Chỉ hiện lô cận hạn
+Draft,Bản nháp
+Pending Verification,Chờ xác minh
+Verified,Đã xác minh
+Rejected,Đã từ chối
+Dispensed,Đã cấp thuốc
+Quarantine,Cách ly
+Released,Đã duyệt nhả
+Hold,Tạm giữ
+Recalled,Đã thu hồi
+Tablet,Viên nén
+Capsule,Viên nang
+Syrup,Siro
+Injection,Thuốc tiêm
+Cream,Kem
+Ointment,Thuốc mỡ
+Drops,Thuốc nhỏ
+Other,Khác
+Ambient,Nhiệt độ thường
+Cool (15-25 C),Mát (15–25 °C)
+Refrigerated (2-8 C),Bảo quản lạnh (2–8 °C)
+Frozen,Đông lạnh
+Protect from Light,Tránh ánh sáng
+Quantity must be greater than zero,Số lượng phải lớn hơn 0
+Prescription attachment must be private,Tệp đính kèm đơn thuốc phải ở chế độ riêng tư
+Private prescription file not found,Không tìm thấy tệp đơn thuốc riêng tư
+Only an authorized verifier may verify a prescription,Chỉ người có quyền mới được xác minh đơn thuốc
+Verification and Sales Invoice are required before dispensing,Cần xác minh đơn và liên kết hóa đơn bán hàng trước khi cấp thuốc
+Sales Invoice must be submitted,Hóa đơn bán hàng phải được xác nhận
+Sales from quarantine are blocked,Không được bán hàng từ kho cách ly
+Receive returned stock in the quarantine warehouse,Chọn kho cách ly để nhận hàng trả
+Select an available verified prescription,Chọn đơn thuốc đã xác minh và chưa cấp thuốc
+"Invoice items, units and quantities must match the verified prescription.","Mặt hàng, đơn vị tính và số lượng trên hóa đơn phải khớp với đơn thuốc đã xác minh."
+Select a stock-updating sale,Chọn hóa đơn bán hàng có cập nhật tồn kho
+Select a stock-updating sale.,Chọn hóa đơn bán hàng có cập nhật tồn kho.
+Sales from quarantine are blocked.,Không được bán hàng từ kho cách ly.
+Receive returned stock in the quarantine warehouse.,Chọn kho cách ly để nhận hàng trả.
+Select an available verified prescription.,Chọn đơn thuốc đã xác minh và chưa cấp thuốc.
+Configure Pharmacy Settings first.,Hãy cấu hình dược phẩm trước.
+This batch or quantity is not eligible for release.,Lô hoặc số lượng này không đủ điều kiện nhả.
+Expired batch.,Lô đã hết hạn.
+Submit a Batch Release or Drug Recall to change this status.,Xác nhận chứng từ duyệt nhả hoặc thu hồi để thay đổi trạng thái.
+Use Pharma Batch Release to move stock out of quarantine.,Dùng chứng từ duyệt nhả để chuyển hàng ra khỏi kho cách ly.
+Batch must belong to the selected item.,Lô phải thuộc mặt hàng đã chọn.
+Review near-expiry stock,Rà soát tồn kho cận hạn
+Batch {0} does not exist,Không tìm thấy lô {0}
+Batch {0} is disabled and cannot be sold,Lô {0} đã bị vô hiệu hóa và không được bán
+Batch {0} is not released for sale (status: {1}),Lô {0} chưa được phép bán (trạng thái: {1})
+Batch {0} is expired and cannot be sold,Lô {0} đã hết hạn và không được bán

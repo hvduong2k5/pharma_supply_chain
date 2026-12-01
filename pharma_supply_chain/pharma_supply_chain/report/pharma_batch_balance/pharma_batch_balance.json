@@ -1,0 +1,23 @@
+{
+ "doctype": "Report",
+ "name": "Pharma Batch Balance",
+ "report_name": "Pharma Batch Balance",
+ "ref_doctype": "Batch",
+ "module": "Pharma Supply Chain",
+ "report_type": "Script Report",
+ "is_standard": "Yes",
+ "roles": [
+  {
+   "role": "Stock User"
+  },
+  {
+   "role": "Stock Manager"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Pharma Pharmacist"
+  }
+ ]
+}

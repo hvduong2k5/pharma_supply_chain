@@ -1,0 +1,91 @@
+{
+ "doctype": "Workspace",
+ "name": "Pharma Overview",
+ "title": "Pharma Overview",
+ "label": "Pharma Overview",
+ "type": "Workspace",
+ "app": "pharma_supply_chain",
+ "module": "Pharma Supply Chain",
+ "public": 1,
+ "standard": 1,
+ "icon": "medicine",
+ "roles": [],
+ "shortcuts": [
+  {
+   "label": "Prescription",
+   "type": "DocType",
+   "link_to": "Prescription"
+  },
+  {
+   "label": "Item",
+   "type": "DocType",
+   "link_to": "Item"
+  },
+  {
+   "label": "Warehouse",
+   "type": "DocType",
+   "link_to": "Warehouse"
+  },
+  {
+   "label": "Batch",
+   "type": "DocType",
+   "link_to": "Batch"
+  },
+  {
+   "label": "Purchase Order",
+   "type": "DocType",
+   "link_to": "Purchase Order"
+  },
+  {
+   "label": "Purchase Receipt",
+   "type": "DocType",
+   "link_to": "Purchase Receipt"
+  },
+  {
+   "label": "Purchase Invoice",
+   "type": "DocType",
+   "link_to": "Purchase Invoice"
+  },
+  {
+   "label": "Pharma Batch Release",
+   "type": "DocType",
+   "link_to": "Pharma Batch Release"
+  },
+  {
+   "label": "Stock Entry",
+   "type": "DocType",
+   "link_to": "Stock Entry"
+  },
+  {
+   "label": "Sales Invoice",
+   "type": "DocType",
+   "link_to": "Sales Invoice"
+  },
+  {
+   "label": "Drug Recall",
+   "type": "DocType",
+   "link_to": "Drug Recall"
+  },
+  {
+   "label": "Pharmacy Settings",
+   "type": "DocType",
+   "link_to": "Pharmacy Settings"
+  },
+  {
+   "label": "Pharma Batch Balance",
+   "type": "Report",
+   "link_to": "Pharma Batch Balance"
+  },
+  {
+   "label": "Stock Ledger",
+   "type": "Report",
+   "link_to": "Stock Ledger"
+  },
+  {
+   "label": "Batch-Wise Balance History",
+   "type": "Report",
+   "link_to": "Batch-Wise Balance History"
+  }
+ ],
+ "content": "[{\"id\":\"pharma0\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Prescription\",\"col\":4}},{\"id\":\"pharma1\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Item\",\"col\":4}},{\"id\":\"pharma2\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Warehouse\",\"col\":4}},{\"id\":\"pharma3\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Batch\",\"col\":4}},{\"id\":\"pharma4\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Purchase Order\",\"col\":4}},{\"id\":\"pharma5\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Purchase Receipt\",\"col\":4}},{\"id\":\"pharma6\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Purchase Invoice\",\"col\":4}},{\"id\":\"pharma7\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Pharma Batch Release\",\"col\":4}},{\"id\":\"pharma8\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Stock Entry\",\"col\":4}},{\"id\":\"pharma9\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Sales Invoice\",\"col\":4}},{\"id\":\"pharma10\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Drug Recall\",\"col\":4}},{\"id\":\"pharma11\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Pharmacy Settings\",\"col\":4}},{\"id\":\"pharma12\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Pharma Batch Balance\",\"col\":4}},{\"id\":\"pharma13\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Stock Ledger\",\"col\":4}},{\"id\":\"pharma14\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Batch-Wise Balance History\",\"col\":4}}]"
+}

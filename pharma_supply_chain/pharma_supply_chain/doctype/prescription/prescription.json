@@ -1,0 +1,21 @@
+{
+ "doctype": "DocType",
+ "name": "Prescription",
+ "module": "Pharma Supply Chain",
+ "autoname": "naming_series:",
+ "field_order": ["naming_series", "prescription_date", "patient_name", "prescriber_name", "attachment", "status", "verified_by", "verified_on", "sales_invoice", "items"],
+ "fields": [
+  {"fieldname":"naming_series", "fieldtype":"Select", "label":"Series", "options":"RX-.YYYY.-.#####", "reqd":1},
+  {"fieldname":"prescription_date", "fieldtype":"Date", "label":"Prescription Date", "default":"Today", "reqd":1, "in_list_view":1},
+  {"fieldname":"patient_name", "fieldtype":"Data", "label":"Patient Name", "reqd":1, "in_list_view":1},
+  {"fieldname":"prescriber_name", "fieldtype":"Data", "label":"Prescriber Name"},
+  {"fieldname":"attachment", "fieldtype":"Attach", "label":"Prescription Attachment"},
+  {"fieldname":"status", "fieldtype":"Select", "label":"Status", "options":"Draft\nPending Verification\nVerified\nRejected\nDispensed", "default":"Draft", "reqd":1, "in_list_view":1},
+  {"fieldname":"verified_by", "fieldtype":"Link", "label":"Verified By", "options":"User", "read_only":1},
+  {"fieldname":"verified_on", "fieldtype":"Datetime", "label":"Verified On", "read_only":1},
+  {"fieldname":"sales_invoice", "fieldtype":"Link", "label":"Sales Invoice", "options":"Sales Invoice"},
+  {"fieldname":"items", "fieldtype":"Table", "label":"Items", "options":"Prescription Item", "reqd":1}
+ ],
+ "permissions": [{"role":"System Manager", "read":1, "write":1, "create":1, "delete":1, "report":1, "export":1, "print":1}],
+ "sort_field":"modified", "sort_order":"DESC", "track_changes":1
+}

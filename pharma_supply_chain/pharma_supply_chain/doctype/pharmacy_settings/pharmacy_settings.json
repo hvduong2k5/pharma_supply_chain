@@ -1,0 +1,46 @@
+{
+ "doctype": "DocType",
+ "name": "Pharmacy Settings",
+ "module": "Pharma Supply Chain",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "quarantine_warehouse",
+   "label": "Quarantine Warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sales_warehouse",
+   "label": "Sales Warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "expiry_alert_days",
+   "label": "Expiry Alert Days",
+   "fieldtype": "Int",
+   "reqd": 1,
+   "in_list_view": 1,
+   "default": "90"
+  }
+ ],
+ "field_order": [
+  "quarantine_warehouse",
+  "sales_warehouse",
+  "expiry_alert_days"
+ ],
+ "track_changes": 1,
+ "issingle": 1
+}

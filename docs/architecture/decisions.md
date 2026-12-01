@@ -1,0 +1,54 @@
+# Architecture Decisions
+
+## Status legend
+
+- **Observed**: confirmed from the current workspace.
+- **Approved**: authorized target architecture; implementation remains subject to the stated safeguards.
+
+## Decision record ? 2026-12-01
+
+The architecture decisions below are approved. No schema, fixture, migration, DocType, database, site or Bench creation has occurred as part of this decision record.
+
+The existing PostgreSQL site `site-pharma.localhost`, its data, and the existing Bench must be preserved. They must not be deleted, migrated, overwritten, reinstalled or otherwise modified automatically.
+
+## ADR-001 ? Target platform
+
+- **Status:** Approved
+- **Observed:** The current Bench is Frappe/ERPNext `version-16`; Frappe is `16.52.0` and ERPNext source is `16.51.1`. The existing site does not have ERPNext installed.
+- **Decision:** Use the existing Frappe v16 and ERPNext `version-16` baseline. Do not upgrade or change versions during demo implementation.
+- **Pinned commits:** Frappe `4515014c87ece6cb20ee91d2cfb121c5cbd1ff4a`; ERPNext `5af6561f5aa48104559692fb4fd82f2580e8d338`.
+
+## ADR-002 ? Database and target site
+
+- **Status:** Approved with conditions
+- **Observed:** `site-pharma.localhost` uses PostgreSQL. The plan recommends MariaDB unless a PostgreSQL spike has passed. No such spike evidence is present, and ERPNext is not installed on this site.
+- **Decision:** Use MariaDB 11.8 for a new ERPNext v16 demo site named `pharma.localhost`, with Frappe, ERPNext and `pharma_supply_chain` installed.
+- **Conditions:** Do not implement ERPNext v16 on PostgreSQL. First verify that mixed MariaDB/PostgreSQL sites are supported in one Bench. If that is not verified, create an isolated MariaDB-based Bench/Compose stack for this demo. The existing PostgreSQL site is out of scope for any automated change.
+
+## ADR-003 ? ERPNext application dependency
+
+- **Status:** Approved
+- **Observed:** The custom app is installed without ERPNext and does not set `required_apps`.
+- **Decision:** Declare `required_apps = ["erpnext"]` in `pharma_supply_chain/hooks.py`. Reuse standard ERPNext DocTypes and transactions wherever possible. Do not modify Frappe or ERPNext core.
+
+## ADR-004 ? Standard sales flow
+
+- **Status:** Approved
+- **Decision:** Use Sales Invoice with Update Stock as the sole primary demo selling flow. It must support Item, Warehouse and Batch selection, and tests must verify stock and accounting effects after submission.
+- **Excluded:** POS Closing Entry and advanced POS features.
+
+## ADR-005 ? Quarantine and expiry alert defaults
+
+- **Status:** Approved with conditions
+- **Decision:** Create a dedicated Quarantine Warehouse. Release is permitted only after workflow approval and a Stock Entry Material Transfer. Pharmacy Settings will have a configurable expiry-alert threshold with default 90 days.
+- **Required implementation controls:** Server-side validation must prevent sale of expired, quarantined or recalled batches; automated tests must prove each restriction.
+
+## Non-decisions / explicit exclusions
+
+OCR, LLM, medication-interaction automation, e-invoice, external government/payment integrations, customer portal, and production HA/DR are out of scope for this demo.
+
+## Implementation gate
+
+Before creating the target Bench/site, report system dependencies, MariaDB availability/version, port conflicts, disk space, exact commands and their expected changes. Do not create DocTypes, fixtures or migrations until the isolated target Bench and `pharma.localhost` are verified.
+
+Each implementation phase must report exact versions, commits, database engine, site name and test results. A feature is not complete until its test evidence is recorded.

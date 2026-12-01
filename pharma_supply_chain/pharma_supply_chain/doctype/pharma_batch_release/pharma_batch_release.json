@@ -1,0 +1,63 @@
+{
+ "doctype": "DocType",
+ "name": "Pharma Batch Release",
+ "module": "Pharma Supply Chain",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 1,
+   "write": 1,
+   "submit": 1,
+   "report": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1,
+   "create": 1,
+   "write": 1,
+   "submit": 1,
+   "report": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "batch_no",
+   "label": "Batch",
+   "fieldtype": "Link",
+   "options": "Batch",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "inspection_notes",
+   "label": "Inspection Result",
+   "fieldtype": "Small Text",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "qty",
+   "label": "Release Quantity in Stock UOM",
+   "fieldtype": "Float",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "transfer",
+   "label": "Material Transfer",
+   "fieldtype": "Link",
+   "options": "Stock Entry",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "batch_no",
+  "inspection_notes",
+  "qty",
+  "transfer"
+ ],
+ "track_changes": 1,
+ "is_submittable": 1,
+ "autoname": "format:REL-{#####}"
+}

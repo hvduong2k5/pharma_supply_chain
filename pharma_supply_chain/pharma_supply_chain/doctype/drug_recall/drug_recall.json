@@ -1,0 +1,55 @@
+{
+ "doctype": "DocType",
+ "name": "Drug Recall",
+ "module": "Pharma Supply Chain",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 1,
+   "write": 1,
+   "submit": 1,
+   "report": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1,
+   "create": 1,
+   "write": 1,
+   "submit": 1,
+   "report": 1
+  }
+ ],
+ "fields": [
+  {
+   "fieldname": "reason",
+   "label": "Reason and Source",
+   "fieldtype": "Small Text",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "batches",
+   "label": "Affected Batches",
+   "fieldtype": "Table",
+   "options": "Drug Recall Batch",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "label": "Approved By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "reason",
+  "batches",
+  "approved_by"
+ ],
+ "track_changes": 1,
+ "is_submittable": 1,
+ "autoname": "format:RECALL-{#####}"
+}

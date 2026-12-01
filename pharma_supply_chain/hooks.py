@@ -8,7 +8,27 @@ app_license = "mit"
 # Apps
 # ------------------
 
-# required_apps = []
+required_apps = ["erpnext"]
+add_to_apps_screen = [{
+    "name": app_name,
+    "title": app_title,
+    "logo": "/assets/pharma_supply_chain/pharma.svg",
+    "route": "/desk/pharma-overview",
+    "sequence_id": 2,
+}]
+after_install = "pharma_supply_chain.setup.install_custom_fields"
+after_migrate = "pharma_supply_chain.setup.install_custom_fields"
+
+scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
+doc_events = {
+	"Sales Invoice": {"before_submit": "pharma_supply_chain.quality.invoice",
+		"on_submit": "pharma_supply_chain.dispensing.dispense",
+		"on_cancel": "pharma_supply_chain.dispensing.undo_dispense"},
+	"Batch": {"validate": "pharma_supply_chain.quality.protect_batch"},
+	"Stock Entry": {"before_submit": "pharma_supply_chain.quality.protect_transfer"},
+	"Serial and Batch Bundle": {"validate": "pharma_supply_chain.batch_controls.validate_bundle"},
+}
+
 
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
