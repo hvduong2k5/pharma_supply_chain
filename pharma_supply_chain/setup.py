@@ -1,18 +1,20 @@
 """Reproducible pharmacy customizations on ERPNext standard records."""
 
+import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+from frappe.utils import getdate, today
 
 
 def install_custom_fields():
-	"""Install the approved optional attributes on the standard Item master."""
-	fields = [
+	"""Install approved pharmacy custom fields and default settings idempotently."""
+	item_fields = [
 		{"fieldname": "pharma_active_ingredient", "label": "Active Ingredient", "fieldtype": "Data"},
 		{"fieldname": "pharma_strength", "label": "Strength", "fieldtype": "Data"},
 		{
 			"fieldname": "pharma_dosage_form",
 			"label": "Dosage Form",
 			"fieldtype": "Select",
-			"options": "\nTablet\nCapsule\nSyrup\nInjection\nCream\nOintment\nDrops\nOther",
+			"options": "\nTablet\nCapsule\nSyrup\nInjection\nCream\nOintment\nDrops\nMedical Device\nMedical Supply\nOther",
 		},
 		{"fieldname": "pharma_registration_number", "label": "Registration Number", "fieldtype": "Data"},
 		{
@@ -22,21 +24,263 @@ def install_custom_fields():
 			"options": "\nAmbient\nCool (15-25 C)\nRefrigerated (2-8 C)\nFrozen\nProtect from Light",
 		},
 		{"fieldname": "pharma_manufacturer_name", "label": "Manufacturer", "fieldtype": "Data"},
+		{
+			"fieldname": "pharma_is_prescription_drug",
+			"label": "Prescription Drug (ETC)",
+			"fieldtype": "Check",
+			"default": "0",
+		},
 	]
 	previous = "item_name"
-	for field in fields:
+	for field in item_fields:
 		field["insert_after"] = previous
 		previous = field["fieldname"]
-	batch_fields = [{
-		"fieldname": "pharma_quality_status",
-		"label": "Pharma Quality Status",
-		"fieldtype": "Select",
-		"options": "Quarantine\nReleased\nHold\nRecalled",
-		"default": "Quarantine",
-		"reqd": 1,
-		"insert_after": "expiry_date",
-		"description": "Demo status only; approval workflow and permissions are not yet implemented.",
-	}]
-	invoice_fields = [dict(fieldname="pharma_prescription", label="Verified Prescription",
-		fieldtype="Link", options="Prescription", insert_after="customer", no_copy=1)]
-	create_custom_fields({"Item": fields, "Batch": batch_fields, "Sales Invoice": invoice_fields}, update=True)
+
+	warehouse_fields = [
+		{
+			"fieldname": "pharma_is_restricted_for_sale",
+			"label": "Restricted for Sale",
+			"fieldtype": "Check",
+			"default": "0",
+			"insert_after": "warehouse_type",
+		}
+	]
+
+	batch_fields = [
+		{
+			"fieldname": "pharma_quality_status",
+			"label": "Pharma Quality Status",
+			"fieldtype": "Select",
+			"options": "Quarantine\nReleased\nHold\nRecalled",
+			"default": "Quarantine",
+			"reqd": 1,
+			"insert_after": "expiry_date",
+			"description": "Controlled by Pharma Batch Release, Drug Recall, and Stock Manager Hold actions.",
+		},
+		{
+			"fieldname": "pharma_approved_by",
+			"label": "Approved / Updated By",
+			"fieldtype": "Link",
+			"options": "User",
+			"read_only": 1,
+			"insert_after": "pharma_quality_status",
+		},
+		{
+			"fieldname": "pharma_approved_on",
+			"label": "Approved / Updated On",
+			"fieldtype": "Datetime",
+			"read_only": 1,
+			"insert_after": "pharma_approved_by",
+		},
+		{
+			"fieldname": "pharma_hold_reason",
+			"label": "Hold Reason",
+			"fieldtype": "Small Text",
+			"depends_on": "eval:doc.pharma_quality_status=='Hold'",
+			"insert_after": "pharma_approved_on",
+		},
+	]
+
+	invoice_fields = [
+		{
+			"fieldname": "pharma_prescription",
+			"label": "Verified Prescription",
+			"fieldtype": "Link",
+			"options": "Prescription",
+			"insert_after": "customer",
+			"no_copy": 1,
+		}
+	]
+
+	custom_fields_map = {
+		"Item": item_fields,
+		"Warehouse": warehouse_fields,
+		"Batch": batch_fields,
+		"Sales Invoice": invoice_fields,
+	}
+	if frappe.db.exists("DocType", "POS Invoice"):
+		custom_fields_map["POS Invoice"] = [dict(invoice_fields[0])]
+
+	create_custom_fields(custom_fields_map, update=True)
+	setup_pharma_defaults()
+
+
+def setup_pharma_defaults():
+	"""Create Pharma Pharmacist role, standard UOMs, Item Groups, and FEFO Stock Settings."""
+	if not frappe.db.exists("Role", "Pharma Pharmacist"):
+		frappe.get_doc({"doctype": "Role", "role_name": "Pharma Pharmacist", "desk_access": 1}).insert(
+			ignore_permissions=True
+		)
+
+	role_profiles = {
+		"Pharma Storekeeper": ["Stock User", "Purchase User"],
+		"Pharma Pharmacist Profile": ["Pharma Pharmacist", "Sales User"],
+		"Pharma Manager": ["Stock Manager", "Sales Manager", "Accounts Manager", "Purchase Manager"],
+	}
+	if frappe.db.exists("DocType", "Role Profile"):
+		for profile_name, role_list in role_profiles.items():
+			valid_roles = [r for r in role_list if frappe.db.exists("Role", r)]
+			if not valid_roles:
+				continue
+			if not frappe.db.exists("Role Profile", profile_name):
+				frappe.get_doc(
+					{
+						"doctype": "Role Profile",
+						"role_profile": profile_name,
+						"roles": [{"role": r} for r in valid_roles],
+					}
+				).insert(ignore_permissions=True)
+
+	if frappe.db.exists("DocType", "Batch"):
+		from frappe.permissions import add_permission, update_permission_property
+
+		for role, ptypes in (
+			("Stock Manager", ("select", "read")),
+			("Stock User", ("select", "read")),
+			("Pharma Pharmacist", ("select", "read")),
+		):
+			if not frappe.db.exists(
+				"Custom DocPerm", {"parent": "Batch", "role": role, "permlevel": 0, "select": 1}
+			):
+				add_permission("Batch", role, 0, ptype="select")
+				for ptype in ptypes:
+					update_permission_property("Batch", role, 0, ptype, 1)
+
+	for target_dt, role_grants in (
+		(
+			"Sales Invoice",
+			(
+				("Pharma Pharmacist", ("select", "read", "create", "write", "submit", "print")),
+				("Sales User", ("select", "read", "create", "write", "submit", "print")),
+			),
+		),
+		(
+			"Serial and Batch Bundle",
+			(
+				("Pharma Pharmacist", ("select", "read", "create", "write", "submit")),
+				("Sales User", ("select", "read", "create", "write", "submit")),
+			),
+		),
+		(
+			"Serial No",
+			(
+				("Pharma Pharmacist", ("select", "read", "write")),
+				("Sales User", ("select", "read", "write")),
+			),
+		),
+		(
+			"Item",
+			(("Stock Manager", ("select", "read", "create", "write")),),
+		),
+	):
+		if frappe.db.exists("DocType", target_dt):
+			from frappe.permissions import add_permission, update_permission_property
+
+			for role, ptypes in role_grants:
+				if not frappe.db.exists("Role", role):
+					continue
+				if not frappe.db.exists(
+					"Custom DocPerm",
+					{"parent": target_dt, "role": role, "permlevel": 0, "write": 1},
+				):
+					add_permission(target_dt, role, 0, ptype="read")
+					for ptype in ptypes:
+						update_permission_property(target_dt, role, 0, ptype, 1)
+
+	for uom_name in ("Viên", "Vỉ", "Hộp", "Cái"):
+		if not frappe.db.exists("UOM", uom_name):
+			frappe.get_doc({"doctype": "UOM", "uom_name": uom_name, "must_be_whole_number": 1}).insert(
+				ignore_permissions=True
+			)
+
+	parent_group = None
+	if frappe.db.exists("Item Group", "All Item Groups"):
+		parent_group = "All Item Groups"
+	else:
+		parent_group = frappe.db.get_value("Item Group", {"is_group": 1}, "name")
+
+	if parent_group:
+		for group_name in (
+			"Thuốc kê đơn (ETC)",
+			"Thuốc không kê đơn (OTC)",
+			"Thiết bị y tế",
+			"Vật tư y tế",
+		):
+			if not frappe.db.exists("Item Group", group_name):
+				frappe.get_doc(
+					{
+						"doctype": "Item Group",
+						"item_group_name": group_name,
+						"parent_item_group": parent_group,
+						"is_group": 0,
+					}
+				).insert(ignore_permissions=True)
+
+	if frappe.db.exists("DocType", "Stock Settings"):
+		stock_meta = frappe.get_meta("Stock Settings")
+		defaults = {
+			"pick_serial_and_batch_based_on": "Expiry",
+			"allow_negative_stock": 0,
+			"allow_negative_stock_for_batch": 0,
+			"use_serial_batch_fields": 1,
+			"auto_create_serial_and_batch_bundle_for_outward": 1,
+			"enable_serial_and_batch_no_for_item": 1,
+		}
+		for fieldname, value in defaults.items():
+			if stock_meta.has_field(fieldname):
+				frappe.db.set_single_value("Stock Settings", fieldname, value)
+
+
+def ensure_erpnext_prerequisites(country="Vietnam", currency="VND"):
+	"""Ensure ERPNext setup-wizard base records exist on fresh sites before Company creation."""
+	if not frappe.db.exists("Warehouse Type", "Transit") or not frappe.db.exists(
+		"Stock Entry Type", "Material Transfer"
+	):
+		from erpnext.setup.setup_wizard.operations.install_fixtures import (
+			install as install_erpnext_fixtures,
+		)
+
+		install_erpnext_fixtures(country=country)
+
+	if frappe.db.exists("Currency", currency):
+		frappe.db.set_value("Currency", currency, "enabled", 1)
+
+	for pl_name, buying, selling in (("Standard Buying", 1, 0), ("Standard Selling", 0, 1)):
+		if not frappe.db.exists("Price List", pl_name):
+			frappe.get_doc(
+				{
+					"doctype": "Price List",
+					"price_list_name": pl_name,
+					"currency": currency,
+					"buying": buying,
+					"selling": selling,
+					"enabled": 1,
+				}
+			).insert(ignore_permissions=True)
+
+	if frappe.db.exists("DocType", "Selling Settings") and not frappe.db.get_single_value(
+		"Selling Settings", "selling_price_list"
+	):
+		frappe.db.set_single_value("Selling Settings", "selling_price_list", "Standard Selling")
+	if frappe.db.exists("DocType", "Buying Settings") and not frappe.db.get_single_value(
+		"Buying Settings", "buying_price_list"
+	):
+		frappe.db.set_single_value("Buying Settings", "buying_price_list", "Standard Buying")
+
+	current_date = getdate(today())
+	year_str = str(current_date.year)
+	has_fy = frappe.db.exists(
+		"Fiscal Year",
+		{"year_start_date": ["<=", current_date], "year_end_date": [">=", current_date]},
+	)
+	if not has_fy and not frappe.db.exists("Fiscal Year", year_str):
+		frappe.get_doc(
+			{
+				"doctype": "Fiscal Year",
+				"year": year_str,
+				"year_start_date": f"{year_str}-01-01",
+				"year_end_date": f"{year_str}-12-31",
+			}
+		).insert(ignore_permissions=True)
+
+	setup_pharma_defaults()

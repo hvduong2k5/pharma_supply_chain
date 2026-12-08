@@ -1,0 +1,110 @@
+frappe.ui.form.on("Prescription Scan", {
+	refresh(frm) {
+		if (frm.is_new()) return;
+
+		const status = frm.doc.scan_status || "Pending";
+		if (status === "Pending") {
+			frm.set_intro(
+				__("Nhấn 'Quét đơn AI' để trích xuất tên thuốc, khớp tồn kho FEFO và kiểm tra cảnh báo tương tác. Kết quả AI chỉ mang tính gợi ý."),
+				"blue"
+			);
+		} else if (status === "Scanned") {
+			const mode = frm.doc.ai_mode ? ` (${frappe.utils.escape_html(frm.doc.ai_mode)})` : "";
+			if (frm.doc.verified_by_pharmacist) {
+				frm.set_intro(
+					__("Đã quét đơn{0} và Dược sĩ đã xác nhận. Có thể tạo Đơn thuốc hoặc Hóa đơn bán.", [mode]),
+					"green"
+				);
+			} else {
+				frm.set_intro(
+					__("Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc hoặc Hóa đơn bán.", [
+						mode,
+					]),
+					"orange"
+				);
+			}
+		} else if (status === "Invoiced") {
+			frm.set_intro(
+				__("Đã hoàn tất lập Hóa đơn bán {0} từ kết quả quét AI.", [
+					frappe.utils.escape_html(frm.doc.sales_invoice || ""),
+				]),
+				"green"
+			);
+		}
+
+		if (frm.doc.scan_status !== "Invoiced") {
+			const scan_btn = frm.add_custom_button(__("Quét đơn AI"), () => {
+				frappe.call({
+					method: "pharma_supply_chain.api.prescription_ai.scan_prescription",
+					args: { docname: frm.doc.name },
+					freeze: true,
+					freeze_message: __("AI đang đọc đơn thuốc và gợi ý lô FEFO..."),
+					callback(r) {
+						if (r.message) {
+							frappe.show_alert({
+								message: __("Đã quét xong ({0}) — {1} thuốc.", [
+									r.message.ai_mode,
+									r.message.items_count,
+								]),
+								indicator: "green",
+							});
+							frm.reload_doc();
+						}
+					},
+				});
+			});
+			if (frm.doc.scan_status === "Pending") {
+				scan_btn.addClass("btn-primary");
+			}
+		}
+
+		if (frm.doc.scan_status === "Scanned" && !frm.doc.prescription) {
+			frm.add_custom_button(__("Tạo Đơn thuốc (Prescription)"), () => {
+				if (!frm.doc.verified_by_pharmacist) {
+					frappe.msgprint(__("Vui lòng tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc."));
+					return;
+				}
+				frappe.call({
+					method: "pharma_supply_chain.api.prescription_ai.create_prescription_from_scan",
+					args: { docname: frm.doc.name },
+					freeze: true,
+					callback(r) {
+						if (r.message && r.message.prescription) {
+							frappe.show_alert({
+								message: __("Đã tạo Đơn thuốc {0}", [r.message.prescription]),
+								indicator: "green",
+							});
+							frm.reload_doc();
+						}
+					},
+				});
+			});
+		}
+
+		if (frm.doc.scan_status === "Scanned" && !frm.doc.sales_invoice) {
+			const inv_btn = frm.add_custom_button(__("Tạo Hóa Đơn Bán"), () => {
+				if (!frm.doc.verified_by_pharmacist) {
+					frappe.msgprint(
+						__("Dược sĩ phải tích 'Verified by Pharmacist' và Lưu trước khi tạo Hóa đơn bán!")
+					);
+					return;
+				}
+				frappe.call({
+					method: "pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan",
+					args: { docname: frm.doc.name },
+					freeze: true,
+					callback(r) {
+						if (r.message && r.message.sales_invoice) {
+							frappe.show_alert({
+								message: __("Đã tạo Hóa đơn bán {0}", [r.message.sales_invoice]),
+								indicator: "green",
+							});
+							frappe.set_route("Form", "Sales Invoice", r.message.sales_invoice);
+						}
+					},
+				});
+			});
+			inv_btn.addClass("btn-primary");
+		}
+	},
+});

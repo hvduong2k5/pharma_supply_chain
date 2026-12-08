@@ -13,7 +13,7 @@ add_to_apps_screen = [{
     "name": app_name,
     "title": app_title,
     "logo": "/assets/pharma_supply_chain/pharma.svg",
-    "route": "/desk/pharma-overview",
+    "route": "/pharma",
     "sequence_id": 2,
 }]
 after_install = "pharma_supply_chain.setup.install_custom_fields"
@@ -21,13 +21,38 @@ after_migrate = "pharma_supply_chain.setup.install_custom_fields"
 
 scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
 doc_events = {
-	"Sales Invoice": {"before_submit": "pharma_supply_chain.quality.invoice",
+	"Sales Invoice": {
+		"validate": "pharma_supply_chain.quality.invoice",
+		"before_submit": "pharma_supply_chain.quality.invoice",
 		"on_submit": "pharma_supply_chain.dispensing.dispense",
-		"on_cancel": "pharma_supply_chain.dispensing.undo_dispense"},
+		"on_cancel": "pharma_supply_chain.dispensing.undo_dispense",
+	},
+	"POS Invoice": {
+		"validate": "pharma_supply_chain.quality.invoice",
+		"before_submit": "pharma_supply_chain.quality.invoice",
+	},
+	"Delivery Note": {
+		"validate": "pharma_supply_chain.quality.invoice",
+		"before_submit": "pharma_supply_chain.quality.invoice",
+	},
 	"Batch": {"validate": "pharma_supply_chain.quality.protect_batch"},
 	"Stock Entry": {"before_submit": "pharma_supply_chain.quality.protect_transfer"},
 	"Serial and Batch Bundle": {"validate": "pharma_supply_chain.batch_controls.validate_bundle"},
 }
+
+app_include_css = "/assets/pharma_supply_chain/css/pharma_desk.css"
+app_include_js = "/assets/pharma_supply_chain/js/pharma_desk.js"
+
+doctype_js = {
+	"Batch": "public/js/batch.js",
+	"Prescription": "public/js/prescription.js",
+	"Pharma Batch Release": "public/js/pharma_batch_release.js",
+	"Prescription Scan": "public/js/prescription_scan.js",
+}
+
+fixtures = [
+	{"dt": "Role", "filters": [["name", "in", ["Pharma Pharmacist"]]]},
+]
 
 
 # Each item in the list will be shown as an app in the apps page

@@ -1,0 +1,288 @@
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, today
+
+from pharma_supply_chain.alerts import run_expiry_alert_now
+from pharma_supply_chain.api.prescription_ai import (
+	create_sales_invoice_from_scan,
+	scan_prescription,
+)
+from pharma_supply_chain.batch_actions import hold_batch, release_batch_from_form
+from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_batch_balance import (
+	execute as run_balance_report,
+)
+from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+
+COMPANY = "Test Pharma RBAC Co"
+ABBR = "TPR"
+Q_WH = f"Quarantine - {ABBR}"
+S_WH = f"Sales - {ABBR}"
+R_WH = f"Return - {ABBR}"
+ITEM = "TPR-AMOX-500"
+SUPPLIER = "TPR Pharma Supplier"
+CUSTOMER = "TPR Walk-in Customer"
+STOCK_USER = "tpr_stock_user@example.com"
+STOCK_MGR = "tpr_stock_mgr@example.com"
+
+
+class TestBatchApprovalRBAC(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		if not frappe.db.exists("Company", COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": COMPANY,
+					"abbr": ABBR,
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+
+		parent_wh = f"All Warehouses - {ABBR}"
+		for full_name, wh_name, restricted in (
+			(Q_WH, "Quarantine", 1),
+			(S_WH, "Sales", 0),
+			(R_WH, "Return", 1),
+		):
+			if not frappe.db.exists("Warehouse", full_name):
+				frappe.get_doc(
+					{
+						"doctype": "Warehouse",
+						"warehouse_name": wh_name,
+						"company": COMPANY,
+						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
+						"pharma_is_restricted_for_sale": restricted,
+					}
+				).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Supplier", SUPPLIER):
+			sg = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name") or "All Supplier Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Supplier",
+					"supplier_name": SUPPLIER,
+					"supplier_group": sg,
+					"supplier_type": "Company",
+				}
+			).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Customer", CUSTOMER):
+			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+			terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": CUSTOMER,
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Item", ITEM):
+			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": ITEM,
+					"item_name": "TPR Amoxicillin 500mg",
+					"item_group": ig,
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+					"has_batch_no": 1,
+					"has_expiry_date": 1,
+					"pharma_active_ingredient": "Amoxicillin",
+					"pharma_is_prescription_drug": 1,
+				}
+			).insert(ignore_permissions=True)
+
+		for email, roles in (
+			(STOCK_USER, ["Stock User"]),
+			(STOCK_MGR, ["Stock Manager", "Stock User"]),
+		):
+			if not frappe.db.exists("User", email):
+				frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": email,
+						"first_name": email.split("@")[0],
+						"user_type": "System User",
+						"send_welcome_email": 0,
+						"roles": [{"role": r} for r in roles],
+					}
+				).insert(ignore_permissions=True)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.quarantine_warehouse = Q_WH
+		settings.sales_warehouse = S_WH
+		settings.return_warehouse = R_WH
+		settings.expiry_alert_days = 90
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def _seed_quarantine_batch(self, batch_id, offset_days=25, qty=10):
+		if not frappe.db.exists("Batch", batch_id):
+			frappe.get_doc(
+				{
+					"doctype": "Batch",
+					"batch_id": batch_id,
+					"item": ITEM,
+					"expiry_date": add_days(today(), offset_days),
+					"pharma_quality_status": "Quarantine",
+				}
+			).insert(ignore_permissions=True)
+		pr = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"currency": "VND",
+				"posting_date": today(),
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": qty,
+						"rate": 1800,
+						"warehouse": Q_WH,
+						"batch_no": batch_id,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+		pr.insert(ignore_permissions=True)
+		pr.submit()
+		return batch_id
+
+	def test_stock_user_cannot_release_or_hold_batch(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-USER", 60, 10)
+		frappe.set_user(STOCK_USER)
+		self.assertRaises(frappe.PermissionError, release_batch_from_form, batch_id, 5, "Attempt")
+		self.assertRaises(frappe.PermissionError, hold_batch, batch_id, "Attempt hold")
+
+	def test_stock_manager_release_and_hold_audit_trail(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-MGR", 60, 10)
+		frappe.set_user(STOCK_MGR)
+
+		res = release_batch_from_form(batch_id, 5, "Passed lab QC")
+		self.assertEqual(res["status"], "Released")
+
+		batch_doc = frappe.get_doc("Batch", batch_id)
+		self.assertEqual(batch_doc.pharma_quality_status, "Released")
+		self.assertEqual(batch_doc.pharma_approved_by, STOCK_MGR)
+		self.assertIsNotNone(batch_doc.pharma_approved_on)
+
+		hold_res = hold_batch(batch_id, "Moisture check")
+		self.assertEqual(hold_res["status"], "Hold")
+		batch_doc.reload()
+		self.assertEqual(batch_doc.pharma_quality_status, "Hold")
+		self.assertEqual(batch_doc.pharma_hold_reason, "Moisture check")
+		self.assertEqual(batch_doc.pharma_approved_by, STOCK_MGR)
+
+	def test_drug_recall_sets_approved_by_and_blocks_sale(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-REC", 90, 10)
+		frappe.set_user(STOCK_MGR)
+		release_batch_from_form(batch_id, 10, "Released before recall")
+
+		recall = frappe.get_doc(
+			{
+				"doctype": "Drug Recall",
+				"reason": "Supplier recall notice",
+				"batches": [{"item_code": ITEM, "batch_no": batch_id}],
+			}
+		)
+		recall.insert()
+		recall.submit()
+
+		self.assertEqual(recall.approved_by, STOCK_MGR)
+		self.assertEqual(frappe.db.get_value("Batch", batch_id, "pharma_quality_status"), "Recalled")
+
+		frappe.set_user("Administrator")
+		si = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": COMPANY,
+				"customer": CUSTOMER,
+				"currency": "VND",
+				"conversion_rate": 1,
+				"selling_price_list": "Standard Selling",
+				"price_list_currency": "VND",
+				"plc_conversion_rate": 1,
+				"posting_date": today(),
+				"due_date": today(),
+				"update_stock": 1,
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": 1,
+						"rate": 3200,
+						"warehouse": S_WH,
+						"batch_no": batch_id,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si.insert)
+
+	def test_prescription_scan_mock_mode_and_verify_gate(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-AI", 25, 30)
+		frappe.set_user(STOCK_MGR)
+		release_batch_from_form(batch_id, 30, "Released for AI FEFO test")
+
+		frappe.set_user("Administrator")
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "Nguyen Van AI",
+				"customer": CUSTOMER,
+			}
+		).insert()
+
+		res = scan_prescription(scan.name)
+		self.assertEqual(res["scan_status"], "Scanned")
+		self.assertEqual(res["ai_mode"], "Mock Fallback")
+
+		scan.reload()
+		self.assertTrue(len(scan.items) >= 1)
+		self.assertIn("Cảnh báo", scan.ai_interaction_warning)
+
+		# Must block Sales Invoice creation before pharmacist verification
+		self.assertRaises(frappe.ValidationError, create_sales_invoice_from_scan, scan.name)
+
+		scan.verified_by_pharmacist = 1
+		scan.save()
+		self.assertEqual(scan.verified_by, "Administrator")
+
+		inv_res = create_sales_invoice_from_scan(scan.name)
+		self.assertTrue(inv_res.get("sales_invoice"))
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoiced")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", inv_res["sales_invoice"], "docstatus"), 0)
+
+	def test_near_expiry_report_and_alerts(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-ALRT", 20, 10)
+		frappe.set_user(STOCK_MGR)
+		release_batch_from_form(batch_id, 10, "Released for alert test")
+
+		_, rows = run_balance_report(
+			{"warehouse": S_WH, "days_threshold": "30", "include_expired": 1}
+		)
+		batches_found = [r["batch"] for r in rows]
+		self.assertIn(batch_id, batches_found)
+
+		summary = run_expiry_alert_now()
+		self.assertGreaterEqual(summary["batches_alerted"], 1)
+		self.assertGreaterEqual(summary["notifications_created"], 1)

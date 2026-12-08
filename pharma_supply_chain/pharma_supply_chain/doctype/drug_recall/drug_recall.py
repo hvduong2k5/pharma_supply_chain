@@ -9,7 +9,7 @@ class DrugRecall(Document):
                 frappe.throw("Batch must belong to the selected item.")
 
     def before_submit(self):
-        self.approved_by = frappe.session.use
+        self.approved_by = frappe.session.user
 
     def on_submit(self):
         for row in self.batches:

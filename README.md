@@ -1,40 +1,190 @@
-### Pharma Supply Chain
+# Pharma Supply Chain (Frappe / ERPNext v16)
 
-Pharma Supply Chain
+Ứng dụng quản lý **Chuỗi cung ứng & Bán lẻ Dược phẩm chuẩn GSP/GPP** phát triển trên nền **Frappe v16** và **ERPNext v16**.
 
-### Installation
+Hệ thống cung cấp **Cổng điều hành hợp nhất `/pharma`** (12 màn hình thao tác khép kín, tự chủ hoàn toàn cả khi Offline) kế thừa 100% động cơ Backend, Sổ kho (`Stock Ledger`), Sổ cái Kế toán (`GL Entry`), xuất kho tự động theo **FEFO**, phân quyền **RBAC** và các chốt chặn kiểm soát chất lượng dược phẩm ở tầng Server.
 
-You can install this app using the [bench](https://github.com/frappe/bench) CLI:
+---
+
+## Tính năng cốt lõi
+
+- **Cổng điều hành hợp nhất `/pharma` (12 màn hình nghiệp vụ):**
+  - **Điều hành:** Tổng quan KPI thời gian thực (`#overview`), chuông thông báo cận hạn (`Notification Log`).
+  - **Bán hàng & Lâm sàng:** Quầy bán lẻ POS xuất lô FEFO tự động (`#pos`), Quét đơn thuốc AI (`#ai-scan`), Quản lý & Xác minh Đơn thuốc (`#prescriptions`), Hóa đơn bán & Trả hàng (`#sales-invoices`).
+  - **Danh mục & Kho / QC:** Danh mục thuốc & đa ĐVT (`#items`), Nhập kho Cách ly (`#purchase-receipts`), Quản lý & Chi tiết Lô thuốc (`#batches`), Duyệt nhả lô (`#batch-releases`), Thu hồi thuốc (`#drug-recalls`).
+  - **Giám sát & Cấu hình:** Báo cáo tồn kho theo lô 30/60/90/180 ngày & xuất CSV (`#report`), Cấu hình 3 phân vùng kho GSP/GPP (`#settings`).
+- **Kiểm soát 3 phân vùng kho chuẩn GSP/GPP:**
+  - Tự động tách biệt **Kho Cách Ly (`Quarantine`)**, **Kho Bán Hàng (`Sales`)** và **Kho Hàng Trả / Thu Hồi (`Return`)**.
+  - Chặn xuất bán trực tiếp từ kho cách ly/hạn chế, chặn xuất lô chưa `Released`, lô `Hold`, lô `Recalled` hoặc lô đã hết hạn trên mọi kênh (`Sales Invoice`, `POS Invoice`, `Delivery Note`, `Serial and Batch Bundle`).
+  - Bắt buộc hàng khách trả lại (`Sales Return`) phải nhập vào kho cách ly/thu hồi để QC đánh giá lại.
+- **Vòng đời kiểm định Lô & Xuất bán FEFO:**
+  - Nhập kho mặc định đưa lô vào trạng thái `Quarantine`.
+  - Chỉ Quản lý (`Stock Manager`) mới được **Duyệt nhả lô (`Pharma Batch Release`)** (tự động tạo `Stock Entry` chuyển tồn sang Kho Bán Hàng và ghi dấu vết người duyệt), **Tạm giữ (`Hold`)** hoặc **Thu hồi (`Drug Recall`)**.
+  - Cấu hình `Stock Settings` tự động xuất bán theo lô gần hạn nhất (**FEFO** — *First Expired, First Out*) và cấm xuất âm kho.
+- **Quản lý Đơn thuốc (ETC) & AI Quét đơn thuốc (`Prescription Scan`):**
+  - Tệp đơn thuốc đính kèm bắt buộc lưu ở chế độ riêng tư (`/private/files/`, `is_private = 1`).
+  - Hỗ trợ **Gemini 2.5 Flash Live Mode** và tự động chuyển **Mock Fallback** khi chưa cấu hình API key hoặc mất mạng.
+  - Trích xuất thuốc, đối chiếu danh mục, gợi ý lô FEFO khả dụng, cảnh báo tương tác/thuốc kê đơn (ETC) và bắt buộc Dược sĩ xác minh trước khi tạo `Prescription` hoặc `Sales Invoice`.
+- **Phân quyền RBAC theo 3 vai trò nghiệp vụ:**
+  - **Thủ kho (`Pharma Storekeeper`):** Nhập hàng vào Kho Cách Ly, xem danh mục/lô và báo cáo tồn; không được tự ý nhả lô hoặc xuất bán.
+  - **Dược sĩ (`Pharma Pharmacist Profile`):** Bán hàng POS/Hóa đơn, quét đơn AI, xác minh đơn thuốc ETC; không được duyệt nhả lô/thu hồi hay đổi cấu hình kho.
+  - **Quản lý (`Pharma Manager`):** Toàn quyền duyệt nhả lô, giữ lô, thu hồi thuốc, xử lý trả hàng, chạy cảnh báo cận hạn và cấu hình kho.
+
+---
+
+## Yêu cầu hệ thống
+
+- **Frappe Framework:** `v16` (`version-16`)
+- **ERPNext:** `v16` (`version-16`) + `payments`
+- **Python:** `>= 3.14`
+- **Database & Cache:** MariaDB `11.8+`, Redis
+- **Node.js & Yarn:** Node `20+` / `24+`, Yarn `1.22+`
+- Có thể chạy trên môi trường `frappe-bench` chuẩn (Linux/macOS) hoặc **Docker (`frappe_docker` / devcontainer)** trên Windows.
+
+---
+
+## Hướng dẫn Cài đặt & Triển khai từ đầu
+
+### Bước 1: Tải ứng dụng về `frappe-bench`
 
 ```bash
-cd $PATH_TO_YOUR_BENCH
-bench get-app $URL_OF_THIS_REPO --branch main
-bench install-app pharma_supply_chain
+cd /path/to/frappe-bench
+bench get-app https://github.com/hvduong2k5/pharma_supply_chain.git --branch main
 ```
 
-### Contributing
-
-This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:
+### Bước 2: Tạo site (nếu chưa có) & cài đặt `erpnext` + `pharma_supply_chain`
 
 ```bash
-cd apps/pharma_supply_chain
-pre-commit install
+# Tạo site mới (bỏ qua nếu bạn đã có sẵn site)
+bench new-site pharma.localhost
+
+# Đặt site làm mặc định
+bench use pharma.localhost
+
+# Cài ERPNext và Pharma Supply Chain
+bench --site pharma.localhost install-app erpnext
+bench --site pharma.localhost install-app pharma_supply_chain
 ```
 
-Pre-commit is configured to use the following tools for checking and formatting your code:
+### Bước 3: Đồng bộ Custom Fields, Phân quyền RBAC & Build Assets
 
-- ruff
-- eslint
-- prettier
-- pyupgrade
-### CI
+```bash
+bench --site pharma.localhost migrate
+bench --site pharma.localhost execute pharma_supply_chain.setup.install_custom_fields
+bench build --app pharma_supply_chain
+bench --site pharma.localhost clear-cache
+```
 
-This app can use GitHub Actions for CI. The following workflows are configured:
+> **Lưu ý khi dùng Docker trên Windows:** Nếu bạn chỉ kéo code giao diện/API mới mà không thay đổi schema DocType, có thể bỏ qua lệnh `bench migrate` và chỉ chạy `install_custom_fields` + `bench build` + `clear-cache` để tránh bước `Removing orphan doctypes` quét thư mục bind-mount NTFS lâu.
 
-- CI: Installs this app and runs unit tests on every push to `develop` branch.
-- Linters: Runs [Frappe Semgrep Rules](https://github.com/frappe/semgrep-rules) and [pip-audit](https://pypi.org/project/pip-audit/) on every pull request.
+### Bước 4: Nạp dữ liệu Demo chuẩn (Idempotent)
 
+Script `demo_full.seed_all` được thiết kế **idempotent** (chạy lại nhiều lần không gây trùng dữ liệu):
 
-### License
+```bash
+# Nạp công ty, 3 kho GSP/GPP, 5 mặt hàng mẫu, 6 lô mẫu, Quầy POS và 3 tài khoản RBAC
+bench --site pharma.localhost execute pharma_supply_chain.demo_full.seed_all
 
-mit
+# Kích hoạt bộ quét cảnh báo cận hạn để tạo sẵn Notification Log & ToDo
+bench --site pharma.localhost execute pharma_supply_chain.alerts.run_expiry_alert_now
+```
+
+**Dữ liệu mẫu được khởi tạo gồm:**
+- **Công ty & 3 Kho:** `Nhà thuốc Pharma Demo` (`PD`), `Kho Cách Ly - PD`, `Kho Bán Hàng - PD`, `Kho Chờ Đánh Giá / Thu Hồi - PD`.
+- **5 Mặt hàng & Bảng giá VND:** `PARA-500` (OTC, Batch, `Viên`/`Vỉ=10`/`Hộp=100`), `AMOX-500` (ETC kê đơn, Batch), `IBU-400` (OTC, Batch), `OMRON-BP` (Thiết bị y tế theo Serial `OMRON-001`, `OMRON-002`), `MASK-MED` (Vật tư y tế).
+- **6 Lô mẫu:** `BATCH-EXPIRED` (`Quarantine`, quá hạn), `BATCH-HOLD` (`Hold`), `BATCH-NEAR` (`Released`, +20 ngày), `BATCH-FAR` (`Released`, +540 ngày), `BATCH-AMOX-01` (`Released`), `BATCH-IBU-01` (`Released`).
+- **3 Tài khoản nghiệp vụ mẫu:** `thukho@pharma.local` (Thủ kho), `duocsi@pharma.local` (Dược sĩ), `quanly@pharma.local` (Quản lý) — xem hoặc tùy chỉnh thông tin khởi tạo tài khoản mẫu tại `pharma_supply_chain/demo_full.py`.
+
+### Bước 5: Cấu hình AI Quét đơn thuốc (Tùy chọn)
+
+- **Chế độ mặc định (`Mock Fallback`):** Không cần cấu hình API key, hệ thống vẫn trích xuất 3 thuốc mẫu, gợi ý lô FEFO và hiển thị cảnh báo tương tác/ETC ổn định kể cả khi không có Internet.
+- **Bật `Gemini Live Mode` (`gemini-2.5-flash`):**
+  ```bash
+  bench --site pharma.localhost set-config gemini_api_key "<YOUR_GEMINI_API_KEY>"
+  ```
+  *(Đặt lại `""` nếu muốn quay về chế độ `Mock Fallback`.)*
+- Ảnh đơn thuốc mẫu để kiểm thử upload nằm tại: `docs/samples/sample_prescription.png`.
+
+### Bước 6: Khởi chạy Server & Truy cập ứng dụng
+
+```bash
+bench start
+```
+
+*(Nếu chạy bằng Docker devcontainer từ PowerShell trên Windows:)*
+```powershell
+docker exec -it -w /workspace/development/frappe-bench devcontainer-frappe-1 bench start
+```
+
+Sau khi server khởi động trên cổng `8000`, mở trình duyệt và truy cập:
+- **Cổng ứng dụng chính (12 màn hình hợp nhất):** `http://pharma.localhost:8000/pharma`
+- **Frappe Desk (Admin kỹ thuật):** `http://pharma.localhost:8000/desk/pharma-overview`
+
+Xem kịch bản trình diễn chi tiết từng bước tại [docs/demo-script-10min.md](docs/demo-script-10min.md).
+
+---
+
+## Chạy Bộ Kiểm thử Tự động (Automated Integration Tests)
+
+Dự án đi kèm **16 bài kiểm thử tích hợp** kiểm tra toàn bộ chốt chặn kho/lô, FEFO, RBAC, cảnh báo cận hạn, AI Scan và API cổng `/pharma`:
+
+```bash
+bench --site pharma.localhost set-config allow_tests true
+bench --site pharma.localhost run-tests --app pharma_supply_chain
+```
+
+| Test Suite | Số lượng | Nội dung kiểm thử |
+| :--- | :---: | :--- |
+| `tests/test_stock_validation.py` | 7 tests | Chặn xuất từ Kho Cách Ly, chặn xuất lô hết hạn / chưa nhả / Hold / Recalled, FEFO chọn lô gần hạn nhất, luồng xác minh & cấp phát đơn thuốc, bắt buộc kho trả hàng |
+| `tests/test_batch_approval_rbac.py` | 5 tests | Phân quyền Thủ kho vs Quản lý khi nhả/giữ lô, thu hồi thuốc khóa bán vĩnh viễn, báo cáo & cảnh báo cận hạn, AI Scan Mock Mode & chốt chặn Dược sĩ xác minh |
+| `tests/test_portal_api.py` | 4 tests | Cờ năng lực RBAC trong `get_portal_bootstrap`, luồng Nhập kho $\rightarrow$ Duyệt nhả lô, POS Checkout tự động FEFO & chốt chặn trả hàng, phân quyền & validate `Pharmacy Settings` |
+
+---
+
+## Cấu trúc mã nguồn chính
+
+```text
+pharma_supply_chain/
+├── docs/
+│   ├── demo-script-10min.md            # Kịch bản demo nghiệp vụ chi tiết
+│   └── samples/sample_prescription.png # Ảnh đơn thuốc mẫu test AI Scan
+├── pharma_supply_chain/
+│   ├── api/
+│   │   ├── portal.py                   # Backend API facade cho 12 màn hình /pharma
+│   │   └── prescription_ai.py          # AI Quét đơn (Gemini Live + Mock Fallback)
+│   ├── public/
+│   │   ├── css/pharma_portal.css       # Design System CSS tự chủ (Offline-ready)
+│   │   ├── css/pharma_desk.css         # Theme mở rộng cho Frappe Desk
+│   │   └── js/pharma_portal/           # 6 module Vanilla JS cho cổng /pharma
+│   ├── www/
+│   │   ├── pharma.py & pharma.html     # Entry point trang web độc lập /pharma
+│   ├── pharma_supply_chain/
+│   │   ├── doctype/                    # Pharmacy Settings, Batch Release, Drug Recall, Prescription, Prescription Scan
+│   │   ├── report/pharma_batch_balance/# Script Report tồn kho theo lô & hạn dùng
+│   │   ├── number_card/                # 3 KPI Number Cards cho Desk Workspace
+│   │   └── workspace/pharma_overview/  # Workspace Pharma Overview trên Desk
+│   ├── alerts.py                       # Cảnh báo cận hạn 30/60/90 ngày + ToDo
+│   ├── batch_actions.py                # API Duyệt nhả lô & Giữ lô
+│   ├── batch_controls.py               # Chốt chặn chất lượng & hạn dùng lô
+│   ├── dispensing.py                   # Kiểm soát xuất bán thuốc kê đơn (ETC)
+│   ├── quality.py                      # Chốt chặn Kho Cách Ly & Kho Trả Hàng
+│   ├── setup.py                        # Custom Fields, Role Profiles, Custom DocPerms, Stock Settings FEFO
+│   ├── demo_full.py                    # Idempotent demo data seeder
+│   └── tests/                          # 16 Automated Integration Tests
+└── .github/workflows/ci.yml            # GitHub Actions CI (Frappe + ERPNext v16)
+```
+
+---
+
+## Contributing & CI
+
+- Cài đặt `pre-commit` (`ruff`, `eslint`, `prettier`, `pyupgrade`):
+  ```bash
+  cd apps/pharma_supply_chain
+  pre-commit install
+  ```
+- GitHub Actions CI tự động cài đặt `erpnext` (`version-16`) + `pharma_supply_chain` và chạy bộ kiểm thử tự động.
+
+## License
+
+MIT
