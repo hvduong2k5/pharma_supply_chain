@@ -98,3 +98,61 @@ Batch {0} does not exist,Không tìm thấy lô {0}
 Batch {0} is disabled and cannot be sold,Lô {0} đã bị vô hiệu hóa và không được bán
 Batch {0} is not released for sale (status: {1}),Lô {0} chưa được phép bán (trạng thái: {1})
 Batch {0} is expired and cannot be sold,Lô {0} đã hết hạn và không được bán
+Prescription Drug (ETC),Thuốc kê đơn (ETC)
+Restricted for Sale,Kho hạn chế bán
+Approved / Updated By,Người phê duyệt / cập nhật
+Approved / Updated On,Thời điểm phê duyệt / cập nhật
+Hold Reason,Lý do tạm giữ
+Return / Recall Warehouse,Kho chờ đánh giá / thu hồi
+Medical Device,Thiết bị y tế
+Medical Supply,Vật tư y tế
+Prescription Scan,Quét đơn thuốc (AI)
+Prescription Scan Item,Chi tiết thuốc quét từ đơn
+Prescription Scan (AI),Quét đơn thuốc AI
+Point of Sale,Điểm bán lẻ (POS)
+POS Profile,Cấu hình quầy POS
+Prescription Image,Ảnh đơn thuốc
+Scan Status,Trạng thái quét
+Pending,Chờ quét
+Scanned,Đã quét
+Invoiced,Đã lập hóa đơn
+AI Mode,Chế độ AI
+Raw OCR Text,Văn bản OCR gốc
+AI Clinical & Interaction Warnings,Cảnh báo lâm sàng & tương tác thuốc (AI)
+Scanned Items,Danh sách thuốc đọc được
+Extracted Drug Name,Tên thuốc đọc từ đơn
+Dosage Instruction,Liều dùng
+Matched Item,Mã thuốc khớp ERPNext
+Available Qty,Tồn khả dụng
+Suggested FEFO Batch,Lô FEFO gợi ý
+Batch Expiry,Hạn dùng lô
+Verified by Pharmacist,Dược sĩ đã xác minh
+Item Name,Tên mặt hàng
+Days Remaining,Số ngày còn lại
+Days Threshold,Ngưỡng ngày cận hạn
+Include Expired,Bao gồm lô đã hết hạn
+Duyệt nhả lô (Release),Duyệt nhả lô (Release)
+Giữ lô (Hold),Giữ lô (Hold)
+Quét đơn AI,Quét đơn AI
+Tạo Đơn thuốc (Prescription),Tạo Đơn thuốc (Prescription)
+Tạo Hóa Đơn Bán,Tạo Hóa Đơn Bán
+Chạy cảnh báo cận hạn ngay,Chạy cảnh báo cận hạn ngay
+"Sales from restricted or quarantine warehouse '{0}' are blocked.","Không được phép xuất bán từ kho cách ly/hạn chế '{0}'."
+Receive returned stock in the return/recall or quarantine warehouse.,Vui lòng nhập hàng trả về Kho chờ đánh giá / thu hồi hoặc Kho cách ly.
+Quarantine Warehouse Violation,Vi phạm quy tắc kho cách ly
+Return Warehouse Violation,Vi phạm quy tắc kho trả hàng
+Select distinct quarantine and sales warehouses.,Vui lòng chọn Kho cách ly và Kho bán hàng khác nhau.
+Return / Recall Warehouse must be distinct from Sales Warehouse.,Kho chờ đánh giá / thu hồi phải khác Kho bán hàng.
+Expiry Alert Days cannot be negative.,Số ngày cảnh báo cận hạn không được âm.
+Please provide a reason for holding this batch.,Vui lòng nhập lý do tạm giữ lô.
+Recalled batches cannot be changed to Hold.,Lô đã thu hồi không thể chuyển sang Tạm giữ.
+Pharmacist verification is required before creating a Sales Invoice.,Dược sĩ phải xác nhận kết quả quét trước khi tạo hóa đơn bán!
+Pharmacist must verify the scanned result before creating a Prescription.,Dược sĩ phải xác nhận kết quả quét trước khi tạo đơn thuốc!
+Lô cần theo dõi,Lô cần theo dõi
+Lô cận hạn (≤ 90 ngày),Lô cận hạn (≤ 90 ngày)
+Cảnh báo đang mở,Cảnh báo đang mở
+Theo dõi nhanh,Theo dõi nhanh
+Xác minh đơn thuốc,Xác minh đơn thuốc
+Pharma Batches Pending QC,Lô cần theo dõi
+Pharma Near Expiry Batches,Lô cận hạn (≤ 90 ngày)
+Pharma Open Expiry Alerts,Cảnh báo đang mở

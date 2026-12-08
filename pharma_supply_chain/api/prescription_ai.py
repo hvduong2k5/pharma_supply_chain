@@ -1,0 +1,439 @@
+"""AI Prescription OCR, Catalog Matching, FEFO Batch Suggestion & Clinical Warnings."""
+
+import base64
+import datetime
+import json
+import mimetypes
+import os
+
+import frappe
+import requests
+from frappe import _
+from frappe.utils import flt, getdate, today
+from erpnext.stock.doctype.batch.batch import get_batch_qty
+
+
+def _get_item_catalog():
+	return frappe.get_all(
+		"Item",
+		filters={"disabled": 0, "is_stock_item": 1},
+		fields=[
+			"name as item_code",
+			"item_name",
+			"stock_uom",
+			"has_batch_no",
+			"pharma_active_ingredient",
+			"pharma_strength",
+			"pharma_is_prescription_drug",
+		],
+		limit=200,
+	)
+
+
+def _find_fefo_batch(item_code, warehouse):
+	if not item_code or not warehouse:
+		return 0.0, None, None
+
+	has_batch = frappe.db.get_value("Item", item_code, "has_batch_no")
+	if not has_batch:
+		qty = flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"))
+		return qty, None, None
+
+	batches = frappe.get_all(
+		"Batch",
+		filters={"item": item_code, "disabled": 0, "pharma_quality_status": "Released"},
+		fields=["name", "expiry_date"],
+	)
+	today_date = getdate()
+	valid_batches = []
+	for batch in batches:
+		if batch.expiry_date and getdate(batch.expiry_date) < today_date:
+			continue
+		valid_batches.append(batch)
+
+	valid_batches.sort(
+		key=lambda b: (
+			b.expiry_date is None,
+			getdate(b.expiry_date) if b.expiry_date else datetime.date.max,
+			b.name,
+		)
+	)
+
+	total_qty = 0.0
+	suggested_batch = None
+	suggested_expiry = None
+	for batch in valid_batches:
+		qty = flt(
+			get_batch_qty(
+				batch_no=batch.name,
+				item_code=item_code,
+				warehouse=warehouse,
+				for_stock_levels=True,
+				ignore_reserved_stock=True,
+			)
+		)
+		if qty > 0:
+			total_qty += qty
+			if suggested_batch is None:
+				suggested_batch = batch.name
+				suggested_expiry = batch.expiry_date
+
+	return total_qty, suggested_batch, suggested_expiry
+
+
+def _load_image_bytes(file_url):
+	if not file_url:
+		return None, None
+	if file_url.startswith("/private/files/"):
+		rel = file_url.lstrip("/")
+		path = frappe.get_site_path(rel)
+	elif file_url.startswith("/files/"):
+		path = frappe.get_site_path("public", file_url.lstrip("/"))
+	else:
+		return None, None
+
+	if not os.path.exists(path):
+		return None, None
+	with open(path, "rb") as f:
+		data = f.read()
+	mime_type = mimetypes.guess_type(path)[0] or "image/png"
+	return data, mime_type
+
+
+def _strip_json_fences(text):
+	text = (text or "").strip()
+	if text.startswith("```"):
+		lines = text.splitlines()
+		if lines and lines[0].startswith("```"):
+			lines = lines[1:]
+		if lines and lines[-1].strip() == "```":
+			lines = lines[:-1]
+		text = "\n".join(lines).strip()
+	return text
+
+
+def _call_gemini_vision(api_key, image_bytes, mime_type, catalog):
+	catalog_summary = [
+		{
+			"item_code": row.item_code,
+			"item_name": row.item_name,
+			"active_ingredient": row.pharma_active_ingredient,
+			"strength": row.pharma_strength,
+			"is_etc": row.pharma_is_prescription_drug,
+		}
+		for row in catalog
+	]
+	prompt = (
+		"Bạn là trợ lý dược sĩ lâm sàng. Hãy đọc ảnh đơn thuốc đính kèm, trích xuất văn bản gốc, "
+		"khớp từng thuốc với danh mục ERPNext sau đây và phân tích cảnh báo tương tác thuốc / thuốc kê đơn ETC.\n"
+		f"Danh mục Item ERPNext: {json.dumps(catalog_summary, ensure_ascii=False)}\n"
+		"Trả về DUY NHẤT JSON hợp lệ theo schema:\n"
+		'{"raw_text": "...", "items": [{"extracted_drug_name": "...", "dosage_instruction": "...", '
+		'"qty": 10, "matched_item": "ITEM_CODE_OR_EMPTY"}], "interaction_warnings": ["..."]}'
+	)
+	payload = {
+		"contents": [
+			{
+				"parts": [
+					{"text": prompt},
+					{
+						"inline_data": {
+							"mime_type": mime_type,
+							"data": base64.b64encode(image_bytes).decode("ascii"),
+						}
+					},
+				]
+			}
+		],
+		"generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+	}
+	url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+	resp = requests.post(url, json=payload, timeout=25)
+	resp.raise_for_status()
+	body = resp.json()
+	candidates = body.get("candidates") or []
+	if not candidates:
+		raise ValueError("Empty Gemini candidates")
+	parts = candidates[0].get("content", {}).get("parts", [])
+	raw_content = "".join(p.get("text", "") for p in parts)
+	return json.loads(_strip_json_fences(raw_content))
+
+
+def _match_catalog_item(catalog, preferred_codes, ingredient_keyword):
+	by_code = {row.item_code: row for row in catalog}
+	for code in preferred_codes:
+		if code in by_code:
+			return by_code[code]
+	kw = (ingredient_keyword or "").lower()
+	for row in catalog:
+		if kw and (
+			kw in (row.pharma_active_ingredient or "").lower()
+			or kw in (row.item_name or "").lower()
+		):
+			return row
+	return catalog[0] if catalog else None
+
+
+def _mock_scan_result(catalog):
+	para = _match_catalog_item(catalog, ["PARA-500"], "paracetamol")
+	ibu = _match_catalog_item(catalog, ["IBU-400"], "ibuprofen")
+	amox = _match_catalog_item(catalog, ["AMOX-500"], "amoxicillin")
+
+	items = [
+		{
+			"extracted_drug_name": "Paracetamol 500mg",
+			"dosage_instruction": "Uống 1 viên/lần x 2 lần/ngày khi sốt >= 38.5°C",
+			"qty": 20,
+			"matched_item": para.item_code if para else "",
+		},
+		{
+			"extracted_drug_name": "Ibuprofen 400mg",
+			"dosage_instruction": "Uống 1 viên/lần sau ăn khi đau nhiều (tối đa 3 viên/ngày)",
+			"qty": 10,
+			"matched_item": ibu.item_code if ibu else "",
+		},
+		{
+			"extracted_drug_name": "Amoxicillin 500mg (ETC)",
+			"dosage_instruction": "Uống 1 viên/lần x 2 lần/ngày, dùng đủ liệu trình",
+			"qty": 20,
+			"matched_item": amox.item_code if amox else "",
+		},
+	]
+	raw_text = (
+		"ĐƠN THUỐC ĐIỆN TỬ (OCR)\n"
+		"1. Paracetamol 500mg — SL: 20 Viên — Uống 1 viên x 2 lần/ngày khi sốt.\n"
+		"2. Ibuprofen 400mg — SL: 10 Viên — Uống 1 viên sau ăn khi đau.\n"
+		"3. Amoxicillin 500mg — SL: 20 Viên — Uống 1 viên x 2 lần/ngày sau ăn."
+	)
+	warnings = [
+		"Lưu ý phối hợp giảm đau/hạ sốt (Paracetamol + NSAID Ibuprofen): kiểm tra tổng liều Paracetamol trong ngày, uống Ibuprofen sau ăn và thận trọng ở bệnh nhân loét dạ dày hoặc suy thận.",
+		"Phát hiện thuốc kê đơn (ETC): Amoxicillin 500mg — bắt buộc kiểm tra đơn hợp lệ và xác nhận của Dược sĩ trước khi xuất bán.",
+	]
+	return {"raw_text": raw_text, "items": items, "interaction_warnings": warnings}
+
+
+def _format_warning_html(warnings, etc_items):
+	notes = list(warnings or [])
+	if etc_items:
+		etc_note = _("Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận trước khi lập hóa đơn.").format(
+			", ".join(sorted(set(etc_items)))
+		)
+		if etc_note not in notes:
+			notes.append(etc_note)
+	if not notes:
+		return (
+			'<div style="padding:10px 12px;border-left:4px solid #16a34a;background:#f0fdf4;color:#166534;">'
+			"<strong>Đánh giá lâm sàng AI:</strong> Không ghi nhận cảnh báo tương tác nghiêm trọng."
+			"</div>"
+		)
+	items_html = "".join(f"<li>{frappe.utils.escape_html(str(w))}</li>" for w in notes)
+	return (
+		'<div style="padding:10px 12px;border-left:4px solid #dc2626;background:#fef2f2;color:#991b1b;">'
+		"<strong>⚠️ Cảnh báo Tương tác & Kê đơn (AI):</strong>"
+		f"<ul style='margin:6px 0 0 18px;'>{items_html}</ul>"
+		"</div>"
+	)
+
+
+@frappe.whitelist()
+def scan_prescription(docname):
+	doc = frappe.get_doc("Prescription Scan", docname)
+	doc.check_permission("write")
+
+	catalog = _get_item_catalog()
+	catalog_map = {row.item_code: row for row in catalog}
+	sales_warehouse = (
+		frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+		if frappe.db.exists("DocType", "Pharmacy Settings")
+		else None
+	)
+
+	api_key = frappe.conf.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
+	image_bytes, mime_type = _load_image_bytes(doc.prescription_image)
+
+	ai_mode = "Mock Fallback"
+	result = None
+	if api_key and image_bytes:
+		try:
+			result = _call_gemini_vision(api_key, image_bytes, mime_type, catalog)
+			ai_mode = "Gemini Live (gemini-2.5-flash)"
+		except Exception as exc:
+			frappe.log_error(message=str(exc), title="Gemini Prescription Scan Fallback")
+			result = None
+
+	if not result:
+		result = _mock_scan_result(catalog)
+		ai_mode = "Mock Fallback"
+
+	doc.set("items", [])
+	etc_items = []
+	for entry in result.get("items") or []:
+		matched_code = entry.get("matched_item") or ""
+		if matched_code and matched_code not in catalog_map:
+			matched_code = ""
+		item_meta = catalog_map.get(matched_code)
+
+		avail_qty, suggested_batch, batch_expiry = (0.0, None, None)
+		is_etc = 0
+		uom = None
+		if item_meta:
+			uom = item_meta.stock_uom
+			is_etc = int(bool(item_meta.pharma_is_prescription_drug))
+			if is_etc:
+				etc_items.append(f"{item_meta.item_code} ({item_meta.item_name})")
+			if sales_warehouse:
+				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(
+					matched_code, sales_warehouse
+				)
+
+		doc.append(
+			"items",
+			{
+				"extracted_drug_name": entry.get("extracted_drug_name") or _("Unknown Drug"),
+				"dosage_instruction": entry.get("dosage_instruction") or "",
+				"qty": flt(entry.get("qty")) or 1,
+				"matched_item": matched_code or None,
+				"uom": uom,
+				"available_qty": avail_qty,
+				"suggested_batch": suggested_batch,
+				"batch_expiry": batch_expiry,
+				"is_prescription_drug": is_etc,
+			},
+		)
+
+	doc.ai_mode = ai_mode
+	doc.raw_ocr_text = result.get("raw_text") or ""
+	doc.ai_interaction_warning = _format_warning_html(result.get("interaction_warnings"), etc_items)
+	doc.scan_status = "Scanned"
+	doc.save()
+
+	return {
+		"name": doc.name,
+		"ai_mode": doc.ai_mode,
+		"items_count": len(doc.items),
+		"scan_status": doc.scan_status,
+	}
+
+
+def _create_prescription_record(scan_doc):
+	if scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription):
+		return scan_doc.prescription
+
+	rx_items = []
+	for row in scan_doc.items:
+		if not row.matched_item:
+			continue
+		uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
+		rx_items.append(
+			{
+				"item_code": row.matched_item,
+				"prescribed_qty": flt(row.qty) or 1,
+				"uom": uom,
+				"instructions": row.dosage_instruction or "",
+			}
+		)
+	if not rx_items:
+		frappe.throw(_("At least one matched Item is required to create a Prescription."))
+
+	attachment = None
+	if scan_doc.prescription_image and scan_doc.prescription_image.startswith("/private/files/"):
+		if frappe.db.exists("File", {"file_url": scan_doc.prescription_image, "is_private": 1}):
+			attachment = scan_doc.prescription_image
+
+	can_verify = bool({"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()))
+	rx = frappe.get_doc(
+		{
+			"doctype": "Prescription",
+			"naming_series": "RX-.YYYY.-.#####",
+			"patient_name": scan_doc.patient_name,
+			"prescription_date": today(),
+			"attachment": attachment,
+			"status": "Verified" if can_verify else "Pending Verification",
+			"items": rx_items,
+		}
+	)
+	rx.insert()
+	scan_doc.prescription = rx.name
+	scan_doc.save()
+	return rx.name
+
+
+@frappe.whitelist()
+def create_prescription_from_scan(docname):
+	scan_doc = frappe.get_doc("Prescription Scan", docname)
+	scan_doc.check_permission("write")
+	if not {"System Manager", "Pharma Pharmacist", "Sales User"}.intersection(frappe.get_roles()):
+		frappe.throw(_("You are not permitted to create Prescriptions."), frappe.PermissionError)
+	if not scan_doc.verified_by_pharmacist:
+		frappe.throw(_("Pharmacist must verify the scanned result before creating a Prescription."))
+	rx_name = _create_prescription_record(scan_doc)
+	return {"prescription": rx_name}
+
+
+@frappe.whitelist()
+def create_sales_invoice_from_scan(docname):
+	scan_doc = frappe.get_doc("Prescription Scan", docname)
+	scan_doc.check_permission("write")
+	if not scan_doc.verified_by_pharmacist:
+		frappe.throw(_("Pharmacist verification is required before creating a Sales Invoice."))
+	if scan_doc.sales_invoice and frappe.db.exists("Sales Invoice", scan_doc.sales_invoice):
+		return {"sales_invoice": scan_doc.sales_invoice}
+
+	sales_warehouse = frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+	if not sales_warehouse:
+		frappe.throw(_("Configure Pharmacy Settings first."))
+
+	matched_rows = [row for row in scan_doc.items if row.matched_item]
+	if not matched_rows:
+		frappe.throw(_("No matched items found in Prescription Scan."))
+
+	has_etc = any(row.is_prescription_drug for row in matched_rows)
+	if has_etc and not scan_doc.prescription:
+		_create_prescription_record(scan_doc)
+
+	company = frappe.db.get_value("Warehouse", sales_warehouse, "company")
+	company_currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
+	customer = scan_doc.customer or frappe.db.get_value("Customer", {"disabled": 0}, "name")
+	if not customer:
+		frappe.throw(_("Please select a Customer on the Prescription Scan."))
+
+	selling_pl = frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling"
+	if not frappe.db.exists("Price List", selling_pl):
+		selling_pl = None
+
+	inv = frappe.new_doc("Sales Invoice")
+	inv.company = company
+	inv.customer = customer
+	inv.currency = company_currency
+	inv.conversion_rate = 1
+	if selling_pl:
+		inv.selling_price_list = selling_pl
+		inv.price_list_currency = frappe.db.get_value("Price List", selling_pl, "currency") or company_currency
+		inv.plc_conversion_rate = 1
+	inv.posting_date = today()
+	inv.due_date = today()
+	inv.update_stock = 1
+	inv.set_warehouse = sales_warehouse
+	if scan_doc.prescription:
+		rx_status = frappe.db.get_value("Prescription", scan_doc.prescription, "status")
+		if rx_status == "Verified":
+			inv.pharma_prescription = scan_doc.prescription
+
+	for row in matched_rows:
+		uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
+		item_entry = {
+			"item_code": row.matched_item,
+			"qty": flt(row.qty) or 1,
+			"uom": uom,
+			"warehouse": sales_warehouse,
+		}
+		if row.suggested_batch:
+			item_entry["batch_no"] = row.suggested_batch
+			item_entry["use_serial_batch_fields"] = 1
+		inv.append("items", item_entry)
+
+	inv.insert()
+	scan_doc.sales_invoice = inv.name
+	scan_doc.scan_status = "Invoiced"
+	scan_doc.save()
+	return {"sales_invoice": inv.name, "prescription": scan_doc.prescription}

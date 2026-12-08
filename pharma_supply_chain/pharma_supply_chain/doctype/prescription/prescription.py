@@ -18,7 +18,7 @@ class Prescription(Document):
 		if self.status == "Verified" and (not previous or previous.status != "Verified"):
 			if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
 				frappe.throw(_("Only an authorized verifier may verify a prescription"), frappe.PermissionError)
-			self.verified_by = frappe.session.use
+			self.verified_by = frappe.session.user
 			self.verified_on = now_datetime()
 		if self.status == "Dispensed":
 			if not self.verified_by or not self.verified_on or not self.sales_invoice:

@@ -8,6 +8,12 @@
    "read": 1,
    "write": 1,
    "create": 1
+  },
+  {
+   "role": "Stock Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
   }
  ],
  "fields": [
@@ -28,6 +34,13 @@
    "in_list_view": 1
   },
   {
+   "fieldname": "return_warehouse",
+   "label": "Return / Recall Warehouse",
+   "fieldtype": "Link",
+   "options": "Warehouse",
+   "in_list_view": 1
+  },
+  {
    "fieldname": "expiry_alert_days",
    "label": "Expiry Alert Days",
    "fieldtype": "Int",
@@ -39,6 +52,7 @@
  "field_order": [
   "quarantine_warehouse",
   "sales_warehouse",
+  "return_warehouse",
   "expiry_alert_days"
  ],
  "track_changes": 1,

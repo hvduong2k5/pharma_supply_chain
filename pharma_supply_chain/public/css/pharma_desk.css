@@ -1,0 +1,244 @@
+/* Pharma Supply Chain — Native Frappe/ERPNext v16 Desk Theme
+ * Design tokens from erpnext_pharmacy_design_system (calm clinical teal, clean enterprise hierarchy)
+ */
+
+@import url("https://fonts.googleapis.com/css2?family=Alata&family=Instrument+Sans:wght@400;500;600;700&family=Source+Code+Pro:wght@500;600&display=swap");
+
+:root {
+	--pharma-primary: #16856B;
+	--pharma-primary-hover: #116A55;
+	--pharma-primary-container: #E7F4ED;
+	--pharma-on-primary-container: #00382B;
+	--pharma-bg: #F7F8FA;
+	--pharma-surface: #FFFFFF;
+	--pharma-text: #20252B;
+	--pharma-text-muted: #667085;
+	--pharma-border: #E4E7EC;
+	--pharma-info: #0053DB;
+	--pharma-info-bg: #EEF0FF;
+	--pharma-warning: #B56100;
+	--pharma-warning-bg: #FFEDE3;
+	--pharma-hold: #D04B00;
+	--pharma-hold-bg: #FFEDE7;
+	--pharma-error: #BA1A1A;
+	--pharma-error-bg: #FFEDEA;
+	--pharma-success: #006E2D;
+	--pharma-success-bg: #C5FFC8;
+	--pharma-neutral: #555F73;
+	--pharma-neutral-bg: #ECF0FF;
+
+	/* Native Frappe light theme variable overrides */
+	--primary: var(--pharma-primary);
+	--btn-primary: var(--pharma-primary);
+	--bg-color: var(--pharma-bg);
+	--fg-color: var(--pharma-surface);
+	--text-color: var(--pharma-text);
+	--text-muted: var(--pharma-text-muted);
+	--border-color: var(--pharma-border);
+	--control-bg: #FFFFFF;
+	--font-stack: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body,
+.desk-container {
+	font-family: var(--font-stack);
+	color: var(--pharma-text);
+	background-color: var(--pharma-bg);
+}
+
+/* Crisp heading typography */
+.page-title .title-text,
+.workspace-title,
+.widget.number-widget-box .number {
+	font-family: "Alata", "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+	letter-spacing: -0.01em;
+}
+
+/* Monospace formatting for technical IDs / batch codes */
+.pharma-mono {
+	font-family: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12px;
+	font-weight: 500;
+}
+
+/* Primary buttons */
+.btn-primary,
+.btn.btn-primary {
+	background-color: var(--pharma-primary);
+	border-color: var(--pharma-primary);
+	color: #FFFFFF;
+	border-radius: 6px;
+	transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.btn-primary:hover,
+.btn-primary:focus,
+.btn.btn-primary:hover,
+.btn.btn-primary:focus {
+	background-color: var(--pharma-primary-hover);
+	border-color: var(--pharma-primary-hover);
+	color: #FFFFFF;
+}
+
+.btn-default,
+.btn-secondary {
+	border-radius: 6px;
+	border-color: var(--pharma-border);
+}
+
+/* Subtle Desk navigation & active state */
+.desk-sidebar .standard-sidebar-item.selected,
+.desk-sidebar .standard-sidebar-item:hover {
+	background-color: var(--pharma-primary-container);
+	color: var(--pharma-on-primary-container);
+	border-radius: 6px;
+}
+
+.desk-sidebar .standard-sidebar-item.selected a,
+.desk-sidebar .standard-sidebar-item.selected .sidebar-item-label {
+	color: var(--pharma-on-primary-container);
+	font-weight: 600;
+}
+
+/* Clean bordered forms, sections, and widgets */
+.form-layout,
+.widget.shortcut-widget-box,
+.widget.number-widget-box {
+	border: 1px solid var(--pharma-border);
+	border-radius: 8px;
+	box-shadow: none;
+}
+
+.widget.shortcut-widget-box:hover {
+	border-color: var(--pharma-primary);
+	background-color: var(--pharma-primary-container);
+	transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.widget.number-widget-box {
+	background-color: var(--pharma-surface);
+	padding: 16px 18px;
+}
+
+.widget.number-widget-box .widget-title {
+	color: var(--pharma-text-muted);
+	font-size: 13px;
+	font-weight: 500;
+}
+
+/* Form controls */
+.frappe-control .input-with-feedback,
+.frappe-control select.input-with-feedback {
+	border: 1px solid var(--pharma-border);
+	border-radius: 6px;
+	min-height: 36px;
+}
+
+.frappe-control .input-with-feedback:focus {
+	border-color: var(--pharma-primary);
+	box-shadow: 0 0 0 2px rgba(22, 133, 107, 0.14);
+}
+
+/* Tables & Reports */
+.datatable .dt-header .dt-cell--header,
+.grid-heading-row {
+	background-color: #F7F8FA;
+	border-color: var(--pharma-border);
+	color: var(--pharma-text);
+	font-weight: 600;
+}
+
+.grid-row,
+.datatable .dt-row {
+	border-color: var(--pharma-border);
+}
+
+/* Semantic Pharma Status Pills (9999px full pill) */
+.pharma-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 10px;
+	border-radius: 9999px;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 18px;
+	white-space: nowrap;
+}
+
+.pharma-pill-quarantine {
+	background-color: var(--pharma-warning-bg);
+	color: var(--pharma-warning);
+	border: 1px solid rgba(181, 97, 0, 0.25);
+}
+
+.pharma-pill-released {
+	background-color: var(--pharma-success-bg);
+	color: var(--pharma-success);
+	border: 1px solid rgba(0, 110, 45, 0.25);
+}
+
+.pharma-pill-hold {
+	background-color: var(--pharma-hold-bg);
+	color: var(--pharma-hold);
+	border: 1px solid rgba(208, 75, 0, 0.25);
+}
+
+.pharma-pill-recalled {
+	background-color: var(--pharma-error-bg);
+	color: var(--pharma-error);
+	border: 1px solid rgba(186, 26, 26, 0.25);
+}
+
+.pharma-pill-draft,
+.pharma-pill-neutral {
+	background-color: var(--pharma-neutral-bg);
+	color: var(--pharma-neutral);
+	border: 1px solid rgba(85, 95, 115, 0.2);
+}
+
+.pharma-pill-info {
+	background-color: var(--pharma-info-bg);
+	color: var(--pharma-info);
+	border: 1px solid rgba(0, 83, 219, 0.22);
+}
+
+/* Subtle inline notice banner */
+.pharma-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 14px;
+	border-radius: 6px;
+	border: 1px solid var(--pharma-border);
+	font-size: 13px;
+}
+
+/* Quick-return button to Pharma Overview in top navbar */
+.pharma-home-btn {
+	background-color: var(--pharma-primary-container);
+	color: var(--pharma-on-primary-container);
+	border: 1px solid rgba(22, 133, 107, 0.3);
+	border-radius: 6px;
+	font-size: 12px;
+	font-weight: 600;
+	padding: 4px 10px;
+	line-height: 18px;
+	transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.pharma-home-btn:hover,
+.pharma-home-btn:focus {
+	background-color: var(--pharma-primary);
+	color: #FFFFFF;
+	border-color: var(--pharma-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition: none !important;
+	}
+}

@@ -1,0 +1,16 @@
+{
+ "color": "#D04B00",
+ "docstatus": 0,
+ "doctype": "Number Card",
+ "document_type": "Batch",
+ "function": "Count",
+ "idx": 0,
+ "is_public": 1,
+ "is_standard": 1,
+ "label": "Lô cận hạn (≤ 90 ngày)",
+ "method": "pharma_supply_chain.alerts.get_near_expiry_card_count",
+ "module": "Pharma Supply Chain",
+ "name": "Pharma Near Expiry Batches",
+ "show_percentage_stats": 0,
+ "type": "Custom"
+}
