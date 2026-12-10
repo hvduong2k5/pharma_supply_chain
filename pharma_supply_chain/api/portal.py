@@ -1273,6 +1273,95 @@ def get_pos_catalog():
 
 
 @frappe.whitelist()
+def get_prescription_cart(name: str):
+	"""Return POS-ready rows for a verified Prescription."""
+	_require_authenticated()
+	rx = frappe.get_doc("Prescription", name)
+	rx.check_permission("read")
+	if rx.status != "Verified":
+		frappe.throw(_("Chỉ đơn thuốc đã xác minh (Verified) mới dùng được ở POS."))
+
+	settings = _get_settings_dict()
+	sales_wh = settings.get("sales_warehouse")
+	rows = []
+	warnings = []
+	for item in rx.items:
+		meta = frappe.db.get_value(
+			"Item",
+			item.item_code,
+			[
+				"item_name",
+				"stock_uom",
+				"has_batch_no",
+				"has_serial_no",
+				"disabled",
+				"pharma_is_prescription_drug",
+			],
+			as_dict=True,
+		)
+		if not meta or meta.disabled:
+			warnings.append(_("{0} không còn bán được.").format(item.item_code))
+			continue
+
+		uom = item.uom or meta.stock_uom
+		if uom != meta.stock_uom:
+			warnings.append(
+				_("{0}: đơn vị tính {1} khác đơn vị tồn {2}; cần dược sĩ kiểm tra.").format(
+					item.item_code, uom, meta.stock_uom
+				)
+			)
+
+		available, fefo_batch, fefo_expiry = (0.0, None, None)
+		if sales_wh:
+			available, fefo_batch, fefo_expiry = _find_fefo_batch(item.item_code, sales_wh)
+
+		serials = []
+		if cint(meta.has_serial_no) and sales_wh:
+			serials = frappe.get_all(
+				"Serial No",
+				filters={"item_code": item.item_code, "warehouse": sales_wh, "status": "Active"},
+				pluck="name",
+				order_by="creation asc",
+				limit=20,
+			)
+			available = len(serials)
+
+		rate = flt(
+			frappe.db.get_value(
+				"Item Price",
+				{"item_code": item.item_code, "price_list": "Standard Selling"},
+				"price_list_rate",
+			)
+		)
+		rows.append(
+			{
+				"item_code": item.item_code,
+				"item_name": meta.item_name,
+				"uom": uom,
+				"stock_uom": meta.stock_uom,
+				"qty": flt(item.prescribed_qty),
+				"rate": rate,
+				"is_etc": cint(meta.pharma_is_prescription_drug),
+				"has_batch_no": cint(meta.has_batch_no),
+				"has_serial_no": cint(meta.has_serial_no),
+				"available_qty": flt(available),
+				"fefo_batch": fefo_batch,
+				"fefo_expiry": fefo_expiry,
+				"available_serials": serials,
+			}
+		)
+
+	return {
+		"name": rx.name,
+		"patient_name": rx.patient_name,
+		"customer": rx.customer,
+		"status": rx.status,
+		"items": rows,
+		"warnings": warnings,
+	}
+
+
+@frappe.whitelist()
 def pos_checkout(
 	customer: str = "",
 	items: str | list | None = None,
@@ -1321,11 +1410,11 @@ def pos_checkout(
 		inv.is_pos = 1
 		inv.pos_profile = pos_profile
 
-	for r in cart:
+	for row_idx, r in enumerate(cart, start=1):
 		code = (r.get("item_code") or "").strip()
 		qty = flt(r.get("qty"))
 		if not code or qty <= 0:
-			continue
+			frappe.throw(_("Dòng {0} trong giỏ không có mã hàng hoặc số lượng <= 0.").format(row_idx))
 		meta = (
 			frappe.db.get_value("Item", code, ["stock_uom", "has_serial_no"], as_dict=True) or frappe._dict()
 		)

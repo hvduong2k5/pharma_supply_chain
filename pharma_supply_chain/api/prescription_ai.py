@@ -71,7 +71,7 @@ def _find_fefo_batch(item_code, warehouse):
 				item_code=item_code,
 				warehouse=warehouse,
 				for_stock_levels=True,
-				ignore_reserved_stock=True,
+				ignore_reserved_stock=False,
 			)
 		)
 		if qty > 0:

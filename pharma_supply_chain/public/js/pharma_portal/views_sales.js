@@ -824,13 +824,28 @@
 			selectedObj: null,
 		};
 		let selectedPrescription = "";
+		let rxDetail = null;
 		let paymentMode = "Cash";
 		let posErrorMsg = "";
 
 		function addToCart(item) {
 			posErrorMsg = "";
+			const available = Number(item.available_qty || 0);
+			if (available <= 0) {
+				PP.toast(`${item.item_name || item.item_code} đã hết tồn khả dụng.`, "error");
+				return;
+			}
 			const existing = cart.find((c) => c.item_code === item.item_code);
 			if (existing) {
+				if (existing.qty + 1 > Number(existing.available_qty || 0)) {
+					PP.toast(
+						`Chỉ còn ${PP.fmtNum(existing.available_qty)} ${existing.uom} cho ${
+							existing.item_name
+						}.`,
+						"error"
+					);
+					return;
+				}
 				existing.qty += 1;
 			} else {
 				cart.push({
@@ -841,9 +856,74 @@
 					qty: 1,
 					is_etc: item.is_etc,
 					fefo_batch: item.fefo_batch,
+					available_qty: available,
+					available_serials: item.available_serials || [],
 				});
 			}
 			render();
+		}
+
+		function applyPrescription(mode) {
+			if (!rxDetail) return;
+			if (mode === "replace") cart = [];
+			if (mode !== "link") {
+				(rxDetail.items || []).forEach((it) => {
+					if (Number(it.available_qty || 0) <= 0) {
+						PP.toast(`${it.item_name || it.item_code} đã hết tồn khả dụng.`, "error");
+						return;
+					}
+					const existing = cart.find(
+						(c) => c.item_code === it.item_code && c.uom === it.uom
+					);
+					if (existing) {
+						existing.qty += Number(it.qty || 0);
+					} else {
+						cart.push({
+							item_code: it.item_code,
+							item_name: it.item_name,
+							uom: it.uom,
+							rate: it.rate || 0,
+							qty: Number(it.qty || 0),
+							is_etc: it.is_etc,
+							fefo_batch: it.fefo_batch,
+							available_qty: it.available_qty,
+							available_serials: it.available_serials || [],
+						});
+					}
+				});
+			}
+			posErrorMsg = "";
+			render();
+		}
+
+		function rxCartMismatch() {
+			if (!selectedPrescription || !rxDetail) return [];
+			const expected = {};
+			(rxDetail.items || []).forEach((it) => {
+				const key = `${it.item_code}||${it.uom}`;
+				expected[key] = (expected[key] || 0) + Number(it.qty || 0);
+			});
+			const actual = {};
+			cart.forEach((c) => {
+				const key = `${c.item_code}||${c.uom}`;
+				actual[key] = (actual[key] || 0) + Number(c.qty || 0);
+			});
+			const issues = [];
+			Object.keys(expected).forEach((key) => {
+				if (Number(expected[key]) !== Number(actual[key] || 0)) {
+					issues.push(
+						`${key.split("||")[0]}: đơn ${PP.fmtNum(expected[key])} / giỏ ${PP.fmtNum(
+							actual[key] || 0
+						)}`
+					);
+				}
+			});
+			Object.keys(actual).forEach((key) => {
+				if (!(key in expected)) {
+					issues.push(`${key.split("||")[0]}: có trong giỏ nhưng không có trong đơn`);
+				}
+			});
+			return issues;
 		}
 
 		function showReceiptModal(receipt) {
@@ -922,6 +1002,93 @@
 					<button class="pp-btn pp-btn-primary" onclick="PharmaPortal.closeModal()">Tiếp tục bán hàng</button>
 				`,
 			});
+		}
+
+		function showCheckoutConfirm() {
+			const total = cart.reduce((sum, c) => sum + Number(c.qty) * Number(c.rate), 0);
+			const lines = cart
+				.map(
+					(c) => `
+				<tr>
+					<td>${PP.escape(c.item_name)}</td>
+					<td class="pp-num">${PP.fmtNum(c.qty)} ${PP.escape(c.uom)}</td>
+					<td class="pp-mono">${
+						c.fefo_batch
+							? `Lô ${PP.escape(c.fefo_batch)}`
+							: (c.available_serials || []).length
+							? `Serial: ${PP.escape(
+									(c.available_serials || [])
+										.slice(0, Math.ceil(c.qty))
+										.join(", ")
+							  )}`
+							: "Không quản lý lô/serial"
+					}</td>
+				</tr>`
+				)
+				.join("");
+			PP.openModal({
+				title: "Xác nhận thanh toán",
+				large: true,
+				bodyHtml: `
+					<div class="pp-help" style="margin-bottom:8px;">Lô/serial dưới đây là dự kiến (FEFO); nếu lô không đủ, hệ thống có thể chọn lô gần hết hạn kế tiếp.</div>
+					<div class="pp-table-wrap">
+						<table class="pp-table">
+							<thead><tr><th>Thuốc</th><th class="pp-num">Số lượng</th><th>Lô / Serial dự kiến</th></tr></thead>
+							<tbody>${lines}</tbody>
+						</table>
+					</div>
+					<div style="margin-top:10px;font-size:13px;">
+						Khách hàng: <strong>${PP.escape(selectedCustomer || "—")}</strong>
+						${
+							selectedPrescription
+								? ` • Đơn thuốc: <strong class="pp-mono">${PP.escape(
+										selectedPrescription
+								  )}</strong>`
+								: ""
+						}
+					</div>
+					<div style="margin-top:4px;">Tổng thanh toán: <strong>${PP.fmtMoney(total)}</strong></div>
+				`,
+				footerHtml: `
+					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+					<button class="pp-btn pp-btn-primary" id="pos-confirm-pay">Xác nhận thanh toán</button>`,
+				onMount() {
+					document.getElementById("pos-confirm-pay").onclick = () => {
+						PP.closeModal();
+						doCheckout();
+					};
+				},
+			});
+		}
+
+		async function doCheckout() {
+			posErrorMsg = "";
+			try {
+				const receipt = await PP.call("pharma_supply_chain.api.portal.pos_checkout", {
+					customer: selectedCustomer,
+					prescription: selectedPrescription,
+					mode_of_payment: paymentMode,
+					items: cart,
+				});
+				cart = [];
+				selectedPrescription = "";
+				rxDetail = null;
+				selectedCustomer = "";
+				posCustomerState.selected = "";
+				posCustomerState.selectedObj = null;
+				posCustomerState.query = "";
+				posData = await PP.call("pharma_supply_chain.api.portal.get_pos_catalog");
+				posCustomerState.items = posData.customers || [];
+				posCustomerState.total = Number(
+					posData.customers_total || (posData.customers || []).length
+				);
+				await PP.refreshBootstrap();
+				render();
+				showReceiptModal(receipt);
+			} catch (err) {
+				posErrorMsg = err.message;
+				render();
+			}
 		}
 
 		function render() {
@@ -1096,6 +1263,49 @@
 							</div>
 
 							${
+								rxDetail
+									? `
+							<div class="pp-panel" style="margin-bottom:12px;border:1px solid var(--pp-border);border-radius:6px;">
+								<div class="pp-panel-header" style="padding:8px 12px;">
+									<strong style="font-size:13px;">Thuốc trong đơn ${PP.escape(rxDetail.name)}</strong>
+									<span class="pp-help">${PP.escape(rxDetail.patient_name || "")}</span>
+								</div>
+								<div class="pp-panel-body" style="padding:8px 12px;">
+									<table class="pp-table">
+										<thead><tr><th>Thuốc</th><th class="pp-num">SL</th><th>ĐVT</th><th class="pp-num">Khả dụng</th></tr></thead>
+										<tbody>
+											${(rxDetail.items || [])
+												.map(
+													(it) => `
+											<tr>
+												<td><span class="pp-mono">${PP.escape(it.item_code)}</span> ${PP.escape(it.item_name || "")}</td>
+												<td class="pp-num">${PP.fmtNum(it.qty)}</td>
+												<td>${PP.escape(it.uom || "")}</td>
+												<td class="pp-num">${PP.fmtNum(it.available_qty)}</td>
+											</tr>`
+												)
+												.join("")}
+										</tbody>
+									</table>
+									${(rxDetail.warnings || [])
+										.map(
+											(w) =>
+												`<div class="pp-alert pp-alert-warning" style="font-size:12px;margin-top:6px;">${PP.escape(
+													w
+												)}</div>`
+										)
+										.join("")}
+									<div style="display:flex;gap:6px;margin-top:8px;">
+										<button type="button" class="pp-btn pp-btn-sm pp-btn-primary" id="pos-rx-replace">Thay giỏ</button>
+										<button type="button" class="pp-btn pp-btn-sm" id="pos-rx-merge">Gộp vào giỏ</button>
+										<button type="button" class="pp-btn pp-btn-sm" id="pos-rx-link">Chỉ gắn đơn</button>
+									</div>
+								</div>
+							</div>`
+									: ""
+							}
+
+							${
 								cartHasEtc && !selectedPrescription
 									? `<div class="pp-alert pp-alert-warning" style="font-size:12px;">Giỏ hàng có <strong>thuốc kê đơn (ETC)</strong>. Vui lòng chọn Đơn thuốc đã xác minh ở trên (nếu cố thanh toán không đơn, chốt chặn server sẽ từ chối).</div>`
 									: ""
@@ -1201,11 +1411,31 @@
 				},
 			});
 
-			document.getElementById("pos-rx").onchange = (e) => {
+			document.getElementById("pos-rx").onchange = async (e) => {
 				selectedPrescription = e.target.value;
+				rxDetail = null;
 				posErrorMsg = "";
+				if (selectedPrescription) {
+					try {
+						rxDetail = await PP.call(
+							"pharma_supply_chain.api.portal.get_prescription_cart",
+							{ name: selectedPrescription }
+						);
+					} catch (err) {
+						selectedPrescription = "";
+						PP.toast(err.message, "error");
+					}
+				}
 				render();
 			};
+
+			const bindRxAction = (id, mode) => {
+				const el = document.getElementById(id);
+				if (el) el.onclick = () => applyPrescription(mode);
+			};
+			bindRxAction("pos-rx-replace", "replace");
+			bindRxAction("pos-rx-merge", "merge");
+			bindRxAction("pos-rx-link", "link");
 
 			container.querySelectorAll(".pp-tab[data-pm]").forEach((btn) => {
 				btn.onclick = () => {
@@ -1235,41 +1465,28 @@
 			container.querySelectorAll(".pos-step-plus").forEach((btn) => {
 				btn.onclick = () => {
 					const idx = Number(btn.getAttribute("data-idx"));
+					if (cart[idx].qty + 1 > Number(cart[idx].available_qty || 0)) {
+						PP.toast(
+							`Chỉ còn ${PP.fmtNum(cart[idx].available_qty)} cho ${
+								cart[idx].item_name
+							}.`,
+							"error"
+						);
+						return;
+					}
 					cart[idx].qty += 1;
 					render();
 				};
 			});
 
-			document.getElementById("pos-checkout-btn").onclick = async () => {
-				const btn = document.getElementById("pos-checkout-btn");
-				btn.disabled = true;
-				btn.textContent = "Đang xử lý thanh toán & trừ lô FEFO...";
-				posErrorMsg = "";
-				try {
-					const receipt = await PP.call("pharma_supply_chain.api.portal.pos_checkout", {
-						customer: selectedCustomer,
-						prescription: selectedPrescription,
-						mode_of_payment: paymentMode,
-						items: cart,
-					});
-					cart = [];
-					selectedPrescription = "";
-					selectedCustomer = "";
-					posCustomerState.selected = "";
-					posCustomerState.selectedObj = null;
-					posCustomerState.query = "";
-					posData = await PP.call("pharma_supply_chain.api.portal.get_pos_catalog");
-					posCustomerState.items = posData.customers || [];
-					posCustomerState.total = Number(
-						posData.customers_total || (posData.customers || []).length
-					);
-					await PP.refreshBootstrap();
+			document.getElementById("pos-checkout-btn").onclick = () => {
+				const issues = rxCartMismatch();
+				if (issues.length) {
+					posErrorMsg = `Giỏ hàng lệch với đơn thuốc: ${issues.join("; ")}`;
 					render();
-					showReceiptModal(receipt);
-				} catch (err) {
-					posErrorMsg = err.message;
-					render();
+					return;
 				}
+				showCheckoutConfirm();
 			};
 		}
 
