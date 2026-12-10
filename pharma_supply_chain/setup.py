@@ -116,6 +116,11 @@ def after_install():
 
 	import_drug_catalog()
 
+	if frappe.conf.get("pharma_load_dav_updates_on_install", 1) not in (0, "0", False):
+		from pharma_supply_chain.dav_import import apply_updates_file
+
+		apply_updates_file(apply=True)
+
 
 def setup_pharma_defaults():
 	"""Create Pharma Pharmacist role, standard UOMs, Item Groups, and FEFO Stock Settings."""
