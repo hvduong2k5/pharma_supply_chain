@@ -24,23 +24,28 @@
 			invoices = invPage.rows;
 		}
 
-		const [, parties, customerSearchInit, catalogItems, allBatches, allPrescriptions] =
-			await Promise.all([
-				loadInvoices(),
-				PP.ensureParties(),
-				PP.call("pharma_supply_chain.api.customers.search_customers", {
-					query: "",
-					limit: 20,
-					offset: 0,
-				}),
-				PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
-				PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
-				PP.list("pharma_supply_chain.api.portal.list_prescriptions", {
-					status: "Verified",
-					available_only: 1,
-					limit: 100,
-				}).catch(() => []),
-			]);
+		let allPrescriptions = [];
+
+		async function loadPrescriptions() {
+			allPrescriptions = await PP.list("pharma_supply_chain.api.portal.list_prescriptions", {
+				status: "Verified",
+				available_only: 1,
+				limit: 100,
+			}).catch(() => []);
+		}
+
+		const [, parties, customerSearchInit, catalogItems, allBatches] = await Promise.all([
+			loadInvoices(),
+			PP.ensureParties(),
+			PP.call("pharma_supply_chain.api.customers.search_customers", {
+				query: "",
+				limit: 20,
+				offset: 0,
+			}),
+			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
+			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
+			loadPrescriptions(),
+		]);
 		const itemMap = {};
 		catalogItems.forEach((it) => {
 			itemMap[it.item_code] = it;
@@ -118,8 +123,11 @@
 									? ` Đơn thuốc ${res.reopened_prescription} đã tự động mở lại trạng thái Verified.`
 									: "";
 							PP.toast(`Đã hủy hóa đơn ${inv.name}.${rxToast}`, "warning");
-							await PP.refreshBootstrap();
-							await loadInvoices(false);
+							await Promise.all([
+								PP.refreshBootstrap(),
+								loadInvoices(false),
+								loadPrescriptions(),
+							]);
 							render();
 						} catch (err) {
 							btn.disabled = false;
@@ -449,7 +457,9 @@
 											<td>
 												${
 													inv.pharma_prescription
-														? `<a href="#prescriptions" class="pp-mono">${PP.escape(
+														? `<a href="#prescriptions/${PP.escape(
+																inv.pharma_prescription
+														  )}" class="pp-mono">${PP.escape(
 																inv.pharma_prescription
 														  )}</a>`
 														: `<span class="pp-help">—</span>`
@@ -458,6 +468,7 @@
 											<td class="pp-num"><strong>${PP.fmtMoney(inv.grand_total)}</strong></td>
 											<td>${PP.statusPill(inv.docstatus === 0 ? "Draft" : inv.status)}</td>
 											<td>
+												<div style="display:flex;gap:6px;flex-wrap:wrap;">
 												${
 													inv.docstatus === 0
 														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm sinv-submit-row" data-name="${PP.escape(
@@ -471,6 +482,7 @@
 														  )}">✕ Hủy hóa đơn</button>`
 														: `<span class="pp-help">—</span>`
 												}
+												</div>
 											</td>
 										</tr>`;
 												})

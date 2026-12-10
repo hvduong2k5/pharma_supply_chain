@@ -123,8 +123,66 @@ def _sync_prescription_scan_status(invoice_name: str, target_status: str, clear_
 		frappe.db.set_value("Prescription Scan", scan_name, updates)
 
 
+def _add_prescription_audit_comment(prescription_name: str, message: str):
+	if not prescription_name or not frappe.db.exists("Prescription", prescription_name):
+		return
+	frappe.get_doc(
+		{
+			"doctype": "Comment",
+			"comment_type": "Comment",
+			"reference_doctype": "Prescription",
+			"reference_name": prescription_name,
+			"comment_email": frappe.session.user or "Administrator",
+			"content": message,
+		}
+	).insert(ignore_permissions=True)
+
+
+def _resolve_prescription_for_return(doc) -> str | None:
+	rx_name = doc.get("pharma_prescription")
+	if rx_name and frappe.db.exists("Prescription", rx_name):
+		return rx_name
+	source_inv = doc.get("return_against")
+	if not source_inv:
+		return None
+	rx_name = frappe.db.get_value("Sales Invoice", source_inv, "pharma_prescription")
+	if rx_name and frappe.db.exists("Prescription", rx_name):
+		return rx_name
+	return frappe.db.get_value("Prescription", {"sales_invoice": source_inv}, "name")
+
+
+def _record_return_audit(doc, cancelled: bool = False):
+	"""Record an audit note on the linked Prescription when a Sales Return is submitted/cancelled.
+
+	Business rule (SALE-09 / GPP): a Sales Return keeps the Prescription in ``Dispensed``
+	status (does NOT reopen it to ``Verified``) because medication was physically dispensed
+	and returned to Quarantine/Return warehouse for QC review.
+	"""
+	rx_name = _resolve_prescription_for_return(doc)
+	if not rx_name:
+		return
+	source_inv = doc.get("return_against") or ""
+	if cancelled:
+		msg = _(
+			"[Hủy phiếu trả hàng] Phiếu trả hàng {0} (từ hóa đơn {1}) đã bị hủy. "
+			"Đơn thuốc giữ nguyên trạng thái Dispensed."
+		).format(doc.name, source_inv)
+	else:
+		items_summary = ", ".join(
+			f"{row.item_code} x {_fmt_decimal(abs(Decimal(str(row.qty or 0))))} {row.uom or ''}".strip()
+			for row in (doc.get("items") or [])
+		)
+		wh = doc.get("set_warehouse") or (doc.items[0].warehouse if doc.get("items") else "")
+		msg = _(
+			"[Trả hàng] Phiếu trả hàng {0} (từ hóa đơn {1}) đã nhập kho {2} ({3}). "
+			"Đơn thuốc giữ nguyên trạng thái Dispensed (không mở lại Verified)."
+		).format(doc.name, source_inv, wh, items_summary)
+	_add_prescription_audit_comment(rx_name, msg)
+
+
 def dispense(doc, method=None):
 	if doc.is_return:
+		_record_return_audit(doc, cancelled=False)
 		return
 	if doc.get("pharma_prescription"):
 		rx = frappe.get_doc("Prescription", doc.pharma_prescription, for_update=True)
@@ -139,10 +197,17 @@ def dispense(doc, method=None):
 
 def undo_dispense(doc, method=None):
 	if doc.is_return:
+		_record_return_audit(doc, cancelled=True)
 		return
 	rx = frappe.db.get_value("Prescription", {"sales_invoice": doc.name}, "name")
 	if rx:
 		frappe.db.set_value("Prescription", rx, {"status": "Verified", "sales_invoice": None})
+		_add_prescription_audit_comment(
+			rx,
+			_("[Hủy hóa đơn] Hóa đơn {0} đã bị hủy; đơn thuốc tự động mở lại trạng thái Verified.").format(
+				doc.name
+			),
+		)
 	_sync_prescription_scan_status(doc.name, "Scanned", clear_invoice=True)
 
 

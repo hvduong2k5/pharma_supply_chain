@@ -328,6 +328,15 @@
 							</div>
 						</div>
 
+						<div style="margin-bottom:16px;">
+							<label class="pp-check-row">
+								<input type="checkbox" id="set-allow-pharm-return" ${
+									s.allow_pharmacist_sales_return ? "checked" : ""
+								} />
+								<span>Cho phép Dược sĩ (Pharma Pharmacist) lập Hóa đơn trả hàng (Sales Return) về Kho Thu Hồi / Cách Ly</span>
+							</label>
+						</div>
+
 						<div style="display:flex;justify-content:flex-end;">
 							<button type="button" class="pp-btn pp-btn-primary" id="set-save-btn">💾 Lưu cấu hình dược phẩm</button>
 						</div>
@@ -394,6 +403,11 @@
 						expiry_alert_days: Number(
 							document.getElementById("set-exp-days").value || 90
 						),
+						allow_pharmacist_sales_return: document.getElementById(
+							"set-allow-pharm-return"
+						).checked
+							? 1
+							: 0,
 					});
 					await PP.ensureParties(true);
 					await PP.refreshBootstrap();

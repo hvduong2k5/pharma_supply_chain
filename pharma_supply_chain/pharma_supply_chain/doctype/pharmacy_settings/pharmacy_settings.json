@@ -54,6 +54,13 @@
    "fieldtype": "Check",
    "default": "0",
    "description": "Bắt buộc người xác minh đơn thuốc ETC khác người tạo đơn."
+  },
+  {
+   "fieldname": "allow_pharmacist_sales_return",
+   "label": "Allow Pharmacist Sales Return",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "Cho phép Dược sĩ (Pharma Pharmacist) lập hóa đơn trả hàng (Sales Return) về kho cách ly/thu hồi."
   }
  ],
  "field_order": [
@@ -61,7 +68,8 @@
   "sales_warehouse",
   "return_warehouse",
   "expiry_alert_days",
-  "enforce_verifier_segregation"
+  "enforce_verifier_segregation",
+  "allow_pharmacist_sales_return"
  ],
  "track_changes": 1,
  "issingle": 1

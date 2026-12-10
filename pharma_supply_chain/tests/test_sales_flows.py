@@ -10,11 +10,15 @@ from pharma_supply_chain.api.customers import (
 )
 from pharma_supply_chain.api.portal import (
 	cancel_prescription,
+	cancel_sales_invoice,
 	create_batch_release,
 	create_prescription,
 	create_purchase_receipt,
 	create_sales_invoice,
+	create_sales_return,
+	get_portal_bootstrap,
 	get_prescription_cart,
+	get_prescription_history,
 	list_batches,
 	list_items,
 	list_prescriptions,
@@ -1324,3 +1328,102 @@ class TestPrescriptionInvoiceSync(IntegrationTestCase):
 		scan.reload()
 		self.assertEqual(scan.scan_status, "Scanned")
 		self.assertFalse(scan.sales_invoice)
+
+	def test_cancel_invoice_reopens_prescription_and_adds_audit(self):
+		rx = self._make_rx([{"item_code": SYNC_ETC_ITEM, "prescribed_qty": 3, "uom": "Viên"}])
+		inv = self._make_invoice(
+			[{"item_code": SYNC_ETC_ITEM, "qty": 3, "uom": "Viên"}],
+			prescription=rx.name,
+		)
+		inv.insert(ignore_permissions=True)
+		inv.submit()
+
+		rx.reload()
+		self.assertEqual(rx.status, "Dispensed")
+		self.assertEqual(rx.sales_invoice, inv.name)
+
+		res = cancel_sales_invoice(inv.name)
+		self.assertEqual(res["docstatus"], 2)
+		self.assertEqual(res["reopened_prescription"], rx.name)
+
+		rx.reload()
+		self.assertEqual(rx.status, "Verified")
+		self.assertFalse(rx.sales_invoice)
+
+		history_texts = " ".join(str(h.get("to") or "") for h in get_prescription_history(rx.name))
+		self.assertIn("[Hủy hóa đơn]", history_texts)
+		self.assertIn(inv.name, history_texts)
+
+	def test_sales_return_keeps_prescription_dispensed_and_records_audit(self):
+		rx = self._make_rx([{"item_code": SYNC_ETC_ITEM, "prescribed_qty": 4, "uom": "Viên"}])
+		inv = self._make_invoice(
+			[{"item_code": SYNC_ETC_ITEM, "qty": 4, "uom": "Viên"}],
+			prescription=rx.name,
+		)
+		inv.insert(ignore_permissions=True)
+		inv.submit()
+
+		ret_res = create_sales_return(inv.name, RETURN_WH, {SYNC_ETC_ITEM: 2})
+		self.assertEqual(ret_res["prescription"], rx.name)
+		self.assertEqual(ret_res["warehouse"], RETURN_WH)
+
+		# Business rule (SALE-09): Return keeps Prescription Dispensed & linked to original invoice
+		rx.reload()
+		self.assertEqual(rx.status, "Dispensed")
+		self.assertEqual(rx.sales_invoice, inv.name)
+
+		history_texts = " ".join(str(h.get("to") or "") for h in get_prescription_history(rx.name))
+		self.assertIn("[Trả hàng]", history_texts)
+		self.assertIn(ret_res["name"], history_texts)
+
+		# Cancelling the return invoice must NOT reopen the Prescription
+		cancel_ret = cancel_sales_invoice(ret_res["name"])
+		self.assertEqual(cancel_ret["reopened_prescription"], "")
+		rx.reload()
+		self.assertEqual(rx.status, "Dispensed")
+		self.assertEqual(rx.sales_invoice, inv.name)
+
+		history_texts_after = " ".join(str(h.get("to") or "") for h in get_prescription_history(rx.name))
+		self.assertIn("[Hủy phiếu trả hàng]", history_texts_after)
+
+	def test_pharmacist_sales_return_permission_controlled_by_settings(self):
+		pharm_email = "sync_pharmacist_ret@example.com"
+		_ensure_cust_user(pharm_email, "Sync Pharmacist", ["Pharma Pharmacist", "Sales User"])
+
+		rx = self._make_rx([{"item_code": SYNC_ETC_ITEM, "prescribed_qty": 2, "uom": "Viên"}])
+		inv = self._make_invoice(
+			[{"item_code": SYNC_ETC_ITEM, "qty": 2, "uom": "Viên"}],
+			prescription=rx.name,
+		)
+		inv.insert(ignore_permissions=True)
+		inv.submit()
+
+		# Default: allow_pharmacist_sales_return = 0 -> Pharmacist blocked
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.allow_pharmacist_sales_return = 0
+		settings.save(ignore_permissions=True)
+
+		frappe.set_user(pharm_email)
+		self.assertFalse(get_portal_bootstrap()["capabilities"]["can_return"])
+		with self.assertRaises(frappe.PermissionError):
+			create_sales_return(inv.name, RETURN_WH, {SYNC_ETC_ITEM: 1})
+
+		# Enabled: allow_pharmacist_sales_return = 1 -> Pharmacist allowed
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.allow_pharmacist_sales_return = 1
+		settings.save(ignore_permissions=True)
+
+		try:
+			frappe.set_user(pharm_email)
+			self.assertTrue(get_portal_bootstrap()["capabilities"]["can_return"])
+			ret_res = create_sales_return(inv.name, RETURN_WH, {SYNC_ETC_ITEM: 1})
+			self.assertTrue(ret_res["name"])
+			self.assertEqual(ret_res["prescription"], rx.name)
+			rx.reload()
+			self.assertEqual(rx.status, "Dispensed")
+		finally:
+			frappe.set_user("Administrator")
+			settings = frappe.get_single("Pharmacy Settings")
+			settings.allow_pharmacist_sales_return = 0
+			settings.save(ignore_permissions=True)

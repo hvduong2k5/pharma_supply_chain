@@ -51,6 +51,7 @@ def _get_settings_dict():
 			"sales_warehouse": "",
 			"return_warehouse": "",
 			"expiry_alert_days": 90,
+			"allow_pharmacist_sales_return": 0,
 		}
 	doc = frappe.get_single("Pharmacy Settings")
 	return {
@@ -58,7 +59,17 @@ def _get_settings_dict():
 		"sales_warehouse": doc.sales_warehouse or "",
 		"return_warehouse": doc.return_warehouse or "",
 		"expiry_alert_days": cint(doc.expiry_alert_days if doc.expiry_alert_days is not None else 90),
+		"allow_pharmacist_sales_return": cint(doc.get("allow_pharmacist_sales_return")),
 	}
+
+
+def _get_sales_return_roles():
+	roles = ["Sales Manager", "Accounts Manager", "System Manager"]
+	if frappe.db.exists("DocType", "Pharmacy Settings") and cint(
+		frappe.db.get_single_value("Pharmacy Settings", "allow_pharmacist_sales_return")
+	):
+		roles.append("Pharma Pharmacist")
+	return roles
 
 
 def _get_default_company(settings=None):
@@ -137,7 +148,7 @@ def _compute_capabilities(roles):
 		"can_cancel_invoice": bool(
 			{"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)
 		),
-		"can_return": bool({"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)),
+		"can_return": bool(set(_get_sales_return_roles()).intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
 		"can_run_alerts": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
 		"can_view_report": bool(
@@ -1461,9 +1472,13 @@ def cancel_sales_invoice(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("cancel")
-	linked_rx = frappe.db.get_value("Prescription", {"sales_invoice": doc.name}, "name")
+	linked_rx = (
+		""
+		if doc.is_return
+		else (frappe.db.get_value("Prescription", {"sales_invoice": doc.name}, "name") or "")
+	)
 	doc.cancel()
-	reopened_rx = None
+	reopened_rx = ""
 	if linked_rx and frappe.db.get_value("Prescription", linked_rx, "status") == "Verified":
 		reopened_rx = linked_rx
 	return {
@@ -1476,10 +1491,16 @@ def cancel_sales_invoice(name: str):
 @frappe.whitelist()
 def create_sales_return(source_invoice: str, warehouse: str, return_qty_map: str | dict | None = None):
 	_require_authenticated()
-	frappe.only_for(["Sales Manager", "Accounts Manager", "System Manager"])
+	allowed_roles = _get_sales_return_roles()
+	frappe.only_for(allowed_roles)
 	if not source_invoice or not frappe.db.exists("Sales Invoice", source_invoice):
 		frappe.throw(_("Không tìm thấy hóa đơn gốc {0}.").format(source_invoice))
 
+	source_rx = (
+		frappe.db.get_value("Sales Invoice", source_invoice, "pharma_prescription")
+		or frappe.db.get_value("Prescription", {"sales_invoice": source_invoice}, "name")
+		or ""
+	)
 	qty_map = _parse_json(return_qty_map, {}) or {}
 	ret = make_return_doc("Sales Invoice", source_invoice)
 	ret.update_stock = 1
@@ -1502,13 +1523,19 @@ def create_sales_return(source_invoice: str, warehouse: str, return_qty_map: str
 			row.batch_no = orig_batch
 			row.use_serial_batch_fields = 1
 
-	ret.insert()
+	# When Pharma Pharmacist is explicitly enabled via Pharmacy Settings, allow return submission
+	# even if their ERPNext role lacks direct Sales Invoice submit permission.
+	bypass_si_perm = not frappe.has_permission("Sales Invoice", "submit")
+	if bypass_si_perm:
+		ret.flags.ignore_permissions = True
+	ret.insert(ignore_permissions=bypass_si_perm)
 	ret.submit()
 	return {
 		"name": ret.name,
 		"return_against": source_invoice,
 		"warehouse": warehouse,
 		"grand_total": ret.grand_total,
+		"prescription": source_rx,
 	}
 
 
@@ -1878,7 +1905,11 @@ def get_pharmacy_settings():
 
 @frappe.whitelist()
 def save_pharmacy_settings(
-	quarantine_warehouse: str, sales_warehouse: str, return_warehouse: str = "", expiry_alert_days: int = 90
+	quarantine_warehouse: str,
+	sales_warehouse: str,
+	return_warehouse: str = "",
+	expiry_alert_days: int = 90,
+	allow_pharmacist_sales_return: int | None = None,
 ):
 	_require_authenticated()
 	frappe.has_permission("Pharmacy Settings", "write", throw=True)
@@ -1887,6 +1918,8 @@ def save_pharmacy_settings(
 	doc.sales_warehouse = sales_warehouse
 	doc.return_warehouse = return_warehouse or None
 	doc.expiry_alert_days = cint(expiry_alert_days)
+	if allow_pharmacist_sales_return is not None:
+		doc.allow_pharmacist_sales_return = cint(allow_pharmacist_sales_return)
 	doc.save()
 	return _get_settings_dict()
 
@@ -2012,4 +2045,29 @@ def _prescription_history(doc):
 					"label": _("Đổi trạng thái"),
 				}
 			)
+	comments = frappe.db.get_all(
+		"Comment",
+		filters={
+			"reference_doctype": "Prescription",
+			"reference_name": doc.name,
+			"comment_type": "Comment",
+		},
+		fields=["creation", "owner", "content"],
+		order_by="creation asc",
+		limit=100,
+	)
+	for cm in comments:
+		text = frappe.utils.strip_html(cm.content or "").strip()
+		if not text:
+			continue
+		history.append(
+			{
+				"when": cm.creation,
+				"by": cm.owner,
+				"from": None,
+				"to": text,
+				"label": _("Ghi chú kiểm toán"),
+			}
+		)
+	history.sort(key=lambda item: str(item.get("when") or ""))
 	return history
