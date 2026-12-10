@@ -6,6 +6,7 @@ so RBAC permissions, Stock Ledger, GL Entries, FEFO bundles, and pharma_supply_c
 """
 
 import json
+import re
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -445,6 +446,23 @@ def list_purchase_receipts():
 	return prs
 
 
+def _generate_batch_id(item_code: str, posting_date=None, reserved: set | None = None) -> str:
+	clean_code = re.sub(r"[^A-Z0-9-]+", "-", (item_code or "ITEM").upper()).strip("-")[:20] or "ITEM"
+	date_str = getdate(posting_date or today()).strftime("%Y%m%d")
+	prefix = f"LOT-{clean_code}-{date_str}"
+	existing = set(
+		frappe.get_all("Batch", filters={"name": ["like", f"{prefix}-%"]}, pluck="name") or []
+	)
+	if reserved:
+		existing.update(reserved)
+	seq = 1
+	while True:
+		candidate = f"{prefix}-{seq:02d}"
+		if candidate not in existing and not frappe.db.exists("Batch", candidate):
+			return candidate
+		seq += 1
+
+
 @frappe.whitelist()
 def create_purchase_receipt(payload: str | dict):
 	_require_authenticated()
@@ -486,13 +504,20 @@ def create_purchase_receipt(payload: str | dict):
 		pr.plc_conversion_rate = 1
 	pr.posting_date = data.get("posting_date") or today()
 
+	created_batches = set()
+	resolved_batches = []
+	today_date = getdate(today())
+
 	for r in rows:
 		item_code = (r.get("item_code") or "").strip()
 		qty = flt(r.get("qty"))
 		if not item_code or qty <= 0:
 			frappe.throw(_("Mỗi dòng nhập kho phải có Mã hàng và Số lượng > 0."))
 		item_meta = frappe.db.get_value(
-			"Item", item_code, ["stock_uom", "has_batch_no", "has_serial_no"], as_dict=True
+			"Item",
+			item_code,
+			["stock_uom", "has_batch_no", "has_serial_no", "shelf_life_in_days"],
+			as_dict=True,
 		)
 		if not item_meta:
 			frappe.throw(_("Không tìm thấy mặt hàng {0}.").format(item_code))
@@ -515,9 +540,51 @@ def create_purchase_receipt(payload: str | dict):
 		}
 
 		batch_id = (r.get("batch_no") or "").strip()
-		if item_meta.has_batch_no and batch_id:
-			if not frappe.db.exists("Batch", batch_id):
-				exp_date = r.get("expiry_date") or add_days(today(), 365)
+		if cint(item_meta.has_batch_no):
+			if not batch_id:
+				batch_id = _generate_batch_id(item_code, pr.posting_date, reserved=created_batches)
+
+			if frappe.db.exists("Batch", batch_id):
+				existing_batch = frappe.db.get_value(
+					"Batch",
+					batch_id,
+					["item", "pharma_quality_status", "expiry_date"],
+					as_dict=True,
+				)
+				if existing_batch.item != item_code:
+					frappe.throw(
+						_("Mã lô '{0}' thuộc mặt hàng '{1}', không khớp với '{2}'.").format(
+							batch_id, existing_batch.item, item_code
+						)
+					)
+				if existing_batch.pharma_quality_status == "Recalled":
+					frappe.throw(
+						_("Lô '{0}' đã bị thu hồi (Recalled), không thể nhập thêm vào kho.").format(batch_id)
+					)
+				if existing_batch.expiry_date and getdate(existing_batch.expiry_date) <= today_date:
+					frappe.throw(
+						_("Lô '{0}' đã hết hạn sử dụng ({1}), không thể nhập kho.").format(
+							batch_id, existing_batch.expiry_date
+						)
+					)
+			else:
+				raw_exp = (r.get("expiry_date") or "").strip() if isinstance(r.get("expiry_date"), str) else r.get("expiry_date")
+				if raw_exp:
+					exp_date = getdate(raw_exp)
+				elif cint(item_meta.shelf_life_in_days) > 0:
+					exp_date = getdate(add_days(today_date, cint(item_meta.shelf_life_in_days)))
+				else:
+					frappe.throw(
+						_("Vui lòng nhập Hạn sử dụng (Expiry Date) cho lô mới của mặt hàng '{0}'.").format(
+							item_code
+						)
+					)
+				if exp_date <= today_date:
+					frappe.throw(
+						_("Hạn sử dụng của lô mới '{0}' ({1}) phải lớn hơn ngày hôm nay.").format(
+							batch_id, exp_date
+						)
+					)
 				frappe.get_doc(
 					{
 						"doctype": "Batch",
@@ -527,8 +594,11 @@ def create_purchase_receipt(payload: str | dict):
 						"pharma_quality_status": "Quarantine",
 					}
 				).insert(ignore_permissions=True)
+				created_batches.add(batch_id)
+
 			entry["batch_no"] = batch_id
 			entry["use_serial_batch_fields"] = 1
+			resolved_batches.append(batch_id)
 
 		serial_no = (r.get("serial_no") or "").strip()
 		if item_meta.has_serial_no and serial_no:
@@ -541,7 +611,12 @@ def create_purchase_receipt(payload: str | dict):
 	if cint(data.get("submit", 1)):
 		pr.submit()
 
-	return {"name": pr.name, "docstatus": pr.docstatus, "status": pr.status}
+	return {
+		"name": pr.name,
+		"docstatus": pr.docstatus,
+		"status": pr.status,
+		"batches": resolved_batches,
+	}
 
 
 @frappe.whitelist()

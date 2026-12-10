@@ -596,20 +596,50 @@
 	/* 3. Buying / Stock: Phiếu nhập kho (Purchase Receipt -> Kho Cách Ly) */
 	PP.views["purchase-receipts"] = async function (container) {
 		const settings = PP.state.boot.settings || {};
-		const [prs, parties, items] = await Promise.all([
+		const [prs, parties, items, existingBatches] = await Promise.all([
 			PP.call("pharma_supply_chain.api.portal.list_purchase_receipts"),
 			PP.ensureParties(),
 			PP.call("pharma_supply_chain.api.portal.list_items"),
+			PP.call("pharma_supply_chain.api.portal.list_batches").catch(() => []),
 		]);
 
+		function suggestExpiryForItem(itemObj) {
+			if (!itemObj || !itemObj.has_batch_no) return "";
+			const days = Number(itemObj.shelf_life_in_days || 0);
+			if (days <= 0) return "";
+			const d = new Date();
+			d.setDate(d.getDate() + days);
+			return d.toISOString().slice(0, 10);
+		}
+
+		function buildAutoBatchCode(itemCode, dateStr) {
+			const clean = String(itemCode || "ITEM")
+				.toUpperCase()
+				.replace(/[^A-Z0-9-]+/g, "-")
+				.replace(/^-+|-+$/g, "")
+				.slice(0, 20) || "ITEM";
+			const ymd = String(dateStr || new Date().toISOString().slice(0, 10)).replace(/-/g, "");
+			const prefix = `LOT-${clean}-${ymd}`;
+			const used = new Set([
+				...(existingBatches || []).map((b) => b.name),
+				...rowsDraft.map((r) => r.batch_no).filter(Boolean),
+			]);
+			let seq = 1;
+			while (used.has(`${prefix}-${String(seq).padStart(2, "0")}`)) {
+				seq += 1;
+			}
+			return `${prefix}-${String(seq).padStart(2, "0")}`;
+		}
+
+		const firstItem = items[0] || { item_code: "PARA-500", buy_rate: 800, has_batch_no: 1 };
 		let showForm = false;
 		let rowsDraft = [
 			{
-				item_code: (items[0] && items[0].item_code) || "PARA-500",
+				item_code: firstItem.item_code || "PARA-500",
 				qty: 50,
-				rate: (items[0] && items[0].buy_rate) || 800,
+				rate: firstItem.buy_rate || 800,
 				batch_no: "",
-				expiry_date: "",
+				expiry_date: suggestExpiryForItem(firstItem),
 				serial_no: "",
 			},
 		];
@@ -768,8 +798,20 @@
 								</thead>
 								<tbody>
 									${rowsDraft
-										.map(
-											(r, idx) => `
+										.map((r, idx) => {
+											const itemObj = items.find(
+												(it) => it.item_code === r.item_code
+											);
+											const needsBatch = !itemObj || !!itemObj.has_batch_no;
+											const matchingBatches = (existingBatches || []).filter(
+												(b) =>
+													b.item === r.item_code &&
+													b.pharma_quality_status !== "Recalled" &&
+													(b.days_to_expiry === null ||
+														b.days_to_expiry === undefined ||
+														Number(b.days_to_expiry) > 0)
+											);
+											return `
 										<tr data-pr-idx="${idx}">
 											<td>
 												<select class="pp-select pr-item-sel" data-idx="${idx}">
@@ -797,12 +839,39 @@
 											<td><input type="number" min="0" class="pp-input pr-rate" data-idx="${idx}" value="${Number(
 												r.rate || 0
 											)}" /></td>
-											<td><input type="text" class="pp-input pp-mono pr-batch" data-idx="${idx}" placeholder="VD: BATCH-NEW-01" value="${PP.escape(
-												r.batch_no || ""
-											)}" /></td>
+											<td>
+												<div style="display:flex;gap:4px;align-items:center;">
+													<input type="text" list="pr-batch-list-${idx}" class="pp-input pp-mono pr-batch" data-idx="${idx}" placeholder="${
+												needsBatch
+													? "Trống = Tự sinh LOT-..."
+													: "Không dùng lô"
+											}" value="${PP.escape(r.batch_no || "")}" ${
+												needsBatch ? "" : "disabled"
+											} />
+													${
+														needsBatch
+															? `<button type="button" class="pp-btn pp-btn-sm pr-gen-batch" data-idx="${idx}" title="Tự sinh mã lô chuẩn">⚡</button>`
+															: ""
+													}
+												</div>
+												<datalist id="pr-batch-list-${idx}">
+													${matchingBatches
+														.map(
+															(b) =>
+																`<option value="${PP.escape(
+																	b.name
+																)}">${PP.escape(
+																	b.pharma_quality_status
+																)} · HSD ${PP.fmtDate(
+																	b.expiry_date
+																)}</option>`
+														)
+														.join("")}
+												</datalist>
+											</td>
 											<td><input type="date" class="pp-input pr-exp" data-idx="${idx}" value="${PP.escape(
 												r.expiry_date || ""
-											)}" /></td>
+											)}" ${needsBatch ? "" : "disabled"} /></td>
 											<td><input type="text" class="pp-input pp-mono pr-serial" data-idx="${idx}" placeholder="Mỗi dòng/cách dấu phẩy" value="${PP.escape(
 												r.serial_no || ""
 											)}" /></td>
@@ -811,11 +880,14 @@
 													? `<button type="button" class="pp-btn pp-btn-sm pp-btn-danger pr-del" data-idx="${idx}">✕</button>`
 													: ""
 											}</td>
-										</tr>`
-										)
+										</tr>`;
+										})
 										.join("")}
 								</tbody>
 							</table>
+						</div>
+						<div class="pp-help" style="margin-top:8px;">
+							Với hàng quản lý theo lô: có thể chọn nhanh <strong>lô đã có</strong> từ danh sách gợi ý, nhấn <strong>⚡</strong> để điền mã chuẩn, hoặc <strong>để trống</strong> để máy chủ tự sinh mã <code>LOT-&lt;MÃ&gt;-YYYYMMDD-##</code> (trạng thái <strong>Quarantine</strong>). Hạn dùng được gợi ý theo vòng đời chuẩn của thuốc — vui lòng kiểm tra khớp bao bì.
 						</div>
 
 						<div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
@@ -847,19 +919,62 @@
 					syncRowsFromDom();
 					const idx = Number(sel.getAttribute("data-idx"));
 					const found = items.find((it) => it.item_code === sel.value);
-					if (found) rowsDraft[idx].rate = found.buy_rate || 0;
+					if (found) {
+						rowsDraft[idx].rate = found.buy_rate || 0;
+						rowsDraft[idx].batch_no = "";
+						rowsDraft[idx].expiry_date = suggestExpiryForItem(found);
+					}
+					render();
+				};
+			});
+
+			container.querySelectorAll(".pr-batch").forEach((inp) => {
+				inp.onchange = () => {
+					const idx = Number(inp.getAttribute("data-idx"));
+					const val = inp.value.trim();
+					const matched = (existingBatches || []).find(
+						(b) => b.name === val && b.item === rowsDraft[idx].item_code
+					);
+					if (matched && matched.expiry_date) {
+						rowsDraft[idx].batch_no = val;
+						rowsDraft[idx].expiry_date = String(matched.expiry_date).slice(0, 10);
+						const expInput = container.querySelector(`.pr-exp[data-idx="${idx}"]`);
+						if (expInput) expInput.value = rowsDraft[idx].expiry_date;
+					}
+				};
+			});
+
+			container.querySelectorAll(".pr-gen-batch").forEach((btn) => {
+				btn.onclick = () => {
+					syncRowsFromDom();
+					const idx = Number(btn.getAttribute("data-idx"));
+					const prDate =
+						(document.getElementById("pr-date") &&
+							document.getElementById("pr-date").value) ||
+						"";
+					rowsDraft[idx].batch_no = buildAutoBatchCode(
+						rowsDraft[idx].item_code,
+						prDate
+					);
+					if (!rowsDraft[idx].expiry_date) {
+						const found = items.find(
+							(it) => it.item_code === rowsDraft[idx].item_code
+						);
+						rowsDraft[idx].expiry_date = suggestExpiryForItem(found);
+					}
 					render();
 				};
 			});
 
 			document.getElementById("pr-add-row").onclick = () => {
 				syncRowsFromDom();
+				const defItem = items[0] || { item_code: "PARA-500", buy_rate: 800 };
 				rowsDraft.push({
-					item_code: (items[0] && items[0].item_code) || "PARA-500",
+					item_code: defItem.item_code || "PARA-500",
 					qty: 10,
-					rate: (items[0] && items[0].buy_rate) || 800,
+					rate: defItem.buy_rate || 800,
 					batch_no: "",
-					expiry_date: "",
+					expiry_date: suggestExpiryForItem(defItem),
 					serial_no: "",
 				});
 				render();
@@ -897,7 +1012,11 @@
 							},
 						}
 					);
-					PP.toast(`Đã nhập kho thành công (${res.name}).`);
+					const batchMsg =
+						res.batches && res.batches.length
+							? ` — Lô: ${res.batches.join(", ")}`
+							: "";
+					PP.toast(`Đã nhập kho thành công (${res.name}${batchMsg}).`);
 					await PP.refreshBootstrap();
 					PP.views["purchase-receipts"](container);
 				} catch (err) {

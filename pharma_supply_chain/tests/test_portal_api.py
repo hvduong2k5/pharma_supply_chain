@@ -452,3 +452,126 @@ class TestPortalAPI(IntegrationTestCase):
 		self.assertEqual(res["reopened_prescription"], rx_name)
 		self.assertEqual(frappe.db.get_value("Prescription", rx_name, "status"), "Verified")
 		self.assertFalse(frappe.db.get_value("Prescription", rx_name, "sales_invoice"))
+
+	def test_purchase_receipt_blank_batch_auto_generates_and_validates(self):
+		other_item = "TPA-OTHER-ITEM"
+		frappe.set_user("Administrator")
+		if not frappe.db.exists("Item", other_item):
+			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": other_item,
+					"item_name": "TPA Other Batch Drug",
+					"item_group": ig,
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+					"has_batch_no": 1,
+					"create_new_batch": 1,
+					"has_expiry_date": 1,
+					"shelf_life_in_days": 365,
+				}
+			).insert(ignore_permissions=True)
+
+		other_batch = f"TPA-OTH-{frappe.generate_hash(length=5).upper()}"
+		frappe.get_doc(
+			{
+				"doctype": "Batch",
+				"batch_id": other_batch,
+				"item": other_item,
+				"expiry_date": add_days(today(), 180),
+				"pharma_quality_status": "Quarantine",
+			}
+		).insert(ignore_permissions=True)
+
+		recalled_batch = f"TPA-REC-{frappe.generate_hash(length=5).upper()}"
+		frappe.get_doc(
+			{
+				"doctype": "Batch",
+				"batch_id": recalled_batch,
+				"item": ITEM,
+				"expiry_date": add_days(today(), 180),
+				"pharma_quality_status": "Quarantine",
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.set_value("Batch", recalled_batch, "pharma_quality_status", "Recalled")
+
+		expired_batch = f"TPA-EXP-{frappe.generate_hash(length=5).upper()}"
+		frappe.get_doc(
+			{
+				"doctype": "Batch",
+				"batch_id": expired_batch,
+				"item": ITEM,
+				"expiry_date": add_days(today(), -5),
+				"pharma_quality_status": "Quarantine",
+			}
+		).insert(ignore_permissions=True)
+
+		# 1. Storekeeper leaves batch_no & expiry_date blank -> auto-generates readable Quarantine batch without PermissionError
+		frappe.set_user(STOREKEEPER)
+		pr_res = create_purchase_receipt(
+			{
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"warehouse": Q_WH,
+				"items": [{"item_code": ITEM, "qty": 25, "rate": 1000, "batch_no": ""}],
+			}
+		)
+		self.assertEqual(pr_res["docstatus"], 1)
+		self.assertEqual(len(pr_res["batches"]), 1)
+		auto_batch = pr_res["batches"][0]
+		self.assertTrue(auto_batch.startswith("LOT-TPA-PARA-500-"))
+		self.assertEqual(frappe.db.get_value("Batch", auto_batch, "pharma_quality_status"), "Quarantine")
+		self.assertEqual(frappe.db.get_value("Batch", auto_batch, "item"), ITEM)
+
+		# 2. Existing batch belonging to another item -> rejected
+		with self.assertRaises(frappe.ValidationError):
+			create_purchase_receipt(
+				{
+					"company": COMPANY,
+					"supplier": SUPPLIER,
+					"warehouse": Q_WH,
+					"items": [{"item_code": ITEM, "qty": 5, "rate": 1000, "batch_no": other_batch}],
+				}
+			)
+
+		# 3. Existing Recalled batch -> rejected
+		with self.assertRaises(frappe.ValidationError):
+			create_purchase_receipt(
+				{
+					"company": COMPANY,
+					"supplier": SUPPLIER,
+					"warehouse": Q_WH,
+					"items": [{"item_code": ITEM, "qty": 5, "rate": 1000, "batch_no": recalled_batch}],
+				}
+			)
+
+		# 4. Existing expired batch -> rejected
+		with self.assertRaises(frappe.ValidationError):
+			create_purchase_receipt(
+				{
+					"company": COMPANY,
+					"supplier": SUPPLIER,
+					"warehouse": Q_WH,
+					"items": [{"item_code": ITEM, "qty": 5, "rate": 1000, "batch_no": expired_batch}],
+				}
+			)
+
+		# 5. New batch with expiry_date <= today -> rejected
+		with self.assertRaises(frappe.ValidationError):
+			create_purchase_receipt(
+				{
+					"company": COMPANY,
+					"supplier": SUPPLIER,
+					"warehouse": Q_WH,
+					"items": [
+						{
+							"item_code": ITEM,
+							"qty": 5,
+							"rate": 1000,
+							"batch_no": f"TPA-PAST-{frappe.generate_hash(length=4).upper()}",
+							"expiry_date": today(),
+						}
+					],
+				}
+			)
