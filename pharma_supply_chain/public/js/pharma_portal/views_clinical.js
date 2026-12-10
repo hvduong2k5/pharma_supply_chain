@@ -11,6 +11,7 @@
 		if (param) {
 			return renderPrescriptionDetail(container, param);
 		}
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
 		let currentStatus = "";
 		let showCreate = false;
 		let uploadedAttachment = "";
@@ -69,14 +70,18 @@
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('ai-scan')">⌖ Quét đơn bằng AI</button>
-						<button class="pp-btn pp-btn-primary" id="rx-toggle-new">${
-							showCreate ? "Đóng biểu mẫu" : "+ Tạo Đơn thuốc mới"
-						}</button>
+						${
+							caps.can_verify_rx
+								? `<button class="pp-btn pp-btn-primary" id="rx-toggle-new">${
+										showCreate ? "Đóng biểu mẫu" : "+ Tạo Đơn thuốc mới"
+								  }</button>`
+								: ""
+						}
 					</div>
 				</div>
 
 				${
-					showCreate
+					caps.can_verify_rx && showCreate
 						? `
 				<div class="pp-panel">
 					<div class="pp-panel-header">
@@ -271,10 +276,13 @@
 				</div>
 			`;
 
-			document.getElementById("rx-toggle-new").onclick = () => {
-				showCreate = !showCreate;
-				render();
-			};
+			const toggleNewBtn = document.getElementById("rx-toggle-new");
+			if (toggleNewBtn) {
+				toggleNewBtn.onclick = () => {
+					showCreate = !showCreate;
+					render();
+				};
+			}
 
 			container.querySelectorAll(".pp-tab[data-st]").forEach((btn) => {
 				btn.onclick = async () => {
@@ -290,7 +298,7 @@
 				btn.onclick = () => PP.navigate("prescriptions", btn.getAttribute("data-rx"));
 			});
 
-			if (showCreate) {
+			if (caps.can_verify_rx && showCreate) {
 				const syncDraftLines = () => {
 					container.querySelectorAll(".rx-ln-item").forEach((el) => {
 						draftLines[Number(el.getAttribute("data-idx"))].item_code = el.value;

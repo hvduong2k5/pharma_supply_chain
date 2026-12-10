@@ -3,17 +3,24 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
 from pharma_supply_chain.api.portal import (
+	cancel_prescription,
 	create_batch_release,
+	create_prescription,
 	create_purchase_receipt,
 	create_sales_return,
 	get_batch_detail,
 	get_pharmacy_settings,
 	get_portal_bootstrap,
 	get_pos_catalog,
+	get_prescription_cart,
+	get_prescription_detail,
 	list_batch_releases,
 	list_drug_recalls,
+	list_prescriptions,
 	pos_checkout,
+	reject_prescription,
 	save_pharmacy_settings,
+	verify_prescription,
 )
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 
@@ -345,3 +352,40 @@ class TestPortalAPI(IntegrationTestCase):
 		self.assertIsInstance(list_drug_recalls(), list)
 		self.assertIn("settings", get_pharmacy_settings())
 		self.assertIn("items", get_pos_catalog())
+
+	def test_sales_manager_prescription_read_only_access(self):
+		# Pharmacist creates and verifies a prescription
+		frappe.set_user(PHARMACIST)
+		created = create_prescription(
+			{
+				"patient_name": "TPA Manager Read Test",
+				"items": [{"item_code": ITEM, "prescribed_qty": 5, "uom": "Viên"}],
+			}
+		)
+		rx_name = created["name"]
+		verify_prescription(rx_name)
+
+		# Manager (Sales Manager without Pharma Pharmacist) can read list, detail, and load POS cart
+		frappe.set_user(MANAGER)
+		rows = list_prescriptions()
+		self.assertTrue(any(r["name"] == rx_name for r in rows))
+		detail = get_prescription_detail(rx_name)
+		self.assertEqual(detail["name"], rx_name)
+		cart = get_prescription_cart(rx_name)
+		self.assertEqual(cart["name"], rx_name)
+		self.assertEqual(len(cart["items"]), 1)
+
+		# Manager cannot create, verify, reject, or cancel prescriptions
+		with self.assertRaises(frappe.PermissionError):
+			create_prescription(
+				{
+					"patient_name": "Unauthorized Manager Rx",
+					"items": [{"item_code": ITEM, "prescribed_qty": 2, "uom": "Viên"}],
+				}
+			)
+		with self.assertRaises(frappe.PermissionError):
+			verify_prescription(rx_name)
+		with self.assertRaises(frappe.PermissionError):
+			reject_prescription(rx_name, "Manager should not reject")
+		with self.assertRaises(frappe.PermissionError):
+			cancel_prescription(rx_name, "Manager should not cancel")
