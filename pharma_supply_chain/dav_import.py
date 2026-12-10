@@ -150,9 +150,7 @@ def _load_items():
 	)
 	by_registration = {}
 	for item in items:
-		by_registration.setdefault(
-			_normalize_registration(item.pharma_registration_number), []
-		).append(item)
+		by_registration.setdefault(_normalize_registration(item.pharma_registration_number), []).append(item)
 	return by_registration
 
 
@@ -226,10 +224,7 @@ def run(limit=None, apply=False, overwrite=False):
 	records = fetch_dav_records(limit=limit)
 	result = _collect_updates(records, overwrite=overwrite)
 	updates = result["updates"]
-	print(
-		f"Matched {result['matched_items']} Items by SĐK; "
-		f"{len(updates)} Items need updates."
-	)
+	print(f"Matched {result['matched_items']} Items by SĐK; {len(updates)} Items need updates.")
 	if not apply:
 		print("Dry run only. Pass apply=True to write.")
 		return result
