@@ -265,13 +265,13 @@ def _ensure_users():
 	users_spec = [
 		(
 			"thukho@pharma.local",
-			"Thủ Kho Demo",
+			"Thủ Kho",
 			"Pharma Storekeeper",
 			["Stock User", "Purchase User"],
 		),
 		(
 			"duocsi@pharma.local",
-			"Dược Sĩ Demo",
+			"Dược Sĩ",
 			"Pharma Pharmacist Profile",
 			["Pharma Pharmacist", "Sales User"],
 		),
