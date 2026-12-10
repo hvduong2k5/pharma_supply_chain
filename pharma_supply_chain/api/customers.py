@@ -269,7 +269,7 @@ def _serialize_customer(doc):
 
 
 @frappe.whitelist()
-def create_customer(payload):
+def create_customer(payload: str | dict):
 	"""Create a standard ERPNext Customer with phone/tax/name deduplication."""
 	_require_authenticated()
 	frappe.only_for(CUSTOMER_CREATE_ROLES)
@@ -319,7 +319,7 @@ def create_customer(payload):
 
 
 @frappe.whitelist()
-def update_customer(name, payload):
+def update_customer(name: str, payload: str | dict):
 	"""Update whitelisted Customer fields; only Managers may disable/re-enable."""
 	_require_authenticated()
 	frappe.only_for(CUSTOMER_UPDATE_ROLES)
@@ -406,7 +406,7 @@ def update_customer(name, payload):
 
 
 @frappe.whitelist()
-def search_customers(query="", limit=20, offset=0, include_disabled=0):
+def search_customers(query: str = "", limit: int = 20, offset: int = 0, include_disabled: int = 0):
 	"""Search and paginate standard Customer records."""
 	_require_authenticated()
 	frappe.only_for(CUSTOMER_READ_ROLES)
@@ -475,7 +475,7 @@ def search_customers(query="", limit=20, offset=0, include_disabled=0):
 
 
 @frappe.whitelist()
-def get_customer(name, invoice_limit=20):
+def get_customer(name: str, invoice_limit: int = 20):
 	"""Fetch Customer details along with recent Sales Invoice purchase history."""
 	_require_authenticated()
 	frappe.only_for(CUSTOMER_READ_ROLES)

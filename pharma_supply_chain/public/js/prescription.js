@@ -4,7 +4,8 @@ frappe.ui.form.on("Prescription", {
 		const can_verify =
 			frappe.user.has_role("Pharma Pharmacist") || frappe.user.has_role("System Manager");
 
-		frm.set_df_property("status", "read_only", status === "Dispensed" || !can_verify ? 1 : 0);
+		// Status only changes through the action buttons / state machine.
+		frm.set_df_property("status", "read_only", 1);
 
 		if (!frm.is_new()) {
 			if (status === "Draft" || status === "Pending Verification") {
@@ -27,16 +28,68 @@ frappe.ui.form.on("Prescription", {
 					"green"
 				);
 			} else if (status === "Rejected") {
-				frm.set_intro(__("Đơn thuốc đã bị từ chối và không thể dùng để cấp phát."), "red");
+				frm.set_intro(
+					__("Đơn thuốc đã bị từ chối: {0}", [frm.doc.rejection_reason || ""]),
+					"red"
+				);
+			} else if (status === "Cancelled") {
+				frm.set_intro(
+					__("Đơn thuốc đã bị hủy: {0}", [frm.doc.cancelled_reason || ""]),
+					"red"
+				);
 			}
 		}
 
-		if (!frm.is_new() && ["Draft", "Pending Verification"].includes(status) && can_verify) {
-			const verify_btn = frm.add_custom_button(__("Xác minh đơn thuốc"), () => {
-				frm.set_value("status", "Verified");
-				frm.save();
+		if (frm.is_new() || !can_verify) return;
+
+		const call = (method, args) =>
+			frappe.call({
+				method: `pharma_supply_chain.api.portal.${method}`,
+				args,
+				callback: () => frm.reload_doc(),
 			});
+
+		const prompt_reason = (title, method) =>
+			frappe.prompt(
+				[
+					{
+						fieldname: "reason",
+						fieldtype: "Small Text",
+						label: __("Lý do"),
+						reqd: 1,
+					},
+				],
+				(values) => call(method, { name: frm.doc.name, reason: values.reason }),
+				title,
+				__("Xác nhận")
+			);
+
+		if (status === "Draft") {
+			frm.add_custom_button(__("Gửi duyệt"), () =>
+				call("submit_prescription", { name: frm.doc.name })
+			);
+		} else if (status === "Pending Verification") {
+			const verify_btn = frm.add_custom_button(__("Xác minh đơn thuốc"), () =>
+				call("verify_prescription", { name: frm.doc.name })
+			);
 			verify_btn.addClass("btn-primary");
+			frm.add_custom_button(__("Từ chối"), () =>
+				prompt_reason(__("Từ chối đơn thuốc"), "reject_prescription")
+			);
+			frm.add_custom_button(__("Hủy đơn"), () =>
+				prompt_reason(__("Hủy đơn thuốc"), "cancel_prescription")
+			);
+		} else if (status === "Verified") {
+			frm.add_custom_button(__("Từ chối"), () =>
+				prompt_reason(__("Từ chối đơn thuốc"), "reject_prescription")
+			);
+		} else if (status === "Rejected") {
+			frm.add_custom_button(__("Mở lại"), () =>
+				prompt_reason(__("Mở lại đơn thuốc"), "reopen_prescription")
+			);
+			frm.add_custom_button(__("Hủy đơn"), () =>
+				prompt_reason(__("Hủy đơn thuốc"), "cancel_prescription")
+			);
 		}
 	},
 });

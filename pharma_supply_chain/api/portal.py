@@ -15,7 +15,7 @@ from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, 
 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
 from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
-from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
+from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
 from pharma_supply_chain.batch_actions import release_batch_from_form
 from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_batch_balance import (
 	execute as run_balance_report,
@@ -846,7 +846,8 @@ def create_prescription(payload: str | dict):
 			"patient_name": (data.get("patient_name") or "").strip(),
 			"prescriber_name": (data.get("prescriber_name") or "").strip(),
 			"attachment": data.get("attachment") or None,
-			"status": data.get("status") or "Pending Verification",
+			"customer": data.get("customer") or None,
+			"status": "Pending Verification",
 			"items": rx_rows,
 		}
 	)
@@ -857,8 +858,22 @@ def create_prescription(payload: str | dict):
 @frappe.whitelist()
 def verify_prescription(name: str):
 	_require_authenticated()
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
 	doc = frappe.get_doc("Prescription", name)
 	doc.check_permission("write")
+	if not doc.items:
+		frappe.throw(_("Đơn thuốc chưa có dòng thuốc nào."))
+	if doc.attachment and not frappe.db.exists("File", {"file_url": doc.attachment, "is_private": 1}):
+		frappe.throw(_("Tệp đơn thuốc phải là tệp riêng tư (private) và còn tồn tại."))
+	if (
+		cint(frappe.db.get_single_value("Pharmacy Settings", "enforce_verifier_segregation"))
+		and get_etc_items(doc.items)
+		and doc.owner == frappe.session.user
+	):
+		frappe.throw(
+			_("Người tạo đơn không được tự xác minh đơn thuốc kê đơn (ETC). Cần dược sĩ khác kiểm tra."),
+			frappe.PermissionError,
+		)
 	doc.status = "Verified"
 	doc.save()
 	return {
@@ -1437,3 +1452,127 @@ def save_pharmacy_settings(
 	doc.expiry_alert_days = cint(expiry_alert_days)
 	doc.save()
 	return _get_settings_dict()
+
+
+@frappe.whitelist()
+def submit_prescription(name: str):
+	_require_authenticated()
+	doc = frappe.get_doc("Prescription", name)
+	doc.check_permission("write")
+	doc.status = "Pending Verification"
+	doc.save()
+	return {"name": doc.name, "status": doc.status}
+
+
+@frappe.whitelist()
+def reject_prescription(name: str, reason: str):
+	_require_authenticated()
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	if not (reason or "").strip():
+		frappe.throw(_("Vui lòng ghi lý do từ chối."))
+	doc = frappe.get_doc("Prescription", name)
+	doc.check_permission("write")
+	doc.status = "Rejected"
+	doc.rejection_reason = reason.strip()
+	doc.save()
+	return {"name": doc.name, "status": doc.status}
+
+
+@frappe.whitelist()
+def reopen_prescription(name: str, reason: str):
+	_require_authenticated()
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	if not (reason or "").strip():
+		frappe.throw(_("Vui lòng ghi lý do mở lại."))
+	doc = frappe.get_doc("Prescription", name)
+	doc.check_permission("write")
+	if doc.sales_invoice:
+		frappe.throw(
+			_("Đơn thuốc đã gắn hóa đơn {0}; hãy hủy hóa đơn trước khi mở lại.").format(doc.sales_invoice)
+		)
+	doc.status = "Pending Verification"
+	doc.reopened_reason = reason.strip()
+	doc.verified_by = None
+	doc.verified_on = None
+	doc.save()
+	return {"name": doc.name, "status": doc.status}
+
+
+@frappe.whitelist()
+def cancel_prescription(name: str, reason: str):
+	_require_authenticated()
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	if not (reason or "").strip():
+		frappe.throw(_("Vui lòng ghi lý do hủy."))
+	doc = frappe.get_doc("Prescription", name)
+	doc.check_permission("write")
+	if doc.sales_invoice:
+		frappe.throw(_("Đơn thuốc đã gắn hóa đơn {0}; hãy hủy hóa đơn trước.").format(doc.sales_invoice))
+	doc.status = "Cancelled"
+	doc.cancelled_reason = reason.strip()
+	doc.save()
+	return {"name": doc.name, "status": doc.status}
+
+
+@frappe.whitelist()
+def get_prescription_detail(name: str):
+	_require_authenticated()
+	doc = frappe.get_doc("Prescription", name)
+	doc.check_permission("read")
+	data = doc.as_dict()
+	data["items"] = [
+		{
+			"item_code": row.item_code,
+			"prescribed_qty": row.prescribed_qty,
+			"uom": row.uom,
+			"instructions": row.instructions,
+		}
+		for row in doc.items
+	]
+	data["history"] = _prescription_history(doc)
+	return data
+
+
+@frappe.whitelist()
+def get_prescription_history(name: str):
+	_require_authenticated()
+	doc = frappe.get_doc("Prescription", name)
+	doc.check_permission("read")
+	return _prescription_history(doc)
+
+
+def _prescription_history(doc):
+	history = [
+		{
+			"when": doc.creation,
+			"by": doc.owner,
+			"from": None,
+			"to": "Draft",
+			"label": _("Tạo đơn thuốc"),
+		}
+	]
+	versions = frappe.db.get_all(
+		"Version",
+		filters={"ref_doctype": "Prescription", "docname": doc.name},
+		fields=["creation", "owner", "data"],
+		order_by="creation asc",
+		limit=200,
+	)
+	for version in versions:
+		try:
+			changed = json.loads(version.data or "{}").get("changed") or []
+		except ValueError:
+			continue
+		for change in changed:
+			if not change or change[0] != "status":
+				continue
+			history.append(
+				{
+					"when": version.creation,
+					"by": version.owner,
+					"from": change[1] if len(change) > 1 else None,
+					"to": change[2] if len(change) > 2 else None,
+					"label": _("Đổi trạng thái"),
+				}
+			)
+	return history

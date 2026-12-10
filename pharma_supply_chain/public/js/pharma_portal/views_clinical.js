@@ -7,8 +7,10 @@
 	}
 
 	/* 7. SCR-RX-001: Đơn thuốc (Prescription) */
-	PP.views.prescriptions = async function (container) {
-		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
+	PP.views.prescriptions = async function (container, param = "") {
+		if (param) {
+			return renderPrescriptionDetail(container, param);
+		}
 		let currentStatus = "";
 		let showCreate = false;
 		let uploadedAttachment = "";
@@ -37,9 +39,12 @@
 		function render() {
 			const tabs = [
 				{ id: "", label: "Tất cả" },
+				{ id: "Draft", label: "Bản nháp" },
 				{ id: "Pending Verification", label: "Chờ xác minh" },
 				{ id: "Verified", label: "Đã xác minh" },
+				{ id: "Rejected", label: "Bị từ chối" },
 				{ id: "Dispensed", label: "Đã cấp thuốc" },
+				{ id: "Cancelled", label: "Đã hủy" },
 			];
 
 			const itemOptions = (selected) =>
@@ -193,11 +198,6 @@
 									rows.length
 										? rows
 												.map((rx) => {
-													const canVerify =
-														caps.can_verify_rx &&
-														["Draft", "Pending Verification"].includes(
-															rx.status
-														);
 													const itemsHtml = (rx.items || [])
 														.map(
 															(it) =>
@@ -256,13 +256,9 @@
 												}
 											</td>
 											<td>
-												${
-													canVerify
-														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm rx-verify-btn" data-rx="${PP.escape(
-																rx.name
-														  )}">✓ Xác minh đơn</button>`
-														: `<span class="pp-help">—</span>`
-												}
+												<button type="button" class="pp-btn pp-btn-sm rx-view-btn" data-rx="${PP.escape(
+													rx.name
+												)}">Xem chi tiết</button>
 											</td>
 										</tr>`;
 												})
@@ -290,27 +286,8 @@
 				};
 			});
 
-			container.querySelectorAll(".rx-verify-btn").forEach((btn) => {
-				btn.onclick = async () => {
-					const rxName = btn.getAttribute("data-rx");
-					btn.disabled = true;
-					btn.textContent = "Đang xác minh...";
-					try {
-						await PP.call("pharma_supply_chain.api.portal.verify_prescription", {
-							name: rxName,
-						});
-						PP.toast(`Đã xác minh đơn thuốc ${rxName}.`);
-						await PP.refreshBootstrap();
-						rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
-							status: currentStatus,
-						});
-						render();
-					} catch (err) {
-						btn.disabled = false;
-						btn.textContent = "✓ Xác minh đơn";
-						PP.toast(err.message, "error");
-					}
-				};
+			container.querySelectorAll(".rx-view-btn").forEach((btn) => {
+				btn.onclick = () => PP.navigate("prescriptions", btn.getAttribute("data-rx"));
 			});
 
 			if (showCreate) {
@@ -415,6 +392,229 @@
 
 		render();
 	};
+
+	/* Chi tiết đơn thuốc (SCR-RX-002) */
+
+	async function renderPrescriptionDetail(container, name) {
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
+		const rx = await PP.call("pharma_supply_chain.api.portal.get_prescription_detail", {
+			name,
+		});
+
+		const runAction = async (method, args = {}) => {
+			try {
+				await PP.call(`pharma_supply_chain.api.portal.${method}`, {
+					name: rx.name,
+					...args,
+				});
+				PP.toast(`Đã cập nhật đơn ${rx.name}.`);
+				await PP.refreshBootstrap();
+				PP.navigate("prescriptions", rx.name);
+			} catch (err) {
+				PP.toast(err.message, "error");
+			}
+		};
+
+		const promptReason = (title, method) => {
+			PP.openModal({
+				title,
+				bodyHtml: `
+					<div class="pp-field">
+						<label class="pp-label">Lý do <span class="pp-req">*</span></label>
+						<textarea id="rx-reason-input" class="pp-input" rows="3"></textarea>
+					</div>
+					<div id="rx-reason-err"></div>`,
+				footerHtml: `
+					<button class="pp-btn" id="rx-reason-cancel">Hủy</button>
+					<button class="pp-btn pp-btn-primary" id="rx-reason-ok">Xác nhận</button>`,
+				onMount() {
+					document.getElementById("rx-reason-cancel").onclick = () => PP.closeModal();
+					document.getElementById("rx-reason-ok").onclick = () => {
+						const reason = document.getElementById("rx-reason-input").value.trim();
+						if (!reason) {
+							document.getElementById(
+								"rx-reason-err"
+							).innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng nhập lý do.</div>`;
+							return;
+						}
+						PP.closeModal();
+						runAction(method, { reason });
+					};
+				},
+			});
+		};
+
+		const actions = [];
+		if (caps.can_verify_rx) {
+			if (rx.status === "Draft") {
+				actions.push(
+					`<button class="pp-btn pp-btn-primary" id="rx-do-submit">Gửi duyệt</button>`
+				);
+			}
+			if (rx.status === "Pending Verification") {
+				actions.push(
+					`<button class="pp-btn pp-btn-primary" id="rx-do-verify">✓ Xác minh</button>`
+				);
+				actions.push(`<button class="pp-btn" id="rx-do-reject">Từ chối</button>`);
+				actions.push(
+					`<button class="pp-btn pp-btn-danger" id="rx-do-cancel">Hủy đơn</button>`
+				);
+			}
+			if (rx.status === "Verified") {
+				actions.push(`<button class="pp-btn" id="rx-do-reject">Từ chối</button>`);
+			}
+			if (rx.status === "Rejected") {
+				actions.push(`<button class="pp-btn" id="rx-do-reopen">Mở lại</button>`);
+				actions.push(
+					`<button class="pp-btn pp-btn-danger" id="rx-do-cancel">Hủy đơn</button>`
+				);
+			}
+		}
+
+		const infoRow = (label, value) => `
+			<div class="pp-field">
+				<label class="pp-label">${PP.escape(label)}</label>
+				<div>${value || "—"}</div>
+			</div>`;
+
+		container.innerHTML = `
+			<div class="pp-page-header">
+				<div>
+					<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Đơn thuốc › Chi tiết</div>
+					<h1 class="pp-page-title">Đơn thuốc <span class="pp-mono">${PP.escape(rx.name)}</span></h1>
+					<div class="pp-page-subtitle">${PP.statusPill(rx.status)}</div>
+				</div>
+				<div class="pp-toolbar">
+					<button class="pp-btn" id="rx-back">← Danh sách đơn</button>
+					${actions.join("")}
+				</div>
+			</div>
+
+			<div class="pp-panel">
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Thông tin đơn</h2></div>
+				<div class="pp-panel-body pp-form-grid-3">
+					${infoRow("Bệnh nhân", PP.escape(rx.patient_name))}
+					${infoRow("Khách hàng", rx.customer ? PP.escape(rx.customer) : "")}
+					${infoRow("Bác sĩ kê đơn", PP.escape(rx.prescriber_name || ""))}
+					${infoRow("Ngày kê đơn", PP.fmtDate(rx.prescription_date))}
+					${infoRow("Người tạo", PP.escape(rx.owner))}
+					${infoRow(
+						"Người xác minh",
+						rx.verified_by
+							? `${PP.escape(rx.verified_by)} · ${PP.fmtDateTime(rx.verified_on)}`
+							: ""
+					)}
+				</div>
+			</div>
+
+			<div class="pp-panel">
+				<div class="pp-panel-header">
+					<h2 class="pp-panel-title">Thuốc trong đơn</h2>
+					${
+						rx.attachment
+							? `<a href="${PP.escape(
+									rx.attachment
+							  )}" target="_blank" rel="noopener" class="pp-pill pp-pill-neutral">🔒 Tệp đơn riêng tư</a>`
+							: ""
+					}
+				</div>
+				<div class="pp-table-wrap">
+					<table class="pp-table">
+						<thead>
+							<tr>
+								<th>Thuốc</th>
+								<th class="pp-num">Số lượng</th>
+								<th>Đơn vị</th>
+								<th>Hướng dẫn</th>
+							</tr>
+						</thead>
+						<tbody>
+							${
+								(rx.items || [])
+									.map(
+										(it) => `
+								<tr>
+									<td class="pp-mono">${PP.escape(it.item_code)}</td>
+									<td class="pp-num">${PP.fmtNum(it.prescribed_qty)}</td>
+									<td>${PP.escape(it.uom || "")}</td>
+									<td>${PP.escape(it.instructions || "")}</td>
+								</tr>`
+									)
+									.join("") ||
+								`<tr><td colspan="4" class="pp-empty">Chưa có thuốc.</td></tr>`
+							}
+						</tbody>
+					</table>
+				</div>
+			</div>
+
+			${
+				rx.sales_invoice
+					? `<div class="pp-panel">
+						<div class="pp-panel-header"><h2 class="pp-panel-title">Hóa đơn liên kết</h2></div>
+						<div class="pp-panel-body">
+							<a href="#sales-invoices/${PP.escape(rx.sales_invoice)}" class="pp-mono">${PP.escape(
+							rx.sales_invoice
+					  )}</a>
+						</div>
+					</div>`
+					: ""
+			}
+
+			${
+				rx.rejection_reason || rx.reopened_reason || rx.cancelled_reason
+					? `<div class="pp-panel">
+						<div class="pp-panel-header"><h2 class="pp-panel-title">Lý do</h2></div>
+						<div class="pp-panel-body">
+							${
+								rx.rejection_reason
+									? `<div><strong>Từ chối:</strong> ${PP.escape(
+											rx.rejection_reason
+									  )}</div>`
+									: ""
+							}
+							${rx.reopened_reason ? `<div><strong>Mở lại:</strong> ${PP.escape(rx.reopened_reason)}</div>` : ""}
+							${rx.cancelled_reason ? `<div><strong>Hủy:</strong> ${PP.escape(rx.cancelled_reason)}</div>` : ""}
+						</div>
+					</div>`
+					: ""
+			}
+
+			<div class="pp-panel">
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử trạng thái</h2></div>
+				<div class="pp-panel-body">
+					${
+						(rx.history || [])
+							.map(
+								(h) => `
+						<div style="padding:6px 0;border-bottom:1px solid var(--pp-border);">
+							<strong>${PP.escape(h.label || "Đổi trạng thái")}</strong>${
+									h.from
+										? `: ${PP.escape(h.from)} → ${PP.escape(h.to)}`
+										: h.to
+										? `: ${PP.escape(h.to)}`
+										: ""
+								}
+							<span class="pp-help"> · ${PP.fmtDateTime(h.when)} · ${PP.escape(h.by)}</span>
+						</div>`
+							)
+							.join("") || `<div class="pp-help">Chưa có lịch sử.</div>`
+					}
+				</div>
+			</div>
+		`;
+
+		document.getElementById("rx-back").onclick = () => PP.navigate("prescriptions");
+		const bind = (id, handler) => {
+			const el = document.getElementById(id);
+			if (el) el.onclick = handler;
+		};
+		bind("rx-do-submit", () => runAction("submit_prescription"));
+		bind("rx-do-verify", () => runAction("verify_prescription"));
+		bind("rx-do-reject", () => promptReason("Từ chối đơn thuốc", "reject_prescription"));
+		bind("rx-do-reopen", () => promptReason("Mở lại đơn thuốc", "reopen_prescription"));
+		bind("rx-do-cancel", () => promptReason("Hủy đơn thuốc", "cancel_prescription"));
+	}
 
 	/* 8. SCR-SCAN-001: Quét đơn thuốc AI (Gemini Live + Mock Fallback) */
 	PP.views["ai-scan"] = async function (container, param = "") {
