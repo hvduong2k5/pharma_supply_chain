@@ -41,9 +41,7 @@ def _valid_fefo_batches(item_code):
 	)
 	today_date = getdate()
 	valid_batches = [
-		batch
-		for batch in batches
-		if not (batch.expiry_date and getdate(batch.expiry_date) < today_date)
+		batch for batch in batches if not (batch.expiry_date and getdate(batch.expiry_date) < today_date)
 	]
 	valid_batches.sort(
 		key=lambda b: (
@@ -475,9 +473,7 @@ def create_sales_invoice_from_scan(docname: str):
 	unmatched_rows = [row for row in scan_doc.items if not row.matched_item]
 	if unmatched_rows:
 		names = ", ".join(row.extracted_drug_name or _("Unknown Drug") for row in unmatched_rows)
-		frappe.throw(
-			_("Còn dòng thuốc chưa khớp mã hệ thống, không thể tạo hóa đơn: {0}").format(names)
-		)
+		frappe.throw(_("Còn dòng thuốc chưa khớp mã hệ thống, không thể tạo hóa đơn: {0}").format(names))
 
 	has_etc = any(row.is_prescription_drug for row in matched_rows)
 	if has_etc and not scan_doc.prescription:

@@ -102,6 +102,32 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
+		# AI-01: the mock scan returns Paracetamol and Ibuprofen rows too.
+		# They must match catalog items, otherwise the fail-closed invoice
+		# check in create_sales_invoice_from_scan blocks the invoice below.
+		for code, name, ingredient in (
+			("PARA-500", "Paracetamol 500mg", "paracetamol"),
+			("IBU-400", "Ibuprofen 400mg", "ibuprofen"),
+		):
+			if not frappe.db.exists("Item", code):
+				ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+				frappe.get_doc(
+					{
+						"doctype": "Item",
+						"item_code": code,
+						"item_name": name,
+						"item_group": ig,
+						"stock_uom": "Viên",
+						"is_stock_item": 1,
+						"has_batch_no": 1,
+						"create_new_batch": 1,
+						"has_expiry_date": 1,
+						"shelf_life_in_days": 730,
+						"pharma_active_ingredient": ingredient,
+						"pharma_is_prescription_drug": 0,
+					}
+				).insert(ignore_permissions=True)
+
 		for email, roles in (
 			(STOCK_USER, ["Stock User"]),
 			(STOCK_MGR, ["Stock Manager", "Stock User"]),

@@ -19,8 +19,8 @@ from frappe.tests import IntegrationTestCase
 
 from pharma_supply_chain.api import prescription_ai as pai
 from pharma_supply_chain.api.prescription_ai import (
-	_get_reserved_qty,
 	_find_fefo_batch,
+	_get_reserved_qty,
 	_match_catalog_item,
 	_mock_scan_result,
 	create_sales_invoice_from_scan,
@@ -55,11 +55,17 @@ class TestCatalogMatching(TestCase):
 		self.assertIsNone(_match_catalog_item([], ["PARA-500"], "paracetamol"))
 
 	def test_matches_by_preferred_code(self):
-		catalog = [_row("MASK-MED", "Khẩu trang y tế", ""), _row("PARA-500", "Paracetamol 500mg", "paracetamol")]
+		catalog = [
+			_row("MASK-MED", "Khẩu trang y tế", ""),
+			_row("PARA-500", "Paracetamol 500mg", "paracetamol"),
+		]
 		self.assertEqual(_match_catalog_item(catalog, ["PARA-500"], "paracetamol").item_code, "PARA-500")
 
 	def test_matches_by_ingredient_keyword(self):
-		catalog = [_row("MASK-MED", "Khẩu trang y tế", ""), _row("PARA-500", "Paracetamol 500mg", "paracetamol")]
+		catalog = [
+			_row("MASK-MED", "Khẩu trang y tế", ""),
+			_row("PARA-500", "Paracetamol 500mg", "paracetamol"),
+		]
 		self.assertEqual(_match_catalog_item(catalog, ["UNKNOWN-CODE"], "paracetamol").item_code, "PARA-500")
 
 
@@ -266,7 +272,7 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 				"doctype": "Prescription Scan",
 				"patient_name": "PAI Test Patient",
 				"customer": CUSTOMER,
-				"scan_status": "Draft",
+				"scan_status": "Pending",
 			}
 		).insert(ignore_permissions=True)
 
