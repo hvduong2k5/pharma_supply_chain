@@ -14,6 +14,7 @@ from pharma_supply_chain.api.portal import (
 	create_prescription,
 	create_purchase_receipt,
 	create_sales_invoice,
+	get_prescription_cart,
 	pos_checkout,
 	reject_prescription,
 	reopen_prescription,
@@ -247,6 +248,23 @@ class TestSalesGuard(IntegrationTestCase):
 			}
 		)
 		self.assertEqual(res["status"], "Pending Verification")
+
+	def test_prescription_cart_returns_items(self):
+		rows = get_prescription_cart(self.verified_rx.name)
+		self.assertEqual(rows["name"], self.verified_rx.name)
+		self.assertEqual(len(rows["items"]), 1)
+		self.assertEqual(rows["items"][0]["item_code"], ETC_ITEM)
+		self.assertEqual(rows["items"][0]["qty"], 10)
+
+	def test_prescription_cart_rejects_unverified(self):
+		with self.assertRaises(frappe.ValidationError):
+			get_prescription_cart(self.pending_rx.name)
+
+	def test_pos_checkout_rejects_invalid_rows(self):
+		with self.assertRaises(frappe.ValidationError):
+			pos_checkout(customer=CUSTOMER, items=[{"item_code": "", "qty": 1}])
+		with self.assertRaises(frappe.ValidationError):
+			pos_checkout(customer=CUSTOMER, items=[{"item_code": ETC_ITEM, "qty": 0}])
 
 
 class TestCustomerAPI(IntegrationTestCase):
