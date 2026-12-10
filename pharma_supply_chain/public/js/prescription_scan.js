@@ -15,6 +15,19 @@ frappe.ui.form.on("Prescription Scan", {
 				),
 				"blue"
 			);
+		} else if (status === "Processing") {
+			frm.set_intro(
+				__("AI đang xử lý đơn thuốc ở tiến trình nền, vui lòng đợi trong giây lát."),
+				"blue"
+			);
+		} else if (status === "Failed") {
+			frm.set_intro(
+				__(
+					"Không gọi được AI: {0}. Bạn có thể nhập tay hoặc bấm 'Quét đơn AI' để thử lại.",
+					[frappe.utils.escape_html(frm.doc.ai_scan_error || "lỗi không xác định")]
+				),
+				"red"
+			);
 		} else if (status === "Scanned") {
 			const mode = frm.doc.ai_mode ? ` (${frappe.utils.escape_html(frm.doc.ai_mode)})` : "";
 			if (frm.doc.verified_by_pharmacist) {
@@ -51,7 +64,7 @@ frappe.ui.form.on("Prescription Scan", {
 			);
 		}
 
-		if (frm.doc.scan_status !== "Invoiced" && frm.doc.scan_status !== "Invoice Draft") {
+		if (["Pending", "Scanned", "Failed"].includes(frm.doc.scan_status)) {
 			const scan_btn = frm.add_custom_button(__("Quét đơn AI"), () => {
 				frappe.call({
 					method: "pharma_supply_chain.api.prescription_ai.scan_prescription",
@@ -60,6 +73,60 @@ frappe.ui.form.on("Prescription Scan", {
 					freeze_message: __("AI đang đọc đơn thuốc và gợi ý lô FEFO..."),
 					callback(r) {
 						if (r.message) {
+							// AI-08: live Gemini runs in a background job — poll
+							// until the scan is Scanned or Failed (max 60s).
+							if (r.message.scan_status === "Processing") {
+								frm.set_intro(
+									__(
+										"AI đang xử lý đơn thuốc ở tiến trình nền, vui lòng đợi trong giây lát."
+									),
+									"blue"
+								);
+								let attempts = 0;
+								const poll = () => {
+									attempts++;
+									frappe.call({
+										method: "frappe.client.get",
+										args: { doctype: "Prescription Scan", name: frm.doc.name },
+										callback(res) {
+											const latest = res.message || {};
+											if (latest.scan_status === "Scanned") {
+												frappe.show_alert({
+													message: __(
+														"Đã quét xong ({0}) — {1} thuốc.",
+														[
+															latest.ai_mode,
+															(latest.items || []).length,
+														]
+													),
+													indicator: "green",
+												});
+												frm.reload_doc();
+											} else if (latest.scan_status === "Failed") {
+												frappe.msgprint(
+													__("Không gọi được AI: {0}", [
+														latest.ai_scan_error ||
+															"lỗi không xác định",
+													])
+												);
+												frm.reload_doc();
+											} else if (attempts < 30) {
+												setTimeout(poll, 2000);
+											} else {
+												frappe.show_alert({
+													message: __(
+														"AI vẫn đang xử lý, vui lòng tải lại sau ít phút."
+													),
+													indicator: "orange",
+												});
+												frm.reload_doc();
+											}
+										},
+									});
+								};
+								setTimeout(poll, 2000);
+								return;
+							}
 							frappe.show_alert({
 								message: __("Đã quét xong ({0}) — {1} thuốc.", [
 									r.message.ai_mode,

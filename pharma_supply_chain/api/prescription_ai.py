@@ -2,9 +2,12 @@
 
 import base64
 import datetime
+import io
 import json
 import mimetypes
 import os
+import re
+import time
 from decimal import Decimal
 
 import frappe
@@ -16,22 +19,178 @@ from frappe.utils import cint, flt, getdate, today
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.dispensing import QTY_TOLERANCE, _fmt_decimal, _stock_quantities_with_uom
 
+# Fields read for every catalog row. Plain column names only — no SQL
+# aliases inside API calls: `name` is mapped to `item_code` in Python
+# (_normalize_item_row), so matching never depends on how a Frappe
+# version spells an aliased select, and no multi-field filter dict is
+# needed to decide whether a row may be sold (see _is_sellable_row).
+_ITEM_FIELDS = [
+	"name",
+	"item_name",
+	"stock_uom",
+	"has_batch_no",
+	"pharma_active_ingredient",
+	"pharma_strength",
+	"pharma_is_prescription_drug",
+	"disabled",
+	"is_stock_item",
+]
 
-def _get_item_catalog():
-	return frappe.get_all(
-		"Item",
-		filters={"disabled": 0, "is_stock_item": 1},
-		fields=[
-			"name as item_code",
-			"item_name",
-			"stock_uom",
-			"has_batch_no",
-			"pharma_active_ingredient",
-			"pharma_strength",
-			"pharma_is_prescription_drug",
-		],
-		limit=200,
+
+def _row_value(row, key, default=None):
+	"""Read a field from a dict row or an object row (AI-02)."""
+	if row is None:
+		return default
+	if isinstance(row, dict):
+		return row.get(key, default)
+	return getattr(row, key, default)
+
+
+def _normalize_item_row(row):
+	"""Normalize a catalog row to one object shape (AI-02).
+
+	``frappe.get_all``/``get_value`` rows and stubbed rows disagree about
+	whether the code lives under ``item_code`` (aliased select) or ``name``,
+	and about dict vs attribute access. Normalize once here so every
+	caller can rely on ``row.item_code`` and the other fields.
+	"""
+	if not row:
+		return None
+	return frappe._dict(
+		{
+			"item_code": _row_value(row, "item_code") or _row_value(row, "name"),
+			"item_name": _row_value(row, "item_name"),
+			"stock_uom": _row_value(row, "stock_uom"),
+			"has_batch_no": _row_value(row, "has_batch_no"),
+			"pharma_active_ingredient": _row_value(row, "pharma_active_ingredient"),
+			"pharma_strength": _row_value(row, "pharma_strength"),
+			"pharma_is_prescription_drug": _row_value(row, "pharma_is_prescription_drug"),
+			"disabled": _row_value(row, "disabled"),
+			"is_stock_item": _row_value(row, "is_stock_item"),
+		}
 	)
+
+
+def _is_sellable_row(row):
+	"""Disabled items and non-stock items must never match (AI-02).
+
+	A missing flag (e.g. a stubbed row in pure tests) counts as sellable —
+	only an explicit ``disabled`` or ``is_stock_item = 0`` excludes a row.
+	"""
+	if not row:
+		return False
+	if _row_value(row, "disabled"):
+		return False
+	is_stock = _row_value(row, "is_stock_item")
+	if is_stock is not None and not is_stock:
+		return False
+	return True
+
+
+def _fetch_item_row(item_code):
+	"""Fetch one Item row by code, normalized (AI-02).
+
+	Plain scalar name lookup — the simplest ``get_value`` shape — so the
+	result never depends on filter-dict or field-alias handling.
+	"""
+	if not (item_code or "").strip():
+		return None
+	row = frappe.db.get_value("Item", item_code, _ITEM_FIELDS, as_dict=True)
+	return _normalize_item_row(row)
+
+
+def _escape_like(term):
+	"""Escape LIKE wildcards so a drug name is matched literally."""
+	return (term or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _search_items(term, limit=5):
+	"""Structured DB search for Items (AI-02).
+
+	Replaces stuffing the whole catalog into the Gemini prompt: only the
+	rows matching this drug name are fetched, at most ``limit`` of them,
+	so prompt size and matching no longer depend on total catalog size.
+
+	Three single-field LIKE queries (name / active ingredient / code),
+	merged and de-duplicated in Python — no ``or_filters`` and no aliased
+	selects, so the search does not depend on how a Frappe version
+	combines OR filters or spells aliases.
+	"""
+	term = (term or "").strip()
+	if not term:
+		return []
+	like = f"%{_escape_like(term)}%"
+	found = {}
+	for field in ("item_name", "pharma_active_ingredient", "name"):
+		rows = frappe.get_all(
+			"Item",
+			filters={field: ["like", like]},
+			fields=_ITEM_FIELDS,
+			limit=limit,
+			order_by="name",
+		)
+		for raw in rows or []:
+			row = _normalize_item_row(raw)
+			if row and row.item_code and _is_sellable_row(row):
+				found.setdefault(row.item_code, row)
+	return [found[code] for code in sorted(found)][:limit]
+
+
+def _match_unique(term, limit=5):
+	"""Return the single Item matching ``term``, else None (AI-02).
+
+	Trust order: exact item code, then exact item name (deterministic even
+	when other items contain the term, e.g. "TPR Amoxicillin 500mg"), then
+	a unique LIKE search. Ambiguous or missing matches return None and are
+	logged — never guess (AI-01 fail closed).
+	"""
+	term = (term or "").strip()
+	if not term:
+		return None
+	exact_code = _fetch_item_row(term)
+	if exact_code and _is_sellable_row(exact_code):
+		return exact_code
+	# OCR names often carry annotations, e.g. "Amoxicillin 500mg (ETC)".
+	cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", term).strip() or term
+	for candidate_term in dict.fromkeys((term, cleaned)):
+		rows = frappe.get_all(
+			"Item",
+			filters={"item_name": candidate_term},
+			fields=_ITEM_FIELDS,
+			limit=2,
+		)
+		exact = [r for r in (_normalize_item_row(raw) for raw in rows or []) if _is_sellable_row(r)]
+		if len(exact) == 1:
+			return exact[0]
+		if len(exact) > 1:
+			frappe.logger("pharma_ai").info(
+				f"Ambiguous drug name (exact item_name): {term} -> {len(exact)} items"
+			)
+			return None
+	candidates = _search_items(cleaned, limit=limit)
+	if len(candidates) == 1:
+		return candidates[0]
+	if candidates:
+		frappe.logger("pharma_ai").info(f"Ambiguous drug name: {term} -> {len(candidates)} items")
+	else:
+		frappe.logger("pharma_ai").info(f"No catalog match for drug: {term}")
+	return None
+
+
+def _resolve_matched_item(entry):
+	"""Resolve one OCR row to an Item code via DB search (AI-02).
+
+	An explicit ``matched_item`` code is trusted only if that Item exists;
+	otherwise the extracted drug name is matched uniquely. Returns "" when
+	the drug cannot be matched unambiguously (AI-01 fail closed).
+	"""
+	code = (entry.get("matched_item") or "").strip()
+	if code:
+		row = _match_unique(code)
+		if row:
+			return row.item_code
+	row = _match_unique(entry.get("extracted_drug_name") or "")
+	return row.item_code if row else ""
 
 
 def _valid_fefo_batches(item_code):
@@ -177,24 +336,23 @@ def _strip_json_fences(text):
 	return text
 
 
-def _call_gemini_vision(api_key, image_bytes, mime_type, catalog):
-	catalog_summary = [
-		{
-			"item_code": row.item_code,
-			"item_name": row.item_name,
-			"active_ingredient": row.pharma_active_ingredient,
-			"strength": row.pharma_strength,
-			"is_etc": row.pharma_is_prescription_drug,
-		}
-		for row in catalog
-	]
+def _call_gemini_vision(api_key, image_bytes, mime_type, settings=None):
+	"""Call Gemini Vision for OCR only (AI-02, AI-08).
+
+	The prompt asks for raw text + raw drug rows only — it never receives
+	the item catalog, so prompt size no longer depends on catalog size and
+	matching is done server-side afterwards via :func:`_match_unique`.
+	Transient 429/5xx errors and network errors are retried with
+	exponential backoff; other failures raise immediately.
+	"""
+	settings = settings or _get_gemini_settings()
 	prompt = (
-		"Bạn là trợ lý dược sĩ lâm sàng. Hãy đọc ảnh đơn thuốc đính kèm, trích xuất văn bản gốc, "
-		"khớp từng thuốc với danh mục ERPNext sau đây và phân tích cảnh báo tương tác thuốc / thuốc kê đơn ETC.\n"
-		f"Danh mục Item ERPNext: {json.dumps(catalog_summary, ensure_ascii=False)}\n"
+		"Bạn là trợ lý dược sĩ lâm sàng. Hãy đọc ảnh đơn thuốc đính kèm và trích xuất văn bản gốc "
+		"cùng danh sách thuốc thô (tên thuốc, số lượng, hướng dẫn dùng, cảnh báo tương tác).\n"
+		"Chỉ trả về JSON theo schema, KHÔNG tự khớp mã thuốc với danh mục — việc khớp mã do hệ thống thực hiện sau.\n"
 		"Trả về DUY NHẤT JSON hợp lệ theo schema:\n"
 		'{"raw_text": "...", "items": [{"extracted_drug_name": "...", "dosage_instruction": "...", '
-		'"qty": 10, "matched_item": "ITEM_CODE_OR_EMPTY"}], "interaction_warnings": ["..."]}'
+		'"qty": 10}], "interaction_warnings": ["..."]}'
 	)
 	payload = {
 		"contents": [
@@ -212,9 +370,28 @@ def _call_gemini_vision(api_key, image_bytes, mime_type, catalog):
 		],
 		"generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
 	}
-	url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-	resp = requests.post(url, json=payload, timeout=25)
-	resp.raise_for_status()
+	model = settings.get("model") or "gemini-2.5-flash"
+	timeout = settings.get("timeout_seconds") or 25
+	max_attempts = max(1, int(settings.get("max_retries") or 3))
+	url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+	last_exc = None
+	for attempt in range(max_attempts):
+		try:
+			resp = requests.post(url, json=payload, timeout=timeout)
+		except requests.RequestException as exc:
+			last_exc = exc
+			if attempt < max_attempts - 1:
+				time.sleep(2**attempt)
+				continue
+			raise
+		if resp.status_code in (429, 500, 502, 503):
+			last_exc = requests.HTTPError(f"Gemini API returned HTTP {resp.status_code}")
+			if attempt < max_attempts - 1:
+				time.sleep(2**attempt)
+				continue
+			raise last_exc
+		resp.raise_for_status()
+		break
 	body = resp.json()
 	candidates = body.get("candidates") or []
 	if not candidates:
@@ -224,43 +401,31 @@ def _call_gemini_vision(api_key, image_bytes, mime_type, catalog):
 	return json.loads(_strip_json_fences(raw_content))
 
 
-def _match_catalog_item(catalog, preferred_codes, ingredient_keyword):
-	by_code = {row.item_code: row for row in catalog}
-	for code in preferred_codes:
-		if code in by_code:
-			return by_code[code]
-	kw = (ingredient_keyword or "").lower()
-	for row in catalog:
-		if kw and (kw in (row.pharma_active_ingredient or "").lower() or kw in (row.item_name or "").lower()):
-			return row
-	# AI-01: never guess — no match means no item. Returning the first
-	# catalog row here once assigned a face mask (MASK-MED) to Paracetamol.
-	return None
+def _mock_scan_result():
+	"""Demo OCR output for the no-API-key path (AI-02).
 
-
-def _mock_scan_result(catalog):
-	para = _match_catalog_item(catalog, ["PARA-500"], "paracetamol")
-	ibu = _match_catalog_item(catalog, ["IBU-400"], "ibuprofen")
-	amox = _match_catalog_item(catalog, ["AMOX-500"], "amoxicillin")
-
+	Returns raw rows only — ``matched_item`` is always blank here; matching
+	is done afterwards by :func:`_resolve_matched_item` against the DB, so
+	a demo catalog can never silently assign the wrong drug (AI-01).
+	"""
 	items = [
 		{
 			"extracted_drug_name": "Paracetamol 500mg",
 			"dosage_instruction": "Uống 1 viên/lần x 2 lần/ngày khi sốt >= 38.5°C",
 			"qty": 20,
-			"matched_item": para.item_code if para else "",
+			"matched_item": "",
 		},
 		{
 			"extracted_drug_name": "Ibuprofen 400mg",
 			"dosage_instruction": "Uống 1 viên/lần sau ăn khi đau nhiều (tối đa 3 viên/ngày)",
 			"qty": 10,
-			"matched_item": ibu.item_code if ibu else "",
+			"matched_item": "",
 		},
 		{
 			"extracted_drug_name": "Amoxicillin 500mg (ETC)",
 			"dosage_instruction": "Uống 1 viên/lần x 2 lần/ngày, dùng đủ liệu trình",
 			"qty": 20,
-			"matched_item": amox.item_code if amox else "",
+			"matched_item": "",
 		},
 	]
 	raw_text = (
@@ -299,19 +464,163 @@ def _format_warning_html(warnings, etc_items):
 	)
 
 
-@frappe.whitelist()
+def _get_gemini_settings():
+	"""Gemini settings from site config, then env, then defaults (AI-08).
+
+	Keys are never logged. ``gemini_api_key`` itself is intentionally not
+	returned here — it is read separately from site config / env only.
+	"""
+	conf = {}
+	try:
+		conf = frappe.conf or {}
+	except Exception:
+		conf = {}
+
+	def _get(conf_key, env_key, default, cast):
+		value = None
+		try:
+			value = conf.get(conf_key)
+		except Exception:
+			value = None
+		if value in (None, ""):
+			value = os.environ.get(env_key)
+		if value in (None, ""):
+			return default
+		try:
+			return cast(value)
+		except (TypeError, ValueError):
+			return default
+
+	return {
+		"model": _get("gemini_model", "GEMINI_MODEL", "gemini-2.5-flash", str),
+		"timeout_seconds": _get("gemini_timeout_seconds", "GEMINI_TIMEOUT_SECONDS", 25, int),
+		"max_image_mb": _get("gemini_max_image_mb", "GEMINI_MAX_IMAGE_MB", 5, float),
+		"max_retries": _get("gemini_max_retries", "GEMINI_MAX_RETRIES", 3, int),
+		"scans_per_hour": _get("gemini_scans_per_hour", "GEMINI_SCANS_PER_HOUR", 30, int),
+	}
+
+
+def _validate_image_size(image_bytes, settings):
+	"""Reject oversized prescription images before any upload (AI-08)."""
+	limit_mb = float(settings.get("max_image_mb") or 5)
+	if image_bytes and len(image_bytes) > limit_mb * 1024 * 1024:
+		raise ValueError(_("Ảnh đơn thuốc vượt quá giới hạn {0} MB.").format(limit_mb))
+
+
+def _maybe_compress_image(image_bytes, mime_type):
+	"""Downscale large prescription images before sending them to Gemini (AI-08).
+
+	Best effort: any failure (not a real image, Pillow missing, unsupported
+	mode) returns the original bytes unchanged instead of failing the scan.
+	"""
+	try:
+		from PIL import Image
+
+		with io.BytesIO(image_bytes) as buf:
+			img = Image.open(buf)
+			if max(img.size) <= 1600:
+				return image_bytes, mime_type
+			img.thumbnail((1600, 1600))
+			out = io.BytesIO()
+			is_jpeg = (mime_type or "").lower() in ("image/jpeg", "image/jpg")
+			img.save(out, format="JPEG" if is_jpeg else "PNG")
+			return out.getvalue(), "image/jpeg" if is_jpeg else "image/png"
+	except Exception:
+		return image_bytes, mime_type
+
+
+def _check_scan_rate_limit():
+	"""Per-user Gemini scan quota, best effort (AI-08).
+
+	Counts live-AI scans per hour in the cache. A cache failure never
+	blocks a scan — the limiter is skipped and the incident is logged.
+	"""
+	settings = _get_gemini_settings()
+	limit = int(settings.get("scans_per_hour") or 30)
+	key = f"gemini_scan_count:{frappe.session.user}"
+	try:
+		cache = frappe.cache()
+		count = cache.get_value(key)
+		count = int(count) if count is not None else 0
+		if count >= limit:
+			frappe.throw(_("Đã vượt quá giới hạn quét AI ({0} lần/giờ). Vui lòng thử lại sau.").format(limit))
+		cache.set_value(key, count + 1, expires_in_sec=3600)
+	except frappe.ValidationError:
+		raise
+	except Exception as exc:
+		frappe.logger("pharma_ai").warning(f"Rate-limit check skipped (cache unavailable): {exc}")
+
+
+def _mark_scan_failed(doc, exc):
+	"""Record a failed live-AI scan visibly instead of swallowing it (AI-08)."""
+	doc.scan_status = "Failed"
+	doc.ai_scan_error = str(exc)[:1000]
+	doc.ai_mode = "Gemini Failed"
+	doc.save()
+	frappe.log_error(message=str(exc), title="Gemini Prescription Scan Failed")
+
+
+@frappe.whitelist(methods=["POST"])
 def scan_prescription(docname: str):
+	"""Start an AI prescription scan (AI-08).
+
+	POST-only: the scan mutates state (sets ``Processing`` and enqueues a
+	background job), which must not be reachable via GET — GET requests
+	skip CSRF checks and their DB changes are rolled back, but the
+	enqueued job would escape that rollback.
+
+	Returns immediately (<1s). When live Gemini is needed (API key + image),
+	the scan runs in a background job and the doc is left in ``Processing``
+	— the UI polls until it becomes ``Scanned`` or ``Failed``. The mock
+	path (no API key or no image) is fast and still runs synchronously,
+	so existing callers and tests keep working.
+	"""
 	doc = frappe.get_doc("Prescription Scan", docname)
 	doc.check_permission("write")
 
-	catalog = _get_item_catalog()
-	catalog_map = {row.item_code: row for row in catalog}
+	settings = _get_gemini_settings()
+	api_key = frappe.conf.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
+	image_bytes, _mime_type = _load_image_bytes(doc.prescription_image)
+
+	if api_key and image_bytes:
+		# Fail fast, before enqueueing: oversized image / quota errors
+		# must surface immediately instead of failing silently later.
+		_validate_image_size(image_bytes, settings)
+		_check_scan_rate_limit()
+		doc.scan_status = "Processing"
+		doc.ai_scan_error = ""
+		doc.save()
+		try:
+			frappe.enqueue(
+				"pharma_supply_chain.api.prescription_ai._run_scan",
+				queue="long",
+				timeout=180,
+				docname=docname,
+			)
+		except Exception as exc:
+			# Queue unavailable: run inline so the scan still completes.
+			frappe.logger("pharma_ai").warning(f"Enqueue failed, running scan inline: {exc}")
+			return _run_scan(docname)
+		return {"name": doc.name, "ai_mode": "", "items_count": 0, "scan_status": "Processing"}
+
+	return _run_scan(docname)
+
+
+def _run_scan(docname: str):
+	"""Do the actual scan work: OCR (Gemini or mock) + DB matching (AI-02, AI-08).
+
+	Runs in a background job for live Gemini, or synchronously for the mock
+	path. A live-AI failure marks the scan ``Failed`` with a visible error
+	instead of silently falling back to mock data.
+	"""
+	doc = frappe.get_doc("Prescription Scan", docname)
 	sales_warehouse = (
 		frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
 		if frappe.db.exists("DocType", "Pharmacy Settings")
 		else None
 	)
 
+	settings = _get_gemini_settings()
 	api_key = frappe.conf.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
 	image_bytes, mime_type = _load_image_bytes(doc.prescription_image)
 
@@ -319,28 +628,36 @@ def scan_prescription(docname: str):
 	result = None
 	if api_key and image_bytes:
 		try:
-			result = _call_gemini_vision(api_key, image_bytes, mime_type, catalog)
-			ai_mode = "Gemini Live (gemini-2.5-flash)"
+			_validate_image_size(image_bytes, settings)
+			image_bytes, mime_type = _maybe_compress_image(image_bytes, mime_type)
+			result = _call_gemini_vision(api_key, image_bytes, mime_type, settings)
+			ai_mode = f"Gemini Live ({settings.get('model') or 'gemini-2.5-flash'})"
 		except Exception as exc:
-			frappe.log_error(message=str(exc), title="Gemini Prescription Scan Fallback")
-			result = None
+			_mark_scan_failed(doc, exc)
+			return {
+				"name": doc.name,
+				"ai_mode": doc.ai_mode,
+				"items_count": 0,
+				"scan_status": "Failed",
+				"ai_scan_error": doc.ai_scan_error,
+			}
 
 	if not result:
-		result = _mock_scan_result(catalog)
+		result = _mock_scan_result()
 		ai_mode = "Mock Fallback"
 
 	doc.set("items", [])
 	etc_items = []
 	unmatched_names = []
 	for entry in result.get("items") or []:
-		matched_code = entry.get("matched_item") or ""
-		if matched_code and matched_code not in catalog_map:
-			matched_code = ""
+		matched_code = _resolve_matched_item(entry)
 		if not matched_code:
 			# AI-01: keep the row so the pharmacist can match it by hand,
 			# but flag it instead of silently invoicing a wrong item.
 			unmatched_names.append(entry.get("extracted_drug_name") or _("Unknown Drug"))
-		item_meta = catalog_map.get(matched_code)
+		# Item meta via one normalized row lookup (AI-02): plain `name`
+		# lookup, so stock_uom / ETC flag never depend on row shape.
+		item_meta = _fetch_item_row(matched_code) if matched_code else None
 
 		avail_qty, suggested_batch, batch_expiry = (0.0, None, None)
 		reserved_qty = 0.0
@@ -350,7 +667,7 @@ def scan_prescription(docname: str):
 			uom = getattr(item_meta, "stock_uom", None)
 			is_etc = int(bool(getattr(item_meta, "pharma_is_prescription_drug", 0)))
 			if is_etc:
-				etc_items.append(f"{item_meta.item_code} ({item_meta.item_name})")
+				etc_items.append(f"{matched_code} ({item_meta.item_name})")
 			if sales_warehouse:
 				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(matched_code, sales_warehouse)
 				reserved_qty = _get_reserved_qty(matched_code, sales_warehouse)
