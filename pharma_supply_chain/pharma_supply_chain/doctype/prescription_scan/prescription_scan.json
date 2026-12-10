@@ -42,7 +42,7 @@
    "fieldname": "scan_status",
    "fieldtype": "Select",
    "label": "Scan Status",
-   "options": "Pending\nScanned\nInvoice Draft\nInvoiced",
+   "options": "Pending\nScanned\nInvoice Draft\nInvoiced\nCancelled",
    "default": "Pending",
    "read_only": 1,
    "in_list_view": 1

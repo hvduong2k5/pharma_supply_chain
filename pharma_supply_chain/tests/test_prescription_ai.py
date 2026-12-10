@@ -18,13 +18,20 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 from pharma_supply_chain.api import prescription_ai as pai
+from pharma_supply_chain.api.portal import (
+	get_portal_bootstrap,
+	update_prescription_items,
+	update_prescription_scan,
+)
 from pharma_supply_chain.api.prescription_ai import (
 	_find_fefo_batch,
 	_get_reserved_qty,
 	_match_catalog_item,
 	_mock_scan_result,
+	create_prescription_from_scan,
 	create_sales_invoice_from_scan,
 	scan_prescription,
+	unlink_scan_draft_invoice,
 )
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 
@@ -346,3 +353,274 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 		doc.save(ignore_permissions=True)
 		with self.assertRaises(frappe.ValidationError):
 			create_sales_invoice_from_scan(scan.name)
+
+
+SYNC_PAI_ITEM = "PAI-SYNC-PARA"
+
+
+class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
+	"""AI-04 & AI-10: single source of truth with Prescription + Invoice Draft lifecycle."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		for uom_name in ("Viên", "Vỉ"):
+			if not frappe.db.exists("UOM", uom_name):
+				frappe.get_doc({"doctype": "UOM", "uom_name": uom_name}).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Company", COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": COMPANY,
+					"abbr": ABBR,
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+
+		parent_wh = f"All Warehouses - {ABBR}"
+		for full_name, wh_name, restricted in (
+			(Q_WH, "Quarantine", 1),
+			(S_WH, "Sales", 0),
+			(R_WH, "Return", 1),
+		):
+			if not frappe.db.exists("Warehouse", full_name):
+				frappe.get_doc(
+					{
+						"doctype": "Warehouse",
+						"warehouse_name": wh_name,
+						"company": COMPANY,
+						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
+						"pharma_is_restricted_for_sale": restricted,
+					}
+				).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Customer", CUSTOMER):
+			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+			terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": CUSTOMER,
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Item", SYNC_PAI_ITEM):
+			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": SYNC_PAI_ITEM,
+					"item_name": "PAI Sync Paracetamol 500mg",
+					"item_group": ig,
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+					"has_batch_no": 0,
+					"pharma_active_ingredient": "paracetamol",
+					"pharma_is_prescription_drug": 0,
+					"uoms": [
+						{"uom": "Viên", "conversion_factor": 1},
+						{"uom": "Vỉ", "conversion_factor": 10},
+					],
+				}
+			).insert(ignore_permissions=True)
+
+		se = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": COMPANY,
+				"items": [
+					{
+						"item_code": SYNC_PAI_ITEM,
+						"t_warehouse": S_WH,
+						"qty": 200,
+						"uom": "Viên",
+						"basic_rate": 1500,
+					}
+				],
+			}
+		)
+		se.insert(ignore_permissions=True)
+		se.submit()
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.quarantine_warehouse = Q_WH
+		settings.sales_warehouse = S_WH
+		settings.return_warehouse = R_WH
+		settings.auto_submit_scan_invoice = 0
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.auto_submit_scan_invoice = 0
+		settings.save(ignore_permissions=True)
+		super().tearDown()
+
+	def _make_verified_scan(self, qty=10, uom="Viên"):
+		return frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "PAI Sync Patient",
+				"customer": CUSTOMER,
+				"scan_status": "Scanned",
+				"verified_by_pharmacist": 1,
+				"items": [
+					{
+						"extracted_drug_name": "PAI Sync Paracetamol 500mg",
+						"matched_item": SYNC_PAI_ITEM,
+						"qty": qty,
+						"uom": uom,
+						"dosage_instruction": "Uống 2 lần/ngày",
+						"is_prescription_drug": 0,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+
+	def test_update_scan_items_blocked_after_prescription_created(self):
+		scan = self._make_verified_scan(qty=10)
+		rx_res = create_prescription_from_scan(scan.name)
+		self.assertTrue(rx_res["prescription"])
+
+		with self.assertRaises(frappe.ValidationError):
+			update_prescription_scan(
+				name=scan.name,
+				items=[{"matched_item": SYNC_PAI_ITEM, "qty": 12, "uom": "Viên"}],
+			)
+
+		# Updating customer alone (without mutating items) remains allowed
+		updated = update_prescription_scan(name=scan.name, customer=CUSTOMER)
+		self.assertEqual(updated["customer"], CUSTOMER)
+
+	def test_invoice_uses_prescription_qty_even_if_scan_drifted(self):
+		scan = self._make_verified_scan(qty=10)
+		create_prescription_from_scan(scan.name)
+
+		# Simulate stale/drifted qty on scan child row (12 vs Rx 10)
+		scan.reload()
+		frappe.db.set_value("Prescription Scan Item", scan.items[0].name, "qty", 12)
+
+		inv_res = create_sales_invoice_from_scan(scan.name)
+		inv = frappe.get_doc("Sales Invoice", inv_res["sales_invoice"])
+		self.assertEqual(inv.items[0].qty, 10)
+		inv.submit()
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoiced")
+
+	def test_update_prescription_items_and_uom_mismatch_vs_match(self):
+		scan = self._make_verified_scan(qty=10, uom="Viên")
+		rx_name = create_prescription_from_scan(scan.name)["prescription"]
+
+		# Update Rx to 1 Vỉ (= 10 Viên) via the authoritative endpoint
+		update_prescription_items(
+			rx_name,
+			[{"item_code": SYNC_PAI_ITEM, "prescribed_qty": 1, "uom": "Vỉ", "instructions": "Sau ăn"}],
+		)
+		rx = frappe.get_doc("Prescription", rx_name)
+		self.assertEqual(rx.items[0].uom, "Vỉ")
+		self.assertEqual(rx.items[0].prescribed_qty, 1)
+
+		# Manual invoice with mismatched 8 Viên fails with clear item & qty details
+		bad_inv = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": COMPANY,
+				"customer": CUSTOMER,
+				"currency": "VND",
+				"conversion_rate": 1,
+				"update_stock": 1,
+				"set_warehouse": S_WH,
+				"pharma_prescription": rx_name,
+				"items": [{"item_code": SYNC_PAI_ITEM, "qty": 8, "uom": "Viên", "warehouse": S_WH}],
+			}
+		)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			bad_inv.insert(ignore_permissions=True)
+		self.assertIn(SYNC_PAI_ITEM, str(ctx.exception))
+		self.assertIn("10", str(ctx.exception))
+		self.assertIn("8", str(ctx.exception))
+
+		# Invoice created from scan uses Rx's 1 Vỉ and submits cleanly
+		inv_name = create_sales_invoice_from_scan(scan.name)["sales_invoice"]
+		inv = frappe.get_doc("Sales Invoice", inv_name)
+		self.assertEqual(inv.items[0].qty, 1)
+		self.assertEqual(inv.items[0].uom, "Vỉ")
+		inv.submit()
+		rx.reload()
+		self.assertEqual(rx.status, "Dispensed")
+
+	def test_invoice_draft_does_not_mark_invoiced_and_idempotent(self):
+		baseline_count = get_portal_bootstrap()["kpis"]["ai_invoiced_count"]
+		scan = self._make_verified_scan(qty=4)
+
+		res1 = create_sales_invoice_from_scan(scan.name)
+		inv_name = res1["sales_invoice"]
+		self.assertEqual(res1["docstatus"], 0)
+		self.assertEqual(res1["scan_status"], "Invoice Draft")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", inv_name, "docstatus"), 0)
+
+		# Calling a second time must be idempotent (return same draft invoice)
+		res2 = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(res2["sales_invoice"], inv_name)
+
+		# KPI must NOT count draft invoices
+		self.assertEqual(get_portal_bootstrap()["kpis"]["ai_invoiced_count"], baseline_count)
+
+	def test_submit_syncs_invoiced_and_cancel_resets_to_scanned(self):
+		baseline_count = get_portal_bootstrap()["kpis"]["ai_invoiced_count"]
+		scan = self._make_verified_scan(qty=3)
+		inv_name = create_sales_invoice_from_scan(scan.name)["sales_invoice"]
+
+		inv = frappe.get_doc("Sales Invoice", inv_name)
+		inv.submit()
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoiced")
+		self.assertEqual(get_portal_bootstrap()["kpis"]["ai_invoiced_count"], baseline_count + 1)
+
+		inv.cancel()
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Scanned")
+		self.assertFalse(scan.sales_invoice)
+
+	def test_unlink_draft_invoice_resets_scan_but_blocks_submitted(self):
+		scan = self._make_verified_scan(qty=2)
+		inv_name = create_sales_invoice_from_scan(scan.name)["sales_invoice"]
+
+		unlink_res = unlink_scan_draft_invoice(scan.name)
+		self.assertEqual(unlink_res["scan_status"], "Scanned")
+		self.assertIsNone(unlink_res["sales_invoice"])
+
+		# Re-create draft, submit it, then unlink must fail
+		inv_name_2 = create_sales_invoice_from_scan(scan.name)["sales_invoice"]
+		frappe.get_doc("Sales Invoice", inv_name_2).submit()
+		with self.assertRaises(frappe.ValidationError):
+			unlink_scan_draft_invoice(scan.name)
+
+		# Clean up draft from first creation
+		frappe.delete_doc("Sales Invoice", inv_name, ignore_permissions=True)
+
+	def test_auto_submit_scan_invoice_setting(self):
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.auto_submit_scan_invoice = 1
+		settings.save(ignore_permissions=True)
+
+		scan = self._make_verified_scan(qty=2)
+		res = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(res["docstatus"], 1)
+		self.assertEqual(res["scan_status"], "Invoiced")
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoiced")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", res["sales_invoice"], "docstatus"), 1)

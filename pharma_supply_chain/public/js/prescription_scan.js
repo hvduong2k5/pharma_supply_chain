@@ -3,6 +3,7 @@ frappe.ui.form.on("Prescription Scan", {
 		const canVerify =
 			frappe.user.has_role("Pharma Pharmacist") || frappe.user.has_role("System Manager");
 		frm.set_df_property("verified_by_pharmacist", "read_only", canVerify ? 0 : 1);
+		frm.set_df_property("items", "read_only", frm.doc.prescription ? 1 : 0);
 
 		if (frm.is_new()) return;
 
@@ -36,10 +37,10 @@ frappe.ui.form.on("Prescription Scan", {
 		} else if (status === "Invoice Draft") {
 			frm.set_intro(
 				__(
-					"Đã tạo Hóa đơn nháp {0}. Vui lòng kiểm tra và Submit hóa đơn để hoàn tất (Invoiced).",
+					"Đã tạo Hóa đơn nháp {0} (chưa trừ kho / chưa ghi sổ). Vui lòng mở hóa đơn để Submit hoặc hủy liên kết nháp.",
 					[frappe.utils.escape_html(frm.doc.sales_invoice || "")]
 				),
-				"blue"
+				"orange"
 			);
 		} else if (status === "Invoiced") {
 			frm.set_intro(
@@ -104,7 +105,7 @@ frappe.ui.form.on("Prescription Scan", {
 		}
 
 		if (frm.doc.scan_status === "Scanned" && !frm.doc.sales_invoice) {
-			const inv_btn = frm.add_custom_button(__("Tạo Hóa Đơn Bán"), () => {
+			const inv_btn = frm.add_custom_button(__("Tạo Hóa Đơn Nháp"), () => {
 				if (!frm.doc.verified_by_pharmacist) {
 					frappe.msgprint(
 						__(
@@ -120,7 +121,9 @@ frappe.ui.form.on("Prescription Scan", {
 					callback(r) {
 						if (r.message && r.message.sales_invoice) {
 							frappe.show_alert({
-								message: __("Đã tạo Hóa đơn bán {0}", [r.message.sales_invoice]),
+								message: __("Đã tạo Hóa đơn nháp {0} — cần Submit để trừ kho.", [
+									r.message.sales_invoice,
+								]),
 								indicator: "green",
 							});
 							frappe.set_route("Form", "Sales Invoice", r.message.sales_invoice);
@@ -129,6 +132,27 @@ frappe.ui.form.on("Prescription Scan", {
 				});
 			});
 			inv_btn.addClass("btn-primary");
+		}
+
+		if (frm.doc.scan_status === "Invoice Draft" && frm.doc.sales_invoice) {
+			const open_btn = frm.add_custom_button(__("Mở hóa đơn để Submit"), () => {
+				frappe.set_route("Form", "Sales Invoice", frm.doc.sales_invoice);
+			});
+			open_btn.addClass("btn-primary");
+			frm.add_custom_button(__("Hủy liên kết nháp"), () => {
+				frappe.call({
+					method: "pharma_supply_chain.api.prescription_ai.unlink_scan_draft_invoice",
+					args: { docname: frm.doc.name },
+					freeze: true,
+					callback() {
+						frappe.show_alert({
+							message: __("Đã hủy liên kết hóa đơn nháp."),
+							indicator: "orange",
+						});
+						frm.reload_doc();
+					},
+				});
+			});
 		}
 	},
 });

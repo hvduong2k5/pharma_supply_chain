@@ -964,9 +964,36 @@
 										: ""
 								}
 
+								${
+									activeDoc.scan_status === "Invoice Draft" &&
+									activeDoc.sales_invoice
+										? `<div class="pp-alert pp-alert-warning" style="margin-bottom:14px;">
+											Hóa đơn <strong>${PP.escape(
+												activeDoc.sales_invoice
+											)}</strong> đang ở trạng thái <strong>NHÁP (Draft)</strong> — chưa trừ tồn kho và chưa ghi doanh thu. Vui lòng mở hóa đơn để Submit hoặc hủy liên kết nháp.
+										</div>`
+										: ""
+								}
+
+								${
+									activeDoc.prescription
+										? `<div class="pp-alert pp-alert-info" style="margin-bottom:14px;">
+											Đơn thuốc <a href="#prescriptions/${PP.escape(
+												activeDoc.prescription
+											)}" class="pp-mono"><strong>${PP.escape(
+												activeDoc.prescription
+										  )}</strong></a> đã được tạo — danh sách thuốc được khóa theo đơn để tránh lệch số lượng khi lập hóa đơn.
+										</div>`
+										: ""
+								}
+
 								<div style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
 									<label class="pp-label">Danh sách thuốc nhận diện &amp; Lô FEFO gợi ý tại Kho Bán Hàng</label>
-									<span class="pp-help">Có thể chỉnh lại mã thuốc khớp hoặc số lượng trước khi lưu xác minh</span>
+									<span class="pp-help">${
+										activeDoc.prescription
+											? "Đã khóa theo Đơn thuốc — hãy cập nhật trực tiếp trên Đơn thuốc nếu cần điều chỉnh"
+											: "Có thể chỉnh lại mã thuốc khớp hoặc số lượng trước khi lưu xác minh"
+									}</span>
 								</div>
 								<div class="pp-table-wrap" style="border:1px solid var(--pp-border);border-radius:6px;margin-bottom:16px;">
 									<table class="pp-table">
@@ -987,16 +1014,24 @@
 															.map(
 																(row) => `
 												<tr class="scan-item-row"${row.matched_item ? "" : ' style="background:#fef9c3;"'}>
-													<td><input type="text" class="pp-input scan-in-drug" value="${PP.escape(
-														row.extracted_drug_name || ""
-													)}" /></td>
-													<td><select class="pp-select scan-in-match">${itemSelectHtml(row.matched_item)}</select></td>
-													<td><input type="number" min="1" step="any" class="pp-input scan-in-qty" value="${PP.escape(
-														row.qty || 1
-													)}" /></td>
-													<td><input type="text" class="pp-input scan-in-dose" value="${PP.escape(
-														row.dosage_instruction || ""
-													)}" /></td>
+													<td><input type="text" class="pp-input scan-in-drug" ${
+														activeDoc.prescription ? "disabled" : ""
+													} value="${PP.escape(
+																	row.extracted_drug_name || ""
+																)}" /></td>
+													<td><select class="pp-select scan-in-match" ${
+														activeDoc.prescription ? "disabled" : ""
+													}>${itemSelectHtml(
+																	row.matched_item
+																)}</select></td>
+													<td><input type="number" min="1" step="any" class="pp-input scan-in-qty" ${
+														activeDoc.prescription ? "disabled" : ""
+													} value="${PP.escape(row.qty || 1)}" /></td>
+													<td><input type="text" class="pp-input scan-in-dose" ${
+														activeDoc.prescription ? "disabled" : ""
+													} value="${PP.escape(
+																	row.dosage_instruction || ""
+																)}" /></td>
 													<td>
 														${
 															row.suggested_batch
@@ -1115,25 +1150,48 @@
 										</div>
 										<div style="display:flex;gap:8px;flex-wrap:wrap;">
 											${
-												caps.can_verify_rx
-													? `<button type="button" class="pp-btn" id="scan-create-rx" ${
-															activeDoc.verified_by_pharmacist &&
-															(activeDoc.items || []).length &&
-															!(activeDoc.items || []).some(
-																(row) => !row.matched_item
-															)
-																? ""
-																: "disabled"
-													  }>✚ Tạo Đơn thuốc</button>
-													   <button type="button" class="pp-btn pp-btn-primary" id="scan-create-sinv" ${
-															activeDoc.verified_by_pharmacist &&
-															(activeDoc.items || []).length &&
-															!(activeDoc.items || []).some(
-																(row) => !row.matched_item
-															)
-																? ""
-																: "disabled"
-														}>▤ Tạo Hóa đơn bán →</button>`
+												caps.can_verify_rx &&
+												activeDoc.scan_status === "Invoice Draft" &&
+												activeDoc.sales_invoice
+													? `<a href="#sales-invoices/${PP.escape(
+															activeDoc.sales_invoice
+													  )}" class="pp-btn pp-btn-primary">↗ Mở hóa đơn để Submit</a>
+													   <button type="button" class="pp-btn" id="scan-unlink-draft">✕ Hủy liên kết nháp</button>`
+													: caps.can_verify_rx
+													? `${
+															!activeDoc.prescription
+																? `<button type="button" class="pp-btn" id="scan-create-rx" ${
+																		activeDoc.verified_by_pharmacist &&
+																		(activeDoc.items || [])
+																			.length &&
+																		!(
+																			activeDoc.items || []
+																		).some(
+																			(row) =>
+																				!row.matched_item
+																		)
+																			? ""
+																			: "disabled"
+																  }>✚ Tạo Đơn thuốc</button>`
+																: ""
+													  }
+													   ${
+															!activeDoc.sales_invoice
+																? `<button type="button" class="pp-btn pp-btn-primary" id="scan-create-sinv" ${
+																		activeDoc.verified_by_pharmacist &&
+																		(activeDoc.items || [])
+																			.length &&
+																		!(
+																			activeDoc.items || []
+																		).some(
+																			(row) =>
+																				!row.matched_item
+																		)
+																			? ""
+																			: "disabled"
+																  }>▤ Tạo hóa đơn nháp →</button>`
+																: ""
+														}`
 													: `<span class="pp-help">Chỉ Dược sĩ mới được lập Đơn thuốc / Hóa đơn từ phiên quét AI.</span>`
 											}
 											${
@@ -1236,7 +1294,7 @@
 			};
 
 			async function saveCurrentEdits() {
-				const editedItems = collectEditedItemsFromDom();
+				const editedItems = activeDoc.prescription ? [] : collectEditedItemsFromDom();
 				const cust = document.getElementById("scan-customer").value;
 				activeDoc = await PP.call(
 					"pharma_supply_chain.api.portal.update_prescription_scan",
@@ -1368,11 +1426,47 @@
 								docname: activeDoc.name,
 							}
 						);
-						PP.toast(`Đã tạo Hóa đơn bán nháp ${res.sales_invoice} kèm lô FEFO!`);
+						PP.toast(
+							res.docstatus === 1
+								? `Đã tạo và Submit hóa đơn ${res.sales_invoice}!`
+								: `Đã tạo Hóa đơn nháp ${res.sales_invoice} — vui lòng mở hóa đơn để Submit và trừ kho.`
+						);
 						await PP.refreshBootstrap();
 						PP.navigate("sales-invoices", res.sales_invoice);
 					} catch (err) {
 						createSinvBtn.disabled = false;
+						msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
+					}
+				};
+			}
+
+			const unlinkDraftBtn = document.getElementById("scan-unlink-draft");
+			if (unlinkDraftBtn) {
+				unlinkDraftBtn.onclick = async () => {
+					unlinkDraftBtn.disabled = true;
+					msgBox.innerHTML = "";
+					try {
+						await PP.call(
+							"pharma_supply_chain.api.prescription_ai.unlink_scan_draft_invoice",
+							{ docname: activeDoc.name }
+						);
+						PP.toast(
+							"Đã hủy liên kết hóa đơn nháp; phiên quét quay lại trạng thái Scanned."
+						);
+						await PP.refreshBootstrap();
+						scans = await PP.list(
+							"pharma_supply_chain.api.portal.list_prescription_scans",
+							{ limit: 100 }
+						);
+						activeDoc = await PP.call(
+							"pharma_supply_chain.api.portal.get_prescription_scan",
+							{ name: activeDoc.name }
+						);
+						render();
+					} catch (err) {
+						unlinkDraftBtn.disabled = false;
 						msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
 							err.message
 						)}</div>`;

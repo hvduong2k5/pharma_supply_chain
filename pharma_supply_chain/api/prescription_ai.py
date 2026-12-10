@@ -5,14 +5,16 @@ import datetime
 import json
 import mimetypes
 import os
+from decimal import Decimal
 
 import frappe
 import requests
 from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe import _
-from frappe.utils import flt, getdate, today
+from frappe.utils import cint, flt, getdate, today
 
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
+from pharma_supply_chain.dispensing import QTY_TOLERANCE, _fmt_decimal, _stock_quantities_with_uom
 
 
 def _get_item_catalog():
@@ -446,6 +448,37 @@ def create_prescription_from_scan(docname: str):
 	return {"prescription": rx_name}
 
 
+def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
+	"""Compare Prescription items against matched Prescription Scan items in stock UOM."""
+	rx_totals, rx_uoms = _stock_quantities_with_uom(rx_items, "prescribed_qty")
+	normalized_scan = [
+		frappe._dict(
+			{
+				"item_code": r.get("matched_item"),
+				"qty": flt(r.get("qty")) or 1,
+				"uom": r.get("uom"),
+			}
+		)
+		for r in (scan_items or [])
+		if r.get("matched_item")
+	]
+	scan_totals, scan_uoms = _stock_quantities_with_uom(normalized_scan, "qty")
+	diffs = []
+	for item_code in sorted(set(rx_totals) | set(scan_totals)):
+		rx_qty = rx_totals.get(item_code, Decimal("0"))
+		scan_qty = scan_totals.get(item_code, Decimal("0"))
+		if abs(rx_qty - scan_qty) <= QTY_TOLERANCE:
+			continue
+		uom = rx_uoms.get(item_code) or scan_uoms.get(item_code) or ""
+		unit = f" {uom}" if uom else ""
+		diffs.append(
+			_("{0} (đơn {1}{2} vs phiên quét {3}{2})").format(
+				item_code, _fmt_decimal(rx_qty), unit, _fmt_decimal(scan_qty)
+			)
+		)
+	return diffs
+
+
 @frappe.whitelist()
 def create_sales_invoice_from_scan(docname: str):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
@@ -458,26 +491,35 @@ def create_sales_invoice_from_scan(docname: str):
 	if not scan_doc.verified_by_pharmacist:
 		frappe.throw(_("Pharmacist verification is required before creating a Sales Invoice."))
 	if scan_doc.sales_invoice and frappe.db.exists("Sales Invoice", scan_doc.sales_invoice):
-		return {"sales_invoice": scan_doc.sales_invoice}
+		inv_docstatus = cint(frappe.db.get_value("Sales Invoice", scan_doc.sales_invoice, "docstatus"))
+		return {
+			"sales_invoice": scan_doc.sales_invoice,
+			"prescription": scan_doc.prescription,
+			"docstatus": inv_docstatus,
+			"scan_status": scan_doc.scan_status,
+		}
 
 	sales_warehouse = frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
 	if not sales_warehouse:
 		frappe.throw(_("Configure Pharmacy Settings first."))
 
 	matched_rows = [row for row in scan_doc.items if row.matched_item]
-	if not matched_rows:
-		frappe.throw(_("No matched items found in Prescription Scan."))
+	has_rx = bool(scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription))
+	if not has_rx:
+		if not matched_rows:
+			frappe.throw(_("No matched items found in Prescription Scan."))
 
-	# AI-01 (fail closed): never invoice a scan that still has unmatched rows —
-	# the pharmacist must match or remove those rows first.
-	unmatched_rows = [row for row in scan_doc.items if not row.matched_item]
-	if unmatched_rows:
-		names = ", ".join(row.extracted_drug_name or _("Unknown Drug") for row in unmatched_rows)
-		frappe.throw(_("Còn dòng thuốc chưa khớp mã hệ thống, không thể tạo hóa đơn: {0}").format(names))
+		# AI-01 (fail closed): never invoice a scan that still has unmatched rows —
+		# the pharmacist must match or remove those rows first.
+		unmatched_rows = [row for row in scan_doc.items if not row.matched_item]
+		if unmatched_rows:
+			names = ", ".join(row.extracted_drug_name or _("Unknown Drug") for row in unmatched_rows)
+			frappe.throw(_("Còn dòng thuốc chưa khớp mã hệ thống, không thể tạo hóa đơn: {0}").format(names))
 
-	has_etc = any(row.is_prescription_drug for row in matched_rows)
-	if has_etc and not scan_doc.prescription:
-		_create_prescription_record(scan_doc)
+		has_etc = any(row.is_prescription_drug for row in matched_rows)
+		if has_etc:
+			_create_prescription_record(scan_doc)
+			has_rx = True
 
 	company = frappe.db.get_value("Warehouse", sales_warehouse, "company")
 	company_currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
@@ -506,27 +548,92 @@ def create_sales_invoice_from_scan(docname: str):
 	inv.due_date = today()
 	inv.update_stock = 1
 	inv.set_warehouse = sales_warehouse
-	if scan_doc.prescription:
-		rx_status = frappe.db.get_value("Prescription", scan_doc.prescription, "status")
-		if rx_status == "Verified":
-			inv.pharma_prescription = scan_doc.prescription
 
-	for row in matched_rows:
-		uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
-		item_entry = {
-			"item_code": row.matched_item,
-			"qty": flt(row.qty) or 1,
-			"uom": uom,
-			"warehouse": sales_warehouse,
-		}
-		if row.suggested_batch:
-			item_entry["batch_no"] = row.suggested_batch
-			item_entry["use_serial_batch_fields"] = 1
-		inv.append("items", item_entry)
+	if has_rx:
+		rx = frappe.get_doc("Prescription", scan_doc.prescription)
+		if rx.status == "Verified":
+			inv.pharma_prescription = scan_doc.prescription
+		diff = _diff_prescription_vs_scan(rx.items, matched_rows)
+		if diff:
+			frappe.msgprint(
+				_(
+					"Đơn thuốc {0} và phiên quét đang khác nhau ở: {1}. Hóa đơn sẽ dùng số liệu của đơn thuốc."
+				).format(rx.name, "; ".join(diff)),
+				indicator="orange",
+				alert=True,
+			)
+		batch_by_item = {row.matched_item: row.suggested_batch for row in matched_rows if row.suggested_batch}
+		for row in rx.items:
+			uom = row.uom or frappe.db.get_value("Item", row.item_code, "stock_uom")
+			item_entry = {
+				"item_code": row.item_code,
+				"qty": flt(row.prescribed_qty) or 1,
+				"uom": uom,
+				"warehouse": sales_warehouse,
+			}
+			suggested_batch = batch_by_item.get(row.item_code)
+			if suggested_batch:
+				item_entry["batch_no"] = suggested_batch
+				item_entry["use_serial_batch_fields"] = 1
+			inv.append("items", item_entry)
+	else:
+		for row in matched_rows:
+			uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
+			item_entry = {
+				"item_code": row.matched_item,
+				"qty": flt(row.qty) or 1,
+				"uom": uom,
+				"warehouse": sales_warehouse,
+			}
+			if row.suggested_batch:
+				item_entry["batch_no"] = row.suggested_batch
+				item_entry["use_serial_batch_fields"] = 1
+			inv.append("items", item_entry)
 
 	assert_prescription_allowed(inv.items, scan_doc.prescription)
 	inv.insert()
+	if cint(frappe.db.get_single_value("Pharmacy Settings", "auto_submit_scan_invoice")):
+		inv.submit()
 	scan_doc.sales_invoice = inv.name
 	scan_doc.scan_status = "Invoiced" if inv.docstatus == 1 else "Invoice Draft"
 	scan_doc.save()
-	return {"sales_invoice": inv.name, "prescription": scan_doc.prescription}
+	return {
+		"sales_invoice": inv.name,
+		"prescription": scan_doc.prescription,
+		"docstatus": inv.docstatus,
+		"scan_status": scan_doc.scan_status,
+	}
+
+
+@frappe.whitelist()
+def unlink_scan_draft_invoice(docname: str):
+	"""Unlink a draft Sales Invoice from Prescription Scan and revert scan_status to Scanned."""
+	scan_doc = frappe.get_doc("Prescription Scan", docname)
+	scan_doc.check_permission("write")
+	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
+		frappe.throw(
+			_("Chỉ Dược sĩ (Pharma Pharmacist) mới được hủy liên kết hóa đơn nháp trên phiên quét AI."),
+			frappe.PermissionError,
+		)
+	if not scan_doc.sales_invoice:
+		return {
+			"name": scan_doc.name,
+			"scan_status": scan_doc.scan_status,
+			"sales_invoice": None,
+		}
+	if frappe.db.exists("Sales Invoice", scan_doc.sales_invoice):
+		inv_docstatus = cint(frappe.db.get_value("Sales Invoice", scan_doc.sales_invoice, "docstatus"))
+		if inv_docstatus == 1:
+			frappe.throw(
+				_("Hóa đơn {0} đã Submit; vui lòng hủy hóa đơn trước khi hủy liên kết.").format(
+					scan_doc.sales_invoice
+				)
+			)
+	scan_doc.sales_invoice = None
+	scan_doc.scan_status = "Scanned"
+	scan_doc.save()
+	return {
+		"name": scan_doc.name,
+		"scan_status": scan_doc.scan_status,
+		"sales_invoice": None,
+	}
