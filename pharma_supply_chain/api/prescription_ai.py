@@ -345,8 +345,8 @@ def scan_prescription(docname: str):
 		is_etc = 0
 		uom = None
 		if item_meta:
-			uom = item_meta.stock_uom
-			is_etc = int(bool(item_meta.pharma_is_prescription_drug))
+			uom = getattr(item_meta, "stock_uom", None)
+			is_etc = int(bool(getattr(item_meta, "pharma_is_prescription_drug", 0)))
 			if is_etc:
 				etc_items.append(f"{item_meta.item_code} ({item_meta.item_name})")
 			if sales_warehouse:

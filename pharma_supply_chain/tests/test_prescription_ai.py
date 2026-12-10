@@ -36,8 +36,15 @@ R_WH = f"Return - {ABBR}"
 CUSTOMER = "PAI Walk-in Customer"
 
 
-def _row(code, name="", ingredient=""):
-	return SimpleNamespace(item_code=code, item_name=name, pharma_active_ingredient=ingredient)
+def _row(code, name="", ingredient="", stock_uom="Viên", is_etc=0, strength=""):
+	return SimpleNamespace(
+		item_code=code,
+		item_name=name,
+		pharma_active_ingredient=ingredient,
+		stock_uom=stock_uom,
+		pharma_is_prescription_drug=is_etc,
+		pharma_strength=strength,
+	)
 
 
 class TestCatalogMatching(TestCase):
