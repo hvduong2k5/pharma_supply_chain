@@ -17,7 +17,11 @@ from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
 from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
-from pharma_supply_chain.batch_actions import release_batch_from_form
+from pharma_supply_chain.batch_actions import (
+	list_quarantine_non_batch_items as _list_quarantine_non_batch_items,
+	release_batch_from_form,
+	release_non_batch_item as _release_non_batch_item,
+)
 from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_batch_balance import (
 	execute as run_balance_report,
 )
@@ -817,6 +821,28 @@ def list_batch_releases():
 def create_batch_release(batch_no: str, qty: float, inspection_notes: str = ""):
 	_require_authenticated()
 	return release_batch_from_form(batch_no=batch_no, qty=qty, inspection_notes=inspection_notes)
+
+
+@frappe.whitelist()
+def list_quarantine_non_batch_items():
+	_require_authenticated()
+	return _list_quarantine_non_batch_items()
+
+
+@frappe.whitelist()
+def release_non_batch_item(
+	item_code: str,
+	qty: float,
+	inspection_notes: str = "",
+	serial_nos: str | list | None = None,
+):
+	_require_authenticated()
+	return _release_non_batch_item(
+		item_code=item_code,
+		qty=qty,
+		inspection_notes=inspection_notes,
+		serial_nos=serial_nos,
+	)
 
 
 @frappe.whitelist()

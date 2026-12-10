@@ -21,8 +21,10 @@ from pharma_supply_chain.api.portal import (
 	list_batch_releases,
 	list_drug_recalls,
 	list_prescriptions,
+	list_quarantine_non_batch_items,
 	pos_checkout,
 	reject_prescription,
+	release_non_batch_item,
 	save_pharmacy_settings,
 	update_prescription_scan,
 	verify_prescription,
@@ -623,3 +625,111 @@ class TestPortalAPI(IntegrationTestCase):
 			frappe.db.get_value("Sales Invoice", inv_res["sales_invoice"], "customer"),
 			cust["name"],
 		)
+
+	def test_release_non_batch_and_serial_items_from_quarantine(self):
+		mask_code = "TPA-MASK-MED"
+		serial_code = "TPA-OMRON-BP"
+		frappe.set_user("Administrator")
+		ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+
+		if not frappe.db.exists("Item", mask_code):
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": mask_code,
+					"item_name": "TPA Khẩu trang y tế",
+					"item_group": ig,
+					"stock_uom": "Hộp",
+					"is_stock_item": 1,
+					"has_batch_no": 0,
+					"has_serial_no": 0,
+				}
+			).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Item", serial_code):
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": serial_code,
+					"item_name": "TPA Máy đo huyết áp Omron",
+					"item_group": ig,
+					"stock_uom": "Cái",
+					"is_stock_item": 1,
+					"has_batch_no": 0,
+					"has_serial_no": 1,
+				}
+			).insert(ignore_permissions=True)
+
+		sn1 = f"TPA-SN-{frappe.generate_hash(length=5).upper()}-1"
+		sn2 = f"TPA-SN-{frappe.generate_hash(length=5).upper()}-2"
+
+		# Storekeeper receives both items into Quarantine
+		frappe.set_user(STOREKEEPER)
+		pr_res = create_purchase_receipt(
+			{
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"warehouse": Q_WH,
+				"items": [
+					{"item_code": mask_code, "qty": 20, "rate": 25000},
+					{
+						"item_code": serial_code,
+						"qty": 2,
+						"rate": 850000,
+						"serial_no": f"{sn1}\n{sn2}",
+					},
+				],
+			}
+		)
+		self.assertEqual(pr_res["docstatus"], 1)
+
+		# Storekeeper & Pharmacist cannot inspect/release non-batch quarantine stock
+		with self.assertRaises(frappe.PermissionError):
+			list_quarantine_non_batch_items()
+		with self.assertRaises(frappe.PermissionError):
+			release_non_batch_item(mask_code, 10, "Storekeeper attempt")
+
+		frappe.set_user(PHARMACIST)
+		with self.assertRaises(frappe.PermissionError):
+			list_quarantine_non_batch_items()
+		with self.assertRaises(frappe.PermissionError):
+			release_non_batch_item(mask_code, 10, "Pharmacist attempt")
+
+		# Manager lists quarantine non-batch items and releases both supply and serial devices
+		frappe.set_user(MANAGER)
+		nb_data = list_quarantine_non_batch_items()
+		by_code = {r["item_code"]: r for r in nb_data["items"]}
+		self.assertIn(mask_code, by_code)
+		self.assertIn(serial_code, by_code)
+		self.assertGreaterEqual(by_code[mask_code]["quarantine_qty"], 20)
+		self.assertIn(sn1, by_code[serial_code]["available_serials"])
+		self.assertIn(sn2, by_code[serial_code]["available_serials"])
+
+		# Batch-tracked item must be rejected by non-batch release endpoint
+		with self.assertRaises(frappe.ValidationError):
+			release_non_batch_item(ITEM, 1, "Should use Pharma Batch Release")
+
+		# Serial item with mismatched serial count must be rejected
+		with self.assertRaises(frappe.ValidationError):
+			release_non_batch_item(serial_code, 2, "Missing 2nd serial", serial_nos=[sn1])
+
+		res_mask = release_non_batch_item(mask_code, 20, "QC passed medical mask")
+		self.assertTrue(res_mask["transfer"])
+		res_dev = release_non_batch_item(
+			serial_code, 2, "QC passed Omron calibration", serial_nos=[sn1, sn2]
+		)
+		self.assertTrue(res_dev["transfer"])
+		self.assertEqual(frappe.db.get_value("Serial No", sn1, "warehouse"), S_WH)
+		self.assertEqual(frappe.db.get_value("Serial No", sn2, "warehouse"), S_WH)
+
+		# Pharmacist can now sell both on POS from Sales warehouse
+		frappe.set_user(PHARMACIST)
+		receipt = pos_checkout(
+			customer=CUSTOMER,
+			warehouse=S_WH,
+			items=[
+				{"item_code": mask_code, "qty": 2, "rate": 35000},
+				{"item_code": serial_code, "qty": 1, "rate": 1200000, "serial_no": sn1},
+			],
+		)
+		self.assertTrue(receipt["name"])
