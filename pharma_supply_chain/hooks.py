@@ -18,7 +18,7 @@ add_to_apps_screen = [
 		"sequence_id": 2,
 	}
 ]
-after_install = "pharma_supply_chain.setup.install_custom_fields"
+after_install = "pharma_supply_chain.setup.after_install"
 after_migrate = "pharma_supply_chain.setup.install_custom_fields"
 
 scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}

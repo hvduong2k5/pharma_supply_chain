@@ -105,6 +105,19 @@ def install_custom_fields():
 	setup_pharma_defaults()
 
 
+def after_install():
+	install_custom_fields()
+
+	for doctype in ("Item", "Warehouse", "Batch", "Sales Invoice", "POS Invoice"):
+		if frappe.db.exists("DocType", doctype):
+			frappe.db.updatedb(doctype)
+	frappe.db.commit()
+
+	from pharma_supply_chain.catalog_import import import_drug_catalog
+
+	import_drug_catalog()
+
+
 def setup_pharma_defaults():
 	"""Create Pharma Pharmacist role, standard UOMs, Item Groups, and FEFO Stock Settings."""
 	if not frappe.db.exists("Role", "Pharma Pharmacist"):
