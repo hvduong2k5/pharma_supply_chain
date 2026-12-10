@@ -230,6 +230,70 @@
 			},
 		];
 
+		function openCancelInvoiceModal(inv) {
+			const rxNotice = inv.pharma_prescription
+				? `<li>Đơn thuốc liên kết <strong class="pp-mono">${PP.escape(
+						inv.pharma_prescription
+				  )}</strong> sẽ tự động mở lại từ <strong>Dispensed</strong> → <strong>Verified</strong> để có thể cấp phát lại.</li>`
+				: "";
+			PP.openModal({
+				title: `Xác nhận hủy Hóa đơn — ${inv.name}`,
+				bodyHtml: `
+					<div id="sinv-cancel-modal-err"></div>
+					<div class="pp-alert pp-alert-warning">
+						<strong>Lưu ý khi hủy hóa đơn đã ghi sổ (Cancel):</strong>
+						<ul style="margin:6px 0 0 18px;padding:0;">
+							<li>Tồn kho đã xuất của các dòng hàng trong hóa đơn sẽ được <strong>hoàn lại kho xuất</strong>.</li>
+							<li>Các bút toán doanh thu / sổ cái kế toán của chứng từ sẽ bị hủy đảo ngược.</li>
+							${rxNotice}
+						</ul>
+					</div>
+					<div style="font-size:13px;color:var(--pp-muted);">
+						Khách hàng: <strong>${PP.escape(
+							inv.customer_name || inv.customer || "—"
+						)}</strong> · Tổng tiền: <strong>${PP.fmtMoney(inv.grand_total)}</strong>
+					</div>
+				`,
+				footerHtml: `
+					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+					<button class="pp-btn pp-btn-danger" id="sinv-cancel-confirm">✕ Xác nhận hủy hóa đơn</button>
+				`,
+				onMount() {
+					document.getElementById("sinv-cancel-confirm").onclick = async () => {
+						const btn = document.getElementById("sinv-cancel-confirm");
+						const errBox = document.getElementById("sinv-cancel-modal-err");
+						errBox.innerHTML = "";
+						btn.disabled = true;
+						btn.textContent = "Đang hủy...";
+						try {
+							const res = await PP.call(
+								"pharma_supply_chain.api.portal.cancel_sales_invoice",
+								{ name: inv.name }
+							);
+							PP.closeModal();
+							const rxToast =
+								res && res.reopened_prescription
+									? ` Đơn thuốc ${res.reopened_prescription} đã tự động mở lại trạng thái Verified.`
+									: "";
+							PP.toast(`Đã hủy hóa đơn ${inv.name}.${rxToast}`, "warning");
+							await PP.refreshBootstrap();
+							invoices = await PP.call(
+								"pharma_supply_chain.api.portal.list_sales_invoices",
+								{ is_return: "0" }
+							);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							btn.textContent = "✕ Xác nhận hủy hóa đơn";
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
 		function render() {
 			const warehouses = (parties && parties.warehouses) || [];
 
@@ -510,6 +574,12 @@
 														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm sinv-submit-row" data-name="${PP.escape(
 																inv.name
 														  )}">✓ Gửi &amp; Xuất kho</button>`
+														: inv.docstatus === 1 &&
+														  !inv.is_return &&
+														  caps.can_cancel_invoice
+														? `<button type="button" class="pp-btn pp-btn-danger pp-btn-sm sinv-cancel-row" data-name="${PP.escape(
+																inv.name
+														  )}">✕ Hủy hóa đơn</button>`
 														: `<span class="pp-help">—</span>`
 												}
 											</td>
@@ -550,6 +620,13 @@
 						btn.textContent = "✓ Gửi & Xuất kho";
 						PP.toast(err.message, "error");
 					}
+				};
+			});
+
+			container.querySelectorAll(".sinv-cancel-row").forEach((btn) => {
+				btn.onclick = () => {
+					const inv = invoices.find((i) => i.name === btn.getAttribute("data-name"));
+					if (inv) openCancelInvoiceModal(inv);
 				};
 			});
 

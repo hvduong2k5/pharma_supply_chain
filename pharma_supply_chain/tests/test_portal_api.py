@@ -4,9 +4,11 @@ from frappe.utils import add_days, today
 
 from pharma_supply_chain.api.portal import (
 	cancel_prescription,
+	cancel_sales_invoice,
 	create_batch_release,
 	create_prescription,
 	create_purchase_receipt,
+	create_sales_invoice,
 	create_sales_return,
 	get_batch_detail,
 	get_pharmacy_settings,
@@ -155,18 +157,21 @@ class TestPortalAPI(IntegrationTestCase):
 		self.assertTrue(boot_sk["capabilities"]["can_buy_stock"])
 		self.assertFalse(boot_sk["capabilities"]["can_manage_qc"])
 		self.assertFalse(boot_sk["capabilities"]["can_sell"])
+		self.assertFalse(boot_sk["capabilities"]["can_cancel_invoice"])
 		self.assertFalse(boot_sk["capabilities"]["can_edit_settings"])
 
 		frappe.set_user(PHARMACIST)
 		boot_ph = get_portal_bootstrap()
 		self.assertTrue(boot_ph["capabilities"]["can_sell"])
 		self.assertTrue(boot_ph["capabilities"]["can_verify_rx"])
+		self.assertFalse(boot_ph["capabilities"]["can_cancel_invoice"])
 		self.assertFalse(boot_ph["capabilities"]["can_manage_qc"])
 
 		frappe.set_user(MANAGER)
 		boot_mgr = get_portal_bootstrap()
 		self.assertTrue(boot_mgr["capabilities"]["can_manage_qc"])
 		self.assertTrue(boot_mgr["capabilities"]["can_edit_settings"])
+		self.assertTrue(boot_mgr["capabilities"]["can_cancel_invoice"])
 		self.assertTrue(boot_mgr["capabilities"]["can_return"])
 
 	def test_portal_purchase_receipt_and_batch_release(self):
@@ -389,3 +394,61 @@ class TestPortalAPI(IntegrationTestCase):
 			reject_prescription(rx_name, "Manager should not reject")
 		with self.assertRaises(frappe.PermissionError):
 			cancel_prescription(rx_name, "Manager should not cancel")
+
+	def test_cancel_sales_invoice_rbac_and_reopens_prescription(self):
+		batch_id = f"TPA-CAN-{frappe.generate_hash(length=5).upper()}"
+
+		frappe.set_user(MANAGER)
+		create_purchase_receipt(
+			{
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"warehouse": Q_WH,
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": 20,
+						"rate": 1000,
+						"batch_no": batch_id,
+						"expiry_date": add_days(today(), 180),
+					}
+				],
+			}
+		)
+		create_batch_release(batch_no=batch_id, qty=20, inspection_notes="Release for cancel test")
+
+		frappe.set_user(PHARMACIST)
+		rx = create_prescription(
+			{
+				"patient_name": "TPA Cancel Invoice Rx",
+				"items": [{"item_code": ITEM, "prescribed_qty": 5, "uom": "Viên"}],
+			}
+		)
+		rx_name = rx["name"]
+		verify_prescription(rx_name)
+
+		inv = create_sales_invoice(
+			{
+				"company": COMPANY,
+				"customer": CUSTOMER,
+				"warehouse": S_WH,
+				"pharma_prescription": rx_name,
+				"submit": 1,
+				"items": [{"item_code": ITEM, "qty": 5, "rate": 2500, "batch_no": batch_id}],
+			}
+		)
+		self.assertEqual(inv["docstatus"], 1)
+		self.assertEqual(frappe.db.get_value("Prescription", rx_name, "status"), "Dispensed")
+		self.assertEqual(frappe.db.get_value("Prescription", rx_name, "sales_invoice"), inv["name"])
+
+		# Pharmacist cannot cancel submitted sales invoices
+		with self.assertRaises(frappe.PermissionError):
+			cancel_sales_invoice(inv["name"])
+
+		# Manager cancels invoice -> invoice cancelled and linked prescription reopened to Verified
+		frappe.set_user(MANAGER)
+		res = cancel_sales_invoice(inv["name"])
+		self.assertEqual(res["docstatus"], 2)
+		self.assertEqual(res["reopened_prescription"], rx_name)
+		self.assertEqual(frappe.db.get_value("Prescription", rx_name, "status"), "Verified")
+		self.assertFalse(frappe.db.get_value("Prescription", rx_name, "sales_invoice"))

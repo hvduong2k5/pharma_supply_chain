@@ -96,6 +96,9 @@ def _compute_capabilities(roles):
 			}.intersection(role_set)
 		),
 		"can_sell": bool(set(SELL_ROLES).intersection(role_set)),
+		"can_cancel_invoice": bool(
+			{"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)
+		),
 		"can_return": bool({"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
 		"can_run_alerts": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
@@ -1164,8 +1167,16 @@ def cancel_sales_invoice(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("cancel")
+	linked_rx = frappe.db.get_value("Prescription", {"sales_invoice": doc.name}, "name")
 	doc.cancel()
-	return {"name": doc.name, "docstatus": doc.docstatus}
+	reopened_rx = None
+	if linked_rx and frappe.db.get_value("Prescription", linked_rx, "status") == "Verified":
+		reopened_rx = linked_rx
+	return {
+		"name": doc.name,
+		"docstatus": doc.docstatus,
+		"reopened_prescription": reopened_rx,
+	}
 
 
 @frappe.whitelist()
