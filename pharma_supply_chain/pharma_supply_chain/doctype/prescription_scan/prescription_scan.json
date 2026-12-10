@@ -9,6 +9,7 @@
   "prescription_image",
   "scan_status",
   "ai_mode",
+  "ai_scan_error",
   "raw_ocr_text",
   "ai_interaction_warning",
   "items",
@@ -42,7 +43,7 @@
    "fieldname": "scan_status",
    "fieldtype": "Select",
    "label": "Scan Status",
-   "options": "Pending\nScanned\nInvoice Draft\nInvoiced",
+   "options": "Pending\nProcessing\nScanned\nFailed\nInvoice Draft\nInvoiced",
    "default": "Pending",
    "read_only": 1,
    "in_list_view": 1
@@ -51,6 +52,12 @@
    "fieldname": "ai_mode",
    "fieldtype": "Data",
    "label": "AI Mode",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_scan_error",
+   "fieldtype": "Small Text",
+   "label": "AI Scan Error",
    "read_only": 1
   },
   {

@@ -57,6 +57,21 @@ Set `gemini_api_key` (`bench --site pharma.localhost set-config gemini_api_key "
 to enable Gemini Live mode, in which the prescription image is sent to Google's
 Generative Language API. See `pharma_supply_chain/tests/test_prescription_ai.py`.
 
+How it works since AI-02/AI-08: Gemini only does OCR — it returns raw text and raw
+drug rows, never a catalog, so prompt size does not depend on catalog size. Matching
+runs server-side afterwards as a bounded DB search (`_search_items` / `_match_unique`):
+an exact item code, then an exact item name, then a unique LIKE search; ambiguous or
+missing matches stay blank (fail closed, AI-01). Live Gemini calls run in a background
+job (`frappe.enqueue`, queue `long`): `scan_prescription` returns immediately with
+`scan_status = "Processing"` and the UI polls until the scan is `Scanned` or `Failed`.
+The call retries transient 429/5xx errors (3 attempts, exponential backoff), is rate
+limited to 30 live scans/hour/user, rejects images over 5 MB, and downscales large
+images to 1600px before upload. A live-AI failure marks the scan `Failed` with a
+visible `ai_scan_error` instead of silently falling back to mock data; mock is only
+used when no API key (or no image) is present. Settings (`gemini_model`,
+`gemini_timeout_seconds`, `gemini_max_image_mb`, `gemini_max_retries`,
+`gemini_scans_per_hour`) come from site config, then env, then defaults.
+
 ## Implementation gate
 
 Before creating the target Bench/site, report system dependencies, MariaDB availability/version, port conflicts, disk space, exact commands and their expected changes. Do not create DocTypes, fixtures or migrations until the isolated target Bench and `pharma.localhost` are verified.

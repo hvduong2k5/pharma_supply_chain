@@ -1211,12 +1211,60 @@
 				btn.textContent = "Đang phân tích AI...";
 				msgBox.innerHTML = `<div class="pp-alert pp-alert-info">AI đang đọc đơn thuốc, đối chiếu danh mục hoạt chất và tìm lô FEFO khả dụng...</div>`;
 				try {
-					const res = await PP.call(
+					let res = await PP.call(
 						"pharma_supply_chain.api.prescription_ai.scan_prescription",
 						{ docname: activeDoc.name }
 					);
+					// AI-08: live Gemini runs in a background job — poll every
+					// 2s (max 60s) until the scan is Scanned or Failed.
+					if (res.scan_status === "Processing") {
+						let done = false;
+						for (let i = 0; i < 30; i++) {
+							await new Promise((r) => setTimeout(r, 2000));
+							const latest = await PP.call(
+								"pharma_supply_chain.api.portal.get_prescription_scan",
+								{ name: activeDoc.name }
+							);
+							if (latest.scan_status === "Scanned") {
+								res = latest;
+								done = true;
+								break;
+							}
+							if (latest.scan_status === "Failed") {
+								msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+									`Không gọi được AI: ${
+										latest.ai_scan_error || "lỗi không xác định"
+									}. Bạn có thể nhập tay hoặc bấm quét lại.`
+								)}</div>`;
+								btn.disabled = false;
+								btn.textContent = "⌖ Quét đơn AI ngay";
+								scans = await PP.list(
+									"pharma_supply_chain.api.portal.list_prescription_scans"
+								);
+								activeDoc = latest;
+								render();
+								return;
+							}
+						}
+						if (!done) {
+							msgBox.innerHTML = `<div class="pp-alert pp-alert-info">AI vẫn đang xử lý, vui lòng tải lại trang sau ít phút để xem kết quả.</div>`;
+							btn.disabled = false;
+							btn.textContent = "⌖ Quét đơn AI ngay";
+							scans = await PP.list(
+								"pharma_supply_chain.api.portal.list_prescription_scans"
+							);
+							activeDoc = await PP.call(
+								"pharma_supply_chain.api.portal.get_prescription_scan",
+								{ name: activeDoc.name }
+							);
+							render();
+							return;
+						}
+					}
 					PP.toast(
-						`Quét AI hoàn tất (${res.ai_mode}): nhận diện ${res.items_count} thuốc.`
+						`Quét AI hoàn tất (${res.ai_mode}): nhận diện ${
+							res.items_count != null ? res.items_count : (res.items || []).length
+						} thuốc.`
 					);
 					scans = await PP.list(
 						"pharma_supply_chain.api.portal.list_prescription_scans"
