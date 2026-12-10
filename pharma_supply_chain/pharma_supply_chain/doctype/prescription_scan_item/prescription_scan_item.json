@@ -10,6 +10,7 @@
   "matched_item",
   "uom",
   "available_qty",
+  "reserved_qty",
   "suggested_batch",
   "batch_expiry",
   "is_prescription_drug"
@@ -55,6 +56,13 @@
    "label": "Available Qty",
    "read_only": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "reserved_qty",
+   "fieldtype": "Float",
+   "label": "Reserved Qty",
+   "read_only": 1,
+   "description": "Quantity already reserved for other documents in the sales warehouse (AI-06)."
   },
   {
    "fieldname": "suggested_batch",

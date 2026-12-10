@@ -918,7 +918,7 @@
 													? (activeDoc.items || [])
 															.map(
 																(row) => `
-												<tr class="scan-item-row">
+												<tr class="scan-item-row"${row.matched_item ? "" : ' style="background:#fef9c3;"'}>
 													<td><input type="text" class="pp-input scan-in-drug" value="${PP.escape(
 														row.extracted_drug_name || ""
 													)}" /></td>
@@ -948,12 +948,22 @@
 																		row.uom || ""
 																  )}</span>`
 														}
+														${
+															row.reserved_qty > 0
+																? `<div class="pp-help">Đã giữ chỗ: <strong>${PP.fmtNum(row.reserved_qty)}</strong> ${PP.escape(row.uom || "")} — ${row.available_qty > 0 ? "chỉ bán phần còn lại" : "hàng đang bị giữ cho đơn khác"}</div>`
+																: ""
+														}
 													</td>
 													<td>
 														${
 															row.is_prescription_drug
 																? `<span class="pp-pill pp-pill-recalled">ETC (Kê đơn)</span>`
 																: `<span class="pp-pill pp-pill-teal">OTC</span>`
+														}
+														${
+															row.matched_item
+																? ""
+																: `<span class="pp-pill pp-pill-quarantine">Chưa khớp — chọn tay</span>`
 														}
 													</td>
 												</tr>`
@@ -1035,17 +1045,22 @@
 												caps.can_verify_rx
 													? `<button type="button" class="pp-btn" id="scan-create-rx" ${
 															activeDoc.verified_by_pharmacist &&
-															(activeDoc.items || []).length
+															(activeDoc.items || []).length && !(activeDoc.items || []).some((row) => !row.matched_item)
 																? ""
 																: "disabled"
 													  }>✚ Tạo Đơn thuốc</button>
 													   <button type="button" class="pp-btn pp-btn-primary" id="scan-create-sinv" ${
 															activeDoc.verified_by_pharmacist &&
-															(activeDoc.items || []).length
+															(activeDoc.items || []).length && !(activeDoc.items || []).some((row) => !row.matched_item)
 																? ""
 																: "disabled"
 														}>▤ Tạo Hóa đơn bán →</button>`
 													: `<span class="pp-help">Chỉ Dược sĩ mới được lập Đơn thuốc / Hóa đơn từ phiên quét AI.</span>`
+											}
+											${
+												(activeDoc.items || []).some((row) => !row.matched_item)
+													? `<div class="pp-help" style="color:#991b1b;">⚠️ Còn dòng thuốc chưa khớp mã hệ thống — chọn tay trước khi tạo Đơn thuốc / Hóa đơn.</div>`
+													: ""
 											}
 										</div>
 									</div>
