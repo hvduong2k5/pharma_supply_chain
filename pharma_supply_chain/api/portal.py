@@ -8,10 +8,10 @@ so RBAC permissions, Stock Ledger, GL Entries, FEFO bundles, and pharma_supply_c
 import json
 
 import frappe
-from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, today
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.stock.doctype.batch.batch import get_batch_qty
+from frappe import _
+from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, today
 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
 from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
@@ -77,9 +77,13 @@ def _compute_capabilities(roles):
 		"can_edit_settings": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
 		"can_manage_items": bool({"Stock Manager", "Item Manager", "System Manager"}.intersection(role_set)),
 		"can_buy_stock": bool(
-			{"Stock User", "Purchase User", "Stock Manager", "Purchase Manager", "System Manager"}.intersection(
-				role_set
-			)
+			{
+				"Stock User",
+				"Purchase User",
+				"Stock Manager",
+				"Purchase Manager",
+				"System Manager",
+			}.intersection(role_set)
 		),
 		"can_sell": bool(
 			{
@@ -105,12 +109,15 @@ def get_portal_bootstrap():
 	_require_authenticated()
 	user = frappe.session.user
 	roles = frappe.get_roles(user)
-	user_info = frappe.db.get_value(
-		"User",
-		user,
-		["full_name", "first_name", "role_profile_name", "email"],
-		as_dict=True,
-	) or frappe._dict()
+	user_info = (
+		frappe.db.get_value(
+			"User",
+			user,
+			["full_name", "first_name", "role_profile_name", "email"],
+			as_dict=True,
+		)
+		or frappe._dict()
+	)
 
 	settings = _get_settings_dict()
 	company = _get_default_company(settings)
@@ -139,7 +146,8 @@ def get_portal_bootstrap():
 			"id": user,
 			"email": user_info.get("email") or user,
 			"full_name": user_info.get("full_name") or user_info.get("first_name") or user,
-			"role_profile": user_info.get("role_profile_name") or ("System Manager" if caps["is_admin"] else ""),
+			"role_profile": user_info.get("role_profile_name")
+			or ("System Manager" if caps["is_admin"] else ""),
 			"roles": sorted(roles),
 		},
 		"capabilities": caps,
@@ -274,7 +282,10 @@ def list_items(search="", item_group=""):
 	if codes:
 		for pr in frappe.get_all(
 			"Item Price",
-			filters={"item_code": ["in", codes], "price_list": ["in", ["Standard Buying", "Standard Selling"]]},
+			filters={
+				"item_code": ["in", codes],
+				"price_list": ["in", ["Standard Buying", "Standard Selling"]],
+			},
 			fields=["item_code", "price_list", "price_list_rate"],
 		):
 			prices.setdefault(pr.item_code, {})[pr.price_list] = flt(pr.price_list_rate)
@@ -365,7 +376,11 @@ def save_item(payload):
 		doc.insert()
 
 	for pl_name, rate_key in (("Standard Buying", "buy_rate"), ("Standard Selling", "sell_rate")):
-		if data.get(rate_key) is not None and flt(data.get(rate_key)) > 0 and frappe.db.exists("Price List", pl_name):
+		if (
+			data.get(rate_key) is not None
+			and flt(data.get(rate_key)) > 0
+			and frappe.db.exists("Price List", pl_name)
+		):
 			rate_val = flt(data.get(rate_key))
 			existing_price = frappe.db.get_value(
 				"Item Price", {"item_code": doc.name, "price_list": pl_name}, "name"
@@ -410,7 +425,17 @@ def list_purchase_receipts():
 		pr["items"] = frappe.get_all(
 			"Purchase Receipt Item",
 			filters={"parent": pr.name},
-			fields=["item_code", "item_name", "qty", "uom", "rate", "amount", "warehouse", "batch_no", "serial_no"],
+			fields=[
+				"item_code",
+				"item_name",
+				"qty",
+				"uom",
+				"rate",
+				"amount",
+				"warehouse",
+				"batch_no",
+				"serial_no",
+			],
 			order_by="idx asc",
 		)
 	return prs
@@ -600,12 +625,15 @@ def get_batch_detail(batch_no):
 		frappe.throw(_("Batch {0} does not exist").format(batch_no), frappe.DoesNotExistError)
 
 	b = frappe.get_doc("Batch", batch_no)
-	item_meta = frappe.db.get_value(
-		"Item",
-		b.item,
-		["item_name", "stock_uom", "pharma_active_ingredient", "pharma_strength", "pharma_dosage_form"],
-		as_dict=True,
-	) or frappe._dict()
+	item_meta = (
+		frappe.db.get_value(
+			"Item",
+			b.item,
+			["item_name", "stock_uom", "pharma_active_ingredient", "pharma_strength", "pharma_dosage_form"],
+			as_dict=True,
+		)
+		or frappe._dict()
+	)
 
 	warehouses = list_warehouses()
 	balances = []
@@ -686,7 +714,9 @@ def list_batch_releases():
 		limit=50,
 	)
 	for r in rows:
-		b_info = frappe.db.get_value("Batch", r.batch_no, ["item", "item_name", "stock_uom", "expiry_date"], as_dict=True)
+		b_info = frappe.db.get_value(
+			"Batch", r.batch_no, ["item", "item_name", "stock_uom", "expiry_date"], as_dict=True
+		)
 		r["item"] = b_info.item if b_info else ""
 		r["item_name"] = b_info.item_name if b_info else ""
 		r["uom"] = b_info.stock_uom if b_info else ""
@@ -831,7 +861,12 @@ def verify_prescription(name):
 	doc.check_permission("write")
 	doc.status = "Verified"
 	doc.save()
-	return {"name": doc.name, "status": doc.status, "verified_by": doc.verified_by, "verified_on": doc.verified_on}
+	return {
+		"name": doc.name,
+		"status": doc.status,
+		"verified_by": doc.verified_by,
+		"verified_on": doc.verified_on,
+	}
 
 
 @frappe.whitelist()
@@ -885,7 +920,9 @@ def create_prescription_scan(patient_name, customer="", prescription_image=""):
 
 
 @frappe.whitelist()
-def update_prescription_scan(name, verified_by_pharmacist=None, prescription_image=None, customer=None, items=None):
+def update_prescription_scan(
+	name, verified_by_pharmacist=None, prescription_image=None, customer=None, items=None
+):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
 	doc.check_permission("write")
@@ -1042,7 +1079,9 @@ def create_sales_invoice(payload):
 		if rate <= 0:
 			rate = flt(
 				frappe.db.get_value(
-					"Item Price", {"item_code": item_code, "price_list": "Standard Selling"}, "price_list_rate"
+					"Item Price",
+					{"item_code": item_code, "price_list": "Standard Selling"},
+					"price_list_rate",
 				)
 			)
 		entry = {
@@ -1119,7 +1158,12 @@ def create_sales_return(source_invoice, warehouse, return_qty_map=None):
 
 	ret.insert()
 	ret.submit()
-	return {"name": ret.name, "return_against": source_invoice, "warehouse": warehouse, "grand_total": ret.grand_total}
+	return {
+		"name": ret.name,
+		"return_against": source_invoice,
+		"warehouse": warehouse,
+		"grand_total": ret.grand_total,
+	}
 
 
 @frappe.whitelist()
@@ -1249,9 +1293,9 @@ def pos_checkout(customer="", items=None, mode_of_payment="Cash", prescription="
 		qty = flt(r.get("qty"))
 		if not code or qty <= 0:
 			continue
-		meta = frappe.db.get_value(
-			"Item", code, ["stock_uom", "has_serial_no"], as_dict=True
-		) or frappe._dict()
+		meta = (
+			frappe.db.get_value("Item", code, ["stock_uom", "has_serial_no"], as_dict=True) or frappe._dict()
+		)
 		rate = flt(r.get("rate"))
 		if rate <= 0:
 			rate = flt(
@@ -1338,7 +1382,9 @@ def get_batch_balance_report(warehouse="", days_threshold="90", status="", inclu
 	frappe.only_for(["Stock User", "Stock Manager", "Pharma Pharmacist", "System Manager"])
 	filters = {
 		"warehouse": warehouse or "",
-		"days_threshold": str(days_threshold) if days_threshold is not None and str(days_threshold) != "" else "",
+		"days_threshold": str(days_threshold)
+		if days_threshold is not None and str(days_threshold) != ""
+		else "",
 		"status": status or "",
 		"include_expired": cint(include_expired),
 	}

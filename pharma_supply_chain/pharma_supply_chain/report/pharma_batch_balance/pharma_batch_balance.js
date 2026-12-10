@@ -63,7 +63,9 @@ frappe.query_reports["Pharma Batch Balance"] = {
 				Recalled: "pharma-pill-recalled",
 			};
 			const pillClass = pillClasses[data.raw_status] || "pharma-pill-draft";
-			value = `<span class="pharma-pill ${pillClass}">${frappe.utils.escape_html(data.status)}</span>`;
+			value = `<span class="pharma-pill ${pillClass}">${frappe.utils.escape_html(
+				data.status
+			)}</span>`;
 		}
 
 		return value;

@@ -293,7 +293,9 @@ def _ensure_users():
 					"language": "vi",
 					"send_welcome_email": 0,
 					"new_password": "Pharma@123",
-					"role_profile_name": role_profile if frappe.db.exists("Role Profile", role_profile) else None,
+					"role_profile_name": role_profile
+					if frappe.db.exists("Role Profile", role_profile)
+					else None,
 					"roles": [{"role": r} for r in roles],
 				}
 			)
@@ -328,16 +330,16 @@ def _ensure_pos_profile():
 	expense_account = frappe.db.get_value(
 		"Account", {"company": COMPANY, "root_type": "Expense", "is_group": 0}, "name"
 	)
-	cost_center = frappe.db.get_value(
-		"Cost Center", {"company": COMPANY, "is_group": 0}, "name"
-	)
+	cost_center = frappe.db.get_value("Cost Center", {"company": COMPANY, "is_group": 0}, "name")
 
 	for mop_name, mop_type, acc in (
 		("Cash", "Cash", cash_account),
 		("Bank Draft", "Bank", bank_account or cash_account),
 	):
 		if not frappe.db.exists("Mode of Payment", mop_name):
-			mop = frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": mop_name, "type": mop_type})
+			mop = frappe.get_doc(
+				{"doctype": "Mode of Payment", "mode_of_payment": mop_name, "type": mop_type}
+			)
 			mop.insert(ignore_permissions=True)
 		else:
 			mop = frappe.get_doc("Mode of Payment", mop_name)
@@ -403,7 +405,10 @@ def _ensure_batches_and_stock():
 		return
 
 	# Ensure Purchase Receipt into Kho Cách Ly - PD
-	if not frappe.db.exists("Purchase Receipt", {"company": COMPANY, "supplier": "Công ty Dược phẩm Hậu Giang (DHG)", "docstatus": 1}):
+	if not frappe.db.exists(
+		"Purchase Receipt",
+		{"company": COMPANY, "supplier": "Công ty Dược phẩm Hậu Giang (DHG)", "docstatus": 1},
+	):
 		po = frappe.get_doc(
 			{
 				"doctype": "Purchase Order",
@@ -412,10 +417,34 @@ def _ensure_batches_and_stock():
 				"currency": "VND",
 				"schedule_date": today(),
 				"items": [
-					{"item_code": "PARA-500", "qty": 450, "rate": 800, "warehouse": QUARANTINE_WH, "schedule_date": today()},
-					{"item_code": "AMOX-500", "qty": 100, "rate": 1800, "warehouse": QUARANTINE_WH, "schedule_date": today()},
-					{"item_code": "IBU-400", "qty": 100, "rate": 1200, "warehouse": QUARANTINE_WH, "schedule_date": today()},
-					{"item_code": "MASK-MED", "qty": 50, "rate": 25000, "warehouse": QUARANTINE_WH, "schedule_date": today()},
+					{
+						"item_code": "PARA-500",
+						"qty": 450,
+						"rate": 800,
+						"warehouse": QUARANTINE_WH,
+						"schedule_date": today(),
+					},
+					{
+						"item_code": "AMOX-500",
+						"qty": 100,
+						"rate": 1800,
+						"warehouse": QUARANTINE_WH,
+						"schedule_date": today(),
+					},
+					{
+						"item_code": "IBU-400",
+						"qty": 100,
+						"rate": 1200,
+						"warehouse": QUARANTINE_WH,
+						"schedule_date": today(),
+					},
+					{
+						"item_code": "MASK-MED",
+						"qty": 50,
+						"rate": 25000,
+						"warehouse": QUARANTINE_WH,
+						"schedule_date": today(),
+					},
 				],
 			}
 		)
@@ -430,12 +459,54 @@ def _ensure_batches_and_stock():
 				"currency": "VND",
 				"posting_date": today(),
 				"items": [
-					{"item_code": "PARA-500", "qty": 100, "rate": 800, "warehouse": QUARANTINE_WH, "batch_no": "BATCH-EXPIRED", "use_serial_batch_fields": 1},
-					{"item_code": "PARA-500", "qty": 100, "rate": 800, "warehouse": QUARANTINE_WH, "batch_no": "BATCH-NEAR", "use_serial_batch_fields": 1},
-					{"item_code": "PARA-500", "qty": 200, "rate": 800, "warehouse": QUARANTINE_WH, "batch_no": "BATCH-FAR", "use_serial_batch_fields": 1},
-					{"item_code": "PARA-500", "qty": 50, "rate": 800, "warehouse": QUARANTINE_WH, "batch_no": "BATCH-HOLD", "use_serial_batch_fields": 1},
-					{"item_code": "AMOX-500", "qty": 100, "rate": 1800, "warehouse": QUARANTINE_WH, "batch_no": "BATCH-AMOX-01", "use_serial_batch_fields": 1},
-					{"item_code": "IBU-400", "qty": 100, "rate": 1200, "warehouse": QUARANTINE_WH, "batch_no": "BATCH-IBU-01", "use_serial_batch_fields": 1},
+					{
+						"item_code": "PARA-500",
+						"qty": 100,
+						"rate": 800,
+						"warehouse": QUARANTINE_WH,
+						"batch_no": "BATCH-EXPIRED",
+						"use_serial_batch_fields": 1,
+					},
+					{
+						"item_code": "PARA-500",
+						"qty": 100,
+						"rate": 800,
+						"warehouse": QUARANTINE_WH,
+						"batch_no": "BATCH-NEAR",
+						"use_serial_batch_fields": 1,
+					},
+					{
+						"item_code": "PARA-500",
+						"qty": 200,
+						"rate": 800,
+						"warehouse": QUARANTINE_WH,
+						"batch_no": "BATCH-FAR",
+						"use_serial_batch_fields": 1,
+					},
+					{
+						"item_code": "PARA-500",
+						"qty": 50,
+						"rate": 800,
+						"warehouse": QUARANTINE_WH,
+						"batch_no": "BATCH-HOLD",
+						"use_serial_batch_fields": 1,
+					},
+					{
+						"item_code": "AMOX-500",
+						"qty": 100,
+						"rate": 1800,
+						"warehouse": QUARANTINE_WH,
+						"batch_no": "BATCH-AMOX-01",
+						"use_serial_batch_fields": 1,
+					},
+					{
+						"item_code": "IBU-400",
+						"qty": 100,
+						"rate": 1200,
+						"warehouse": QUARANTINE_WH,
+						"batch_no": "BATCH-IBU-01",
+						"use_serial_batch_fields": 1,
+					},
 					{"item_code": "MASK-MED", "qty": 50, "rate": 25000, "warehouse": QUARANTINE_WH},
 				],
 			}
@@ -446,7 +517,9 @@ def _ensure_batches_and_stock():
 	# Backdate BATCH-EXPIRED so it remains quarantined & expired for negative demo checks
 	frappe.db.set_value("Batch", "BATCH-EXPIRED", "expiry_date", add_days(today(), -30))
 
-	if not frappe.db.exists("Purchase Receipt", {"company": COMPANY, "supplier": "Công ty Thiết bị Y tế MedTech", "docstatus": 1}):
+	if not frappe.db.exists(
+		"Purchase Receipt", {"company": COMPANY, "supplier": "Công ty Thiết bị Y tế MedTech", "docstatus": 1}
+	):
 		pr_dev = frappe.get_doc(
 			{
 				"doctype": "Purchase Receipt",
@@ -499,7 +572,9 @@ def _ensure_batches_and_stock():
 			rel.submit()
 
 	# Move non-batch items (OMRON-BP, MASK-MED) to Kho Bán Hàng - PD
-	if not frappe.db.exists("Stock Entry", {"company": COMPANY, "remarks": "DEMO-NON-BATCH-TRANSFER", "docstatus": 1}):
+	if not frappe.db.exists(
+		"Stock Entry", {"company": COMPANY, "remarks": "DEMO-NON-BATCH-TRANSFER", "docstatus": 1}
+	):
 		se = frappe.get_doc(
 			{
 				"doctype": "Stock Entry",

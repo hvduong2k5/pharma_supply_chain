@@ -55,8 +55,7 @@ def assert_prescription_allowed(items, prescription=None):
 	if rx.status != "Verified":
 		frappe.throw(
 			_(
-				"Đơn thuốc {0} đang ở trạng thái {1}; cần đơn đã Xác minh (Verified) "
-				"cho thuốc ETC: {2}."
+				"Đơn thuốc {0} đang ở trạng thái {1}; cần đơn đã Xác minh (Verified) cho thuốc ETC: {2}."
 			).format(rx.name, rx.status, items_label),
 			title=_("Đơn thuốc chưa xác minh"),
 		)

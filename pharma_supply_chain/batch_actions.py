@@ -1,9 +1,9 @@
 """Whitelisted Batch approval and hold actions for Stock Managers."""
 
 import frappe
+from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe import _
 from frappe.utils import flt, now_datetime
-from erpnext.stock.doctype.batch.batch import get_batch_qty
 
 
 @frappe.whitelist()

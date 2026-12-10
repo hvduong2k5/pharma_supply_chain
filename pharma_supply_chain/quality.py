@@ -79,9 +79,9 @@ def invoice(doc, method=None):
 			]
 			if etc_items:
 				frappe.msgprint(
-					_("Prescription Drug (ETC) detected ({0}) without a linked Verified Prescription.").format(
-						", ".join(sorted(set(etc_items)))
-					),
+					_(
+						"Prescription Drug (ETC) detected ({0}) without a linked Verified Prescription."
+					).format(", ".join(sorted(set(etc_items)))),
 					indicator="orange",
 					alert=True,
 				)

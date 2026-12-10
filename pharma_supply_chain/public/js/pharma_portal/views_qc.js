@@ -6,7 +6,12 @@
 	PP.openReleaseDialog = async function (batchNo, onDone) {
 		let availQty = 0;
 		try {
-			availQty = Number(await PP.call("pharma_supply_chain.batch_actions.get_quarantine_batch_qty", { batch_no: batchNo })) || 0;
+			availQty =
+				Number(
+					await PP.call("pharma_supply_chain.batch_actions.get_quarantine_batch_qty", {
+						batch_no: batchNo,
+					})
+				) || 0;
 		} catch (_) {
 			availQty = 0;
 		}
@@ -41,18 +46,29 @@
 					btn.disabled = true;
 					document.getElementById("pp-rel-err").innerHTML = "";
 					try {
-						const res = await PP.call("pharma_supply_chain.batch_actions.release_batch_from_form", {
-							batch_no: batchNo,
-							qty: Number(document.getElementById("dlg-rel-qty").value || 0),
-							inspection_notes: document.getElementById("dlg-rel-notes").value.trim(),
-						});
+						const res = await PP.call(
+							"pharma_supply_chain.batch_actions.release_batch_from_form",
+							{
+								batch_no: batchNo,
+								qty: Number(document.getElementById("dlg-rel-qty").value || 0),
+								inspection_notes: document
+									.getElementById("dlg-rel-notes")
+									.value.trim(),
+							}
+						);
 						PP.closeModal();
-						PP.toast(`Đã duyệt nhả lô (${res.release}) và chuyển kho (${res.transfer}).`);
+						PP.toast(
+							`Đã duyệt nhả lô (${res.release}) và chuyển kho (${res.transfer}).`
+						);
 						await PP.refreshBootstrap();
 						if (typeof onDone === "function") onDone(res);
 					} catch (err) {
 						btn.disabled = false;
-						document.getElementById("pp-rel-err").innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+						document.getElementById(
+							"pp-rel-err"
+						).innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
 					}
 				};
 			},
@@ -92,7 +108,11 @@
 						if (typeof onDone === "function") onDone(res);
 					} catch (err) {
 						btn.disabled = false;
-						document.getElementById("pp-hold-err").innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+						document.getElementById(
+							"pp-hold-err"
+						).innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
 					}
 				};
 			},
@@ -106,7 +126,9 @@
 		// If param matches an exact batch ID, show detail screen
 		if (param) {
 			try {
-				const detail = await PP.call("pharma_supply_chain.api.portal.get_batch_detail", { batch_no: param });
+				const detail = await PP.call("pharma_supply_chain.api.portal.get_batch_detail", {
+					batch_no: param,
+				});
 				return renderBatchDetail(detail);
 			} catch (_) {
 				// Fallback to search list if param is a search keyword
@@ -115,11 +137,20 @@
 
 		let currentStatus = "";
 		let currentSearch = param || "";
-		let rows = await PP.call("pharma_supply_chain.api.portal.list_batches", { status: currentStatus, search: currentSearch });
+		let rows = await PP.call("pharma_supply_chain.api.portal.list_batches", {
+			status: currentStatus,
+			search: currentSearch,
+		});
 
 		function renderBatchList() {
 			const statuses = ["", "Quarantine", "Released", "Hold", "Recalled"];
-			const statusLabels = { "": "Tất cả", Quarantine: "Quarantine", Released: "Released", Hold: "Hold", Recalled: "Recalled" };
+			const statusLabels = {
+				"": "Tất cả",
+				Quarantine: "Quarantine",
+				Released: "Released",
+				Hold: "Hold",
+				Recalled: "Recalled",
+			};
 
 			container.innerHTML = `
 				<div class="pp-page-header">
@@ -129,8 +160,16 @@
 						<div class="pp-page-subtitle">Kiểm soát hạn dùng, trạng thái chất lượng QC và truy vết tồn kho theo từng lô</div>
 					</div>
 					<div class="pp-toolbar">
-						${caps.can_manage_qc ? `<button class="pp-btn" onclick="PharmaPortal.navigate('batch-releases')">Phiếu duyệt nhả lô →</button>` : ""}
-						${caps.can_manage_qc ? `<button class="pp-btn pp-btn-danger" onclick="PharmaPortal.navigate('drug-recalls')">⚠ Thu hồi lô</button>` : ""}
+						${
+							caps.can_manage_qc
+								? `<button class="pp-btn" onclick="PharmaPortal.navigate('batch-releases')">Phiếu duyệt nhả lô →</button>`
+								: ""
+						}
+						${
+							caps.can_manage_qc
+								? `<button class="pp-btn pp-btn-danger" onclick="PharmaPortal.navigate('drug-recalls')">⚠ Thu hồi lô</button>`
+								: ""
+						}
 					</div>
 				</div>
 
@@ -140,12 +179,16 @@
 							${statuses
 								.map(
 									(st) =>
-										`<button type="button" class="pp-tab ${currentStatus === st ? "active" : ""}" data-st="${st}">${statusLabels[st]}</button>`
+										`<button type="button" class="pp-tab ${
+											currentStatus === st ? "active" : ""
+										}" data-st="${st}">${statusLabels[st]}</button>`
 								)
 								.join("")}
 						</div>
 						<div style="display:flex;gap:8px;">
-							<input type="text" id="bat-search" class="pp-input" style="width:240px;" placeholder="Tìm mã lô hoặc mã thuốc..." value="${PP.escape(currentSearch)}" />
+							<input type="text" id="bat-search" class="pp-input" style="width:240px;" placeholder="Tìm mã lô hoặc mã thuốc..." value="${PP.escape(
+								currentSearch
+							)}" />
 							<button class="pp-btn" id="bat-search-btn">Tìm</button>
 						</div>
 					</div>
@@ -196,14 +239,20 @@
 				tab.onclick = async () => {
 					currentStatus = tab.getAttribute("data-st");
 					currentSearch = document.getElementById("bat-search").value.trim();
-					rows = await PP.call("pharma_supply_chain.api.portal.list_batches", { status: currentStatus, search: currentSearch });
+					rows = await PP.call("pharma_supply_chain.api.portal.list_batches", {
+						status: currentStatus,
+						search: currentSearch,
+					});
 					renderBatchList();
 				};
 			});
 
 			document.getElementById("bat-search-btn").onclick = async () => {
 				currentSearch = document.getElementById("bat-search").value.trim();
-				rows = await PP.call("pharma_supply_chain.api.portal.list_batches", { status: currentStatus, search: currentSearch });
+				rows = await PP.call("pharma_supply_chain.api.portal.list_batches", {
+					status: currentStatus,
+					search: currentSearch,
+				});
 				renderBatchList();
 			};
 
@@ -224,7 +273,9 @@
 			} else if (st === "Released") {
 				bannerHtml = `<div class="pp-alert pp-alert-success"><strong>Đã duyệt nhả (Released):</strong> Lô đủ điều kiện xuất bán theo nguyên tắc FEFO khi còn hạn sử dụng.</div>`;
 			} else if (st === "Hold") {
-				bannerHtml = `<div class="pp-alert pp-alert-error"><strong>Đang tạm giữ (Hold):</strong> Đang khóa xuất bán trên toàn hệ thống. Lý do: <em>${PP.escape(b.pharma_hold_reason || "Không ghi chú")}</em></div>`;
+				bannerHtml = `<div class="pp-alert pp-alert-error"><strong>Đang tạm giữ (Hold):</strong> Đang khóa xuất bán trên toàn hệ thống. Lý do: <em>${PP.escape(
+					b.pharma_hold_reason || "Không ghi chú"
+				)}</em></div>`;
 			} else if (st === "Recalled") {
 				bannerHtml = `<div class="pp-alert pp-alert-error"><strong>Đã thu hồi (Recalled — Trạng thái cuối):</strong> Lô bị khóa bán vĩnh viễn và không thể mở bán hay chuyển trạng thái lại.</div>`;
 			}
@@ -237,12 +288,22 @@
 							<span class="pp-mono">${PP.escape(b.name)}</span>
 							${PP.statusPill(st)}
 						</h1>
-						<div class="pp-page-subtitle">${PP.escape(b.item_name)} (${PP.escape(b.item)}) — ${PP.escape(b.active_ingredient)} ${PP.escape(b.strength)}</div>
+						<div class="pp-page-subtitle">${PP.escape(b.item_name)} (${PP.escape(b.item)}) — ${PP.escape(
+				b.active_ingredient
+			)} ${PP.escape(b.strength)}</div>
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('batches')">← Danh sách lô</button>
-						${canRelease ? `<button class="pp-btn pp-btn-primary" id="bat-btn-release">✓ Duyệt nhả lô (Release)</button>` : ""}
-						${canHold ? `<button class="pp-btn pp-btn-warning" id="bat-btn-hold">⏸ Giữ lô (Hold)</button>` : ""}
+						${
+							canRelease
+								? `<button class="pp-btn pp-btn-primary" id="bat-btn-release">✓ Duyệt nhả lô (Release)</button>`
+								: ""
+						}
+						${
+							canHold
+								? `<button class="pp-btn pp-btn-warning" id="bat-btn-hold">⏸ Giữ lô (Hold)</button>`
+								: ""
+						}
 					</div>
 				</div>
 
@@ -306,7 +367,11 @@
 											(w) => `
 										<tr>
 											<td class="pp-mono">${PP.escape(w.warehouse)}</td>
-											<td>${w.restricted ? `<span class="pp-pill pp-pill-quarantine">Cấm bán</span>` : `<span class="pp-pill pp-pill-released">Kho bán</span>`}</td>
+											<td>${
+												w.restricted
+													? `<span class="pp-pill pp-pill-quarantine">Cấm bán</span>`
+													: `<span class="pp-pill pp-pill-released">Kho bán</span>`
+											}</td>
 											<td class="pp-num"><strong>${PP.fmtNum(w.qty)}</strong> ${PP.escape(b.stock_uom)}</td>
 										</tr>`
 										)
@@ -337,7 +402,9 @@
 									<tr>
 										<td><span class="pp-pill pp-pill-released">Duyệt nhả lô</span></td>
 										<td class="pp-mono"><strong>${PP.escape(r.name)}</strong></td>
-										<td>Nhả <strong>${PP.fmtNum(r.qty)} ${PP.escape(b.stock_uom)}</strong> — ${PP.escape(r.inspection_notes)}</td>
+										<td>Nhả <strong>${PP.fmtNum(r.qty)} ${PP.escape(b.stock_uom)}</strong> — ${PP.escape(
+											r.inspection_notes
+										)}</td>
 										<td class="pp-mono">${PP.escape(r.transfer || "—")}</td>
 										<td>${PP.fmtDateTime(r.creation)}</td>
 									</tr>`
@@ -355,7 +422,11 @@
 									</tr>`
 									)
 									.join("")}
-								${!detail.releases.length && !detail.recalls.length ? `<tr><td colspan="5" class="pp-empty">Chưa phát sinh chứng từ duyệt nhả hoặc thu hồi cho lô này.</td></tr>` : ""}
+								${
+									!detail.releases.length && !detail.recalls.length
+										? `<tr><td colspan="5" class="pp-empty">Chưa phát sinh chứng từ duyệt nhả hoặc thu hồi cho lô này.</td></tr>`
+										: ""
+								}
 							</tbody>
 						</table>
 					</div>
@@ -363,10 +434,14 @@
 			`;
 
 			const relBtn = document.getElementById("bat-btn-release");
-			if (relBtn) relBtn.onclick = () => PP.openReleaseDialog(b.name, () => PP.views.batches(container, b.name));
+			if (relBtn)
+				relBtn.onclick = () =>
+					PP.openReleaseDialog(b.name, () => PP.views.batches(container, b.name));
 
 			const holdBtn = document.getElementById("bat-btn-hold");
-			if (holdBtn) holdBtn.onclick = () => PP.openHoldDialog(b.name, () => PP.views.batches(container, b.name));
+			if (holdBtn)
+				holdBtn.onclick = () =>
+					PP.openHoldDialog(b.name, () => PP.views.batches(container, b.name));
 		}
 
 		renderBatchList();
@@ -402,7 +477,11 @@
 								${eligibleBatches
 									.map(
 										(b) =>
-											`<option value="${PP.escape(b.name)}">${PP.escape(b.name)} — ${PP.escape(b.item_name || b.item)} (${b.pharma_quality_status}, tồn cách ly: ${b.quarantine_qty})</option>`
+											`<option value="${PP.escape(b.name)}">${PP.escape(
+												b.name
+											)} — ${PP.escape(b.item_name || b.item)} (${
+												b.pharma_quality_status
+											}, tồn cách ly: ${b.quarantine_qty})</option>`
 									)
 									.join("")}
 							</select>
@@ -427,7 +506,9 @@
 			</div>
 
 			<div class="pp-panel">
-				<div class="pp-panel-header"><h2 class="pp-panel-title">Danh sách Phiếu duyệt nhả lô đã xác nhận (${releases.length})</h2></div>
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Danh sách Phiếu duyệt nhả lô đã xác nhận (${
+					releases.length
+				})</h2></div>
 				<div class="pp-table-wrap">
 					<table class="pp-table">
 						<thead>
@@ -449,7 +530,9 @@
 												(r) => `
 										<tr>
 											<td class="pp-mono"><strong>${PP.escape(r.name)}</strong></td>
-											<td><a href="#batches/${encodeURIComponent(r.batch_no)}" class="pp-mono">${PP.escape(r.batch_no)}</a></td>
+											<td><a href="#batches/${encodeURIComponent(r.batch_no)}" class="pp-mono">${PP.escape(
+													r.batch_no
+												)}</a></td>
 											<td>${PP.escape(r.item_name || r.item)}</td>
 											<td class="pp-num"><strong>${PP.fmtNum(r.qty)}</strong> ${PP.escape(r.uom || "")}</td>
 											<td>${PP.escape(r.inspection_notes)}</td>
@@ -472,12 +555,19 @@
 
 		batchSel.onchange = async () => {
 			if (!batchSel.value) return;
-			const avail = Number(await PP.call("pharma_supply_chain.batch_actions.get_quarantine_batch_qty", { batch_no: batchSel.value })) || 0;
+			const avail =
+				Number(
+					await PP.call("pharma_supply_chain.batch_actions.get_quarantine_batch_qty", {
+						batch_no: batchSel.value,
+					})
+				) || 0;
 			const found = eligibleBatches.find((b) => b.name === batchSel.value);
 			banner.className = avail > 0 ? "pp-alert pp-alert-info" : "pp-alert pp-alert-warning";
 			banner.innerHTML = `Lô <strong>${PP.escape(batchSel.value)}</strong> (${PP.escape(
 				(found && found.item_name) || ""
-			)}) — Hạn dùng: <strong>${PP.fmtDate(found && found.expiry_date)}</strong> — Tồn khả dụng tại Kho Cách Ly: <strong>${PP.fmtNum(avail)}</strong>.`;
+			)}) — Hạn dùng: <strong>${PP.fmtDate(
+				found && found.expiry_date
+			)}</strong> — Tồn khả dụng tại Kho Cách Ly: <strong>${PP.fmtNum(avail)}</strong>.`;
 			if (avail > 0) qtyInput.value = avail;
 		};
 
@@ -491,12 +581,18 @@
 					qty: Number(qtyInput.value || 0),
 					inspection_notes: document.getElementById("pbr-notes").value.trim(),
 				});
-				PP.toast(`Đã duyệt nhả lô (${res.release}) và tạo phiếu chuyển kho (${res.transfer}).`);
+				PP.toast(
+					`Đã duyệt nhả lô (${res.release}) và tạo phiếu chuyển kho (${res.transfer}).`
+				);
 				await PP.refreshBootstrap();
 				PP.views["batch-releases"](container);
 			} catch (err) {
 				btn.disabled = false;
-				document.getElementById("pbr-err").innerHTML = `<div class="pp-alert pp-alert-error"><strong>Không thể duyệt nhả lô:</strong> ${PP.escape(err.message)}</div>`;
+				document.getElementById(
+					"pbr-err"
+				).innerHTML = `<div class="pp-alert pp-alert-error"><strong>Không thể duyệt nhả lô:</strong> ${PP.escape(
+					err.message
+				)}</div>`;
 			}
 		};
 	};
@@ -535,8 +631,12 @@
 											.map(
 												(b) => `
 										<label class="pp-check-row" style="padding:6px 8px;border:1px solid var(--pp-border);border-radius:6px;">
-											<input type="checkbox" class="rec-batch-chk" value="${PP.escape(b.name)}" data-item="${PP.escape(b.item)}" />
-											<span><strong class="pp-mono">${PP.escape(b.name)}</strong> — ${PP.escape(b.item_name || b.item)} (${PP.escape(b.pharma_quality_status)})</span>
+											<input type="checkbox" class="rec-batch-chk" value="${PP.escape(b.name)}" data-item="${PP.escape(
+													b.item
+												)}" />
+											<span><strong class="pp-mono">${PP.escape(b.name)}</strong> — ${PP.escape(
+													b.item_name || b.item
+												)} (${PP.escape(b.pharma_quality_status)})</span>
 										</label>`
 											)
 											.join("")
@@ -551,7 +651,9 @@
 			</div>
 
 			<div class="pp-panel">
-				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử Lệnh thu hồi lô (${recalls.length})</h2></div>
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử Lệnh thu hồi lô (${
+					recalls.length
+				})</h2></div>
 				<div class="pp-table-wrap">
 					<table class="pp-table">
 						<thead>
@@ -572,7 +674,16 @@
 										<tr>
 											<td class="pp-mono"><strong>${PP.escape(rc.name)}</strong></td>
 											<td>${PP.escape(rc.reason)}</td>
-											<td>${(rc.batches || []).map((b) => `<a href="#batches/${encodeURIComponent(b.batch_no)}" class="pp-pill pp-pill-recalled pp-mono" style="margin-right:4px;">${PP.escape(b.batch_no)}</a>`).join("")}</td>
+											<td>${(rc.batches || [])
+												.map(
+													(b) =>
+														`<a href="#batches/${encodeURIComponent(
+															b.batch_no
+														)}" class="pp-pill pp-pill-recalled pp-mono" style="margin-right:4px;">${PP.escape(
+															b.batch_no
+														)}</a>`
+												)
+												.join("")}</td>
 											<td>${PP.escape(rc.approved_by || "—")}</td>
 											<td>${PP.fmtDateTime(rc.creation)}</td>
 										</tr>`
@@ -588,12 +699,16 @@
 
 		document.getElementById("rec-open-confirm").onclick = () => {
 			const reason = document.getElementById("rec-reason").value.trim();
-			const selected = Array.from(container.querySelectorAll(".rec-batch-chk:checked")).map((chk) => ({
-				batch_no: chk.value,
-				item_code: chk.getAttribute("data-item"),
-			}));
+			const selected = Array.from(container.querySelectorAll(".rec-batch-chk:checked")).map(
+				(chk) => ({
+					batch_no: chk.value,
+					item_code: chk.getAttribute("data-item"),
+				})
+			);
 			if (!reason || !selected.length) {
-				document.getElementById("rec-err").innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng nhập lý do thu hồi và tích chọn ít nhất 1 lô bị ảnh hưởng.</div>`;
+				document.getElementById(
+					"rec-err"
+				).innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng nhập lý do thu hồi và tích chọn ít nhất 1 lô bị ảnh hưởng.</div>`;
 				return;
 			}
 			PP.openModal({
@@ -602,7 +717,9 @@
 					<div class="pp-alert pp-alert-error">
 						<strong>Cảnh báo hành động không thể hoàn tác:</strong> ${selected.length} lô được chọn (${selected
 					.map((s) => PP.escape(s.batch_no))
-					.join(", ")}) sẽ chuyển sang <strong>Recalled</strong> và bị chặn xuất bán vĩnh viễn.
+					.join(
+						", "
+					)}) sẽ chuyển sang <strong>Recalled</strong> và bị chặn xuất bán vĩnh viễn.
 					</div>
 					<div><strong>Lý do:</strong> ${PP.escape(reason)}</div>
 				`,
@@ -615,17 +732,27 @@
 						const btn = document.getElementById("rec-final-submit");
 						btn.disabled = true;
 						try {
-							const res = await PP.call("pharma_supply_chain.api.portal.create_drug_recall", {
-								reason,
-								batches: selected,
-							});
+							const res = await PP.call(
+								"pharma_supply_chain.api.portal.create_drug_recall",
+								{
+									reason,
+									batches: selected,
+								}
+							);
 							PP.closeModal();
-							PP.toast(`Đã ban hành lệnh thu hồi ${res.name} cho ${res.batches_count} lô.`, "warning");
+							PP.toast(
+								`Đã ban hành lệnh thu hồi ${res.name} cho ${res.batches_count} lô.`,
+								"warning"
+							);
 							await PP.refreshBootstrap();
 							PP.views["drug-recalls"](container);
 						} catch (err) {
 							PP.closeModal();
-							document.getElementById("rec-err").innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+							document.getElementById(
+								"rec-err"
+							).innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
 						}
 					};
 				},

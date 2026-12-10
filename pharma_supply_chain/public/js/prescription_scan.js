@@ -5,21 +5,27 @@ frappe.ui.form.on("Prescription Scan", {
 		const status = frm.doc.scan_status || "Pending";
 		if (status === "Pending") {
 			frm.set_intro(
-				__("Nhấn 'Quét đơn AI' để trích xuất tên thuốc, khớp tồn kho FEFO và kiểm tra cảnh báo tương tác. Kết quả AI chỉ mang tính gợi ý."),
+				__(
+					"Nhấn 'Quét đơn AI' để trích xuất tên thuốc, khớp tồn kho FEFO và kiểm tra cảnh báo tương tác. Kết quả AI chỉ mang tính gợi ý."
+				),
 				"blue"
 			);
 		} else if (status === "Scanned") {
 			const mode = frm.doc.ai_mode ? ` (${frappe.utils.escape_html(frm.doc.ai_mode)})` : "";
 			if (frm.doc.verified_by_pharmacist) {
 				frm.set_intro(
-					__("Đã quét đơn{0} và Dược sĩ đã xác nhận. Có thể tạo Đơn thuốc hoặc Hóa đơn bán.", [mode]),
+					__(
+						"Đã quét đơn{0} và Dược sĩ đã xác nhận. Có thể tạo Đơn thuốc hoặc Hóa đơn bán.",
+						[mode]
+					),
 					"green"
 				);
 			} else {
 				frm.set_intro(
-					__("Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc hoặc Hóa đơn bán.", [
-						mode,
-					]),
+					__(
+						"Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc hoặc Hóa đơn bán.",
+						[mode]
+					),
 					"orange"
 				);
 			}
@@ -61,7 +67,11 @@ frappe.ui.form.on("Prescription Scan", {
 		if (frm.doc.scan_status === "Scanned" && !frm.doc.prescription) {
 			frm.add_custom_button(__("Tạo Đơn thuốc (Prescription)"), () => {
 				if (!frm.doc.verified_by_pharmacist) {
-					frappe.msgprint(__("Vui lòng tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc."));
+					frappe.msgprint(
+						__(
+							"Vui lòng tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc."
+						)
+					);
 					return;
 				}
 				frappe.call({
@@ -85,7 +95,9 @@ frappe.ui.form.on("Prescription Scan", {
 			const inv_btn = frm.add_custom_button(__("Tạo Hóa Đơn Bán"), () => {
 				if (!frm.doc.verified_by_pharmacist) {
 					frappe.msgprint(
-						__("Dược sĩ phải tích 'Verified by Pharmacist' và Lưu trước khi tạo Hóa đơn bán!")
+						__(
+							"Dược sĩ phải tích 'Verified by Pharmacist' và Lưu trước khi tạo Hóa đơn bán!"
+						)
 					);
 					return;
 				}

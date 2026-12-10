@@ -1,8 +1,8 @@
 import frappe
-from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, today
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.stock.doctype.batch.batch import get_batch_qty
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, today
 
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 
@@ -236,9 +236,7 @@ class TestStockValidation(IntegrationTestCase):
 		self._receive_stock(Q_WH, batch_id, 10)
 
 		si = self._make_sales_invoice(Q_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)(quarantine|restricted)", si.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)(quarantine|restricted)", si.insert)
 
 		if frappe.db.exists("DocType", "POS Settings"):
 			pos_meta = frappe.get_meta("POS Settings")
@@ -272,9 +270,7 @@ class TestStockValidation(IntegrationTestCase):
 				],
 			}
 		)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)(quarantine|restricted)", pos_inv.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)(quarantine|restricted)", pos_inv.insert)
 
 	def test_block_sale_unreleased_hold_recalled_batch(self):
 		batch_id = self._create_batch("TPV-LOT-STAT", 90)
@@ -282,23 +278,17 @@ class TestStockValidation(IntegrationTestCase):
 
 		# Quarantine in sales warehouse is still blocked
 		si_q = self._make_sales_invoice(S_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)not released for sale", si_q.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si_q.insert)
 
 		# Hold status is blocked
 		frappe.db.set_value("Batch", batch_id, "pharma_quality_status", "Hold")
 		si_h = self._make_sales_invoice(S_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)not released for sale", si_h.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si_h.insert)
 
 		# Recalled status is blocked
 		frappe.db.set_value("Batch", batch_id, "pharma_quality_status", "Recalled")
 		si_r = self._make_sales_invoice(S_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)not released for sale", si_r.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si_r.insert)
 
 	def test_block_sale_expired_batch(self):
 		batch_id = self._create_batch("TPV-LOT-EXP", 30)
@@ -334,9 +324,7 @@ class TestStockValidation(IntegrationTestCase):
 			}
 		)
 		se.insert(ignore_permissions=True)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)Pharma Batch Release", se.submit
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)Pharma Batch Release", se.submit)
 
 	def test_fefo_sale_picks_near_expiry_first(self):
 		near_batch = self._create_batch("TPV-LOT-NEAR", 15)

@@ -8,9 +8,9 @@ import os
 
 import frappe
 import requests
+from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe import _
 from frappe.utils import flt, getdate, today
-from erpnext.stock.doctype.batch.batch import get_batch_qty
 
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 
@@ -168,10 +168,7 @@ def _match_catalog_item(catalog, preferred_codes, ingredient_keyword):
 			return by_code[code]
 	kw = (ingredient_keyword or "").lower()
 	for row in catalog:
-		if kw and (
-			kw in (row.pharma_active_ingredient or "").lower()
-			or kw in (row.item_name or "").lower()
-		):
+		if kw and (kw in (row.pharma_active_ingredient or "").lower() or kw in (row.item_name or "").lower()):
 			return row
 	return catalog[0] if catalog else None
 
@@ -217,9 +214,9 @@ def _mock_scan_result(catalog):
 def _format_warning_html(warnings, etc_items):
 	notes = list(warnings or [])
 	if etc_items:
-		etc_note = _("Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận trước khi lập hóa đơn.").format(
-			", ".join(sorted(set(etc_items)))
-		)
+		etc_note = _(
+			"Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận trước khi lập hóa đơn."
+		).format(", ".join(sorted(set(etc_items))))
 		if etc_note not in notes:
 			notes.append(etc_note)
 	if not notes:
@@ -284,9 +281,7 @@ def scan_prescription(docname):
 			if is_etc:
 				etc_items.append(f"{item_meta.item_code} ({item_meta.item_name})")
 			if sales_warehouse:
-				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(
-					matched_code, sales_warehouse
-				)
+				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(matched_code, sales_warehouse)
 
 		doc.append(
 			"items",
@@ -410,7 +405,9 @@ def create_sales_invoice_from_scan(docname):
 	inv.conversion_rate = 1
 	if selling_pl:
 		inv.selling_price_list = selling_pl
-		inv.price_list_currency = frappe.db.get_value("Price List", selling_pl, "currency") or company_currency
+		inv.price_list_currency = (
+			frappe.db.get_value("Price List", selling_pl, "currency") or company_currency
+		)
 		inv.plc_conversion_rate = 1
 	inv.posting_date = today()
 	inv.due_date = today()
