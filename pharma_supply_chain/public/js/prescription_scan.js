@@ -29,21 +29,28 @@ frappe.ui.form.on("Prescription Scan", {
 				"red"
 			);
 		} else if (status === "Scanned") {
+			const isMock = String(frm.doc.ai_mode || "").includes("Mock");
 			const mode = frm.doc.ai_mode ? ` (${frappe.utils.escape_html(frm.doc.ai_mode)})` : "";
+			const mockBanner = isMock
+				? " " +
+				  __(
+						"⚠️ Chế độ giả lập (Mock Fallback) — dữ liệu mẫu, không phải AI thực; vui lòng đối chiếu ảnh đơn gốc trước khi xác minh."
+				  )
+				: "";
 			if (frm.doc.verified_by_pharmacist) {
 				frm.set_intro(
 					__(
 						"Đã quét đơn{0} và Dược sĩ đã xác nhận. Có thể tạo Đơn thuốc hoặc Hóa đơn bán.",
 						[mode]
-					),
-					"green"
+					) + mockBanner,
+					isMock ? "orange" : "green"
 				);
 			} else {
 				frm.set_intro(
 					__(
 						"Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc hoặc Hóa đơn bán.",
 						[mode]
-					),
+					) + mockBanner,
 					"orange"
 				);
 			}

@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 import requests
 from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, today
 
 from pharma_supply_chain.api import prescription_ai as pai
 from pharma_supply_chain.api.portal import (
@@ -1023,3 +1024,275 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 		scan.reload()
 		self.assertEqual(scan.scan_status, "Invoiced")
 		self.assertEqual(frappe.db.get_value("Sales Invoice", res["sales_invoice"], "docstatus"), 1)
+
+
+SER_BATCH_ONLY_ITEM = "PAI-BATCH-ONLY"
+SER_ONLY_ITEM = "PAI-SER-ONLY"
+SER_BATCH_ITEM = "PAI-BATCH-SER"
+
+
+class TestAIScanSerialItems(IntegrationTestCase):
+	"""AI-05: Serial No and Batch+Serial item suggestions, validations, and invoice submission."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		if not frappe.db.exists("Company", COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": COMPANY,
+					"abbr": ABBR,
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+
+		parent_wh = f"All Warehouses - {ABBR}"
+		for full_name, wh_name, restricted in (
+			(Q_WH, "Quarantine", 1),
+			(S_WH, "Sales", 0),
+			(R_WH, "Return", 1),
+		):
+			if not frappe.db.exists("Warehouse", full_name):
+				frappe.get_doc(
+					{
+						"doctype": "Warehouse",
+						"warehouse_name": wh_name,
+						"company": COMPANY,
+						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
+						"pharma_is_restricted_for_sale": restricted,
+					}
+				).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Customer", CUSTOMER):
+			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+			terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": CUSTOMER,
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+		for code, name, has_batch, has_serial in (
+			(SER_BATCH_ONLY_ITEM, "PAI Batch Only Drug", 1, 0),
+			(SER_ONLY_ITEM, "PAI Serial Only Device", 0, 1),
+			(SER_BATCH_ITEM, "PAI Batch+Serial Pump", 1, 1),
+		):
+			if not frappe.db.exists("Item", code):
+				frappe.get_doc(
+					{
+						"doctype": "Item",
+						"item_code": code,
+						"item_name": name,
+						"item_group": ig,
+						"stock_uom": "Viên",
+						"is_stock_item": 1,
+						"has_batch_no": has_batch,
+						"create_new_batch": 0,
+						"has_expiry_date": has_batch,
+						"shelf_life_in_days": 365 if has_batch else 0,
+						"has_serial_no": has_serial,
+					}
+				).insert(ignore_permissions=True)
+
+		cls.batch_only_id = "PAI-LOT-BO-01"
+		cls.batch_ser_id = "PAI-LOT-BS-01"
+		for b_id, b_item in (
+			(cls.batch_only_id, SER_BATCH_ONLY_ITEM),
+			(cls.batch_ser_id, SER_BATCH_ITEM),
+		):
+			if not frappe.db.exists("Batch", b_id):
+				frappe.get_doc(
+					{
+						"doctype": "Batch",
+						"batch_id": b_id,
+						"item": b_item,
+						"expiry_date": add_days(today(), 180),
+					}
+				).insert(ignore_permissions=True)
+				frappe.db.set_value("Batch", b_id, "pharma_quality_status", "Released")
+
+		se = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": COMPANY,
+				"items": [
+					{
+						"item_code": SER_BATCH_ONLY_ITEM,
+						"t_warehouse": S_WH,
+						"qty": 10,
+						"uom": "Viên",
+						"basic_rate": 1000,
+						"batch_no": cls.batch_only_id,
+						"use_serial_batch_fields": 1,
+					},
+					{
+						"item_code": SER_ONLY_ITEM,
+						"t_warehouse": S_WH,
+						"qty": 2,
+						"uom": "Viên",
+						"basic_rate": 50000,
+						"serial_no": "PAI-SN-01\nPAI-SN-02",
+						"use_serial_batch_fields": 1,
+					},
+					{
+						"item_code": SER_BATCH_ITEM,
+						"t_warehouse": S_WH,
+						"qty": 2,
+						"uom": "Viên",
+						"basic_rate": 80000,
+						"batch_no": cls.batch_ser_id,
+						"serial_no": "PAI-BSN-01\nPAI-BSN-02",
+						"use_serial_batch_fields": 1,
+					},
+				],
+			}
+		)
+		se.insert(ignore_permissions=True)
+		se.submit()
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.quarantine_warehouse = Q_WH
+		settings.sales_warehouse = S_WH
+		settings.return_warehouse = R_WH
+		settings.auto_submit_scan_invoice = 0
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def _make_scan_with_item(self, item_code, qty=1):
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "PAI Serial Patient",
+				"customer": CUSTOMER,
+				"scan_status": "Scanned",
+				"verified_by_pharmacist": 1,
+			}
+		).insert(ignore_permissions=True)
+		update_prescription_scan(
+			name=scan.name,
+			items=[{"extracted_drug_name": item_code, "matched_item": item_code, "qty": qty}],
+		)
+		scan.reload()
+		return scan
+
+	def test_serial_only_scan_suggests_serials_and_submit_delivers(self):
+		scan = self._make_scan_with_item(SER_ONLY_ITEM, qty=2)
+		self.assertEqual(scan.items[0].serial_no.splitlines(), ["PAI-SN-01", "PAI-SN-02"])
+
+		inv_name = create_sales_invoice_from_scan(scan.name)["sales_invoice"]
+		inv = frappe.get_doc("Sales Invoice", inv_name)
+		inv.submit()
+
+		for sn in ("PAI-SN-01", "PAI-SN-02"):
+			self.assertEqual(frappe.db.get_value("Serial No", sn, "status"), "Delivered")
+
+	def test_batch_and_serial_item_scan_and_submit(self):
+		scan = self._make_scan_with_item(SER_BATCH_ITEM, qty=2)
+		self.assertEqual(scan.items[0].suggested_batch, self.batch_ser_id)
+		self.assertEqual(scan.items[0].serial_no.splitlines(), ["PAI-BSN-01", "PAI-BSN-02"])
+
+		inv_name = create_sales_invoice_from_scan(scan.name)["sales_invoice"]
+		inv = frappe.get_doc("Sales Invoice", inv_name)
+		inv.submit()
+
+		for sn in ("PAI-BSN-01", "PAI-BSN-02"):
+			self.assertEqual(frappe.db.get_value("Serial No", sn, "status"), "Delivered")
+
+	def test_batch_only_item_still_works_without_serial(self):
+		scan = self._make_scan_with_item(SER_BATCH_ONLY_ITEM, qty=3)
+		self.assertEqual(scan.items[0].suggested_batch, self.batch_only_id)
+		self.assertFalse(scan.items[0].serial_no)
+
+		inv_name = create_sales_invoice_from_scan(scan.name)["sales_invoice"]
+		inv = frappe.get_doc("Sales Invoice", inv_name)
+		inv.submit()
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoiced")
+
+	def test_serial_item_rejects_fractional_qty(self):
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "PAI Fractional Serial",
+				"customer": CUSTOMER,
+				"scan_status": "Scanned",
+				"verified_by_pharmacist": 1,
+				"items": [
+					{
+						"extracted_drug_name": SER_ONLY_ITEM,
+						"matched_item": SER_ONLY_ITEM,
+						"qty": 1.5,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+
+		with self.assertRaises(frappe.ValidationError):
+			update_prescription_scan(
+				name=scan.name,
+				items=[{"matched_item": SER_ONLY_ITEM, "qty": 1.5}],
+			)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice_from_scan(scan.name)
+
+	def test_serial_item_insufficient_stock_raises_vietnamese_error(self):
+		# Seed an independent item with only 1 active serial so other tests don't interfere
+		limited_item = "PAI-SER-LIMITED"
+		if not frappe.db.exists("Item", limited_item):
+			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": limited_item,
+					"item_name": "PAI Limited Serial Device",
+					"item_group": ig,
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+					"has_batch_no": 0,
+					"has_serial_no": 1,
+				}
+			).insert(ignore_permissions=True)
+			se = frappe.get_doc(
+				{
+					"doctype": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"company": COMPANY,
+					"items": [
+						{
+							"item_code": limited_item,
+							"t_warehouse": S_WH,
+							"qty": 1,
+							"uom": "Viên",
+							"basic_rate": 10000,
+							"serial_no": "PAI-LIM-01",
+							"use_serial_batch_fields": 1,
+						}
+					],
+				}
+			)
+			se.insert(ignore_permissions=True)
+			se.submit()
+
+		scan = self._make_scan_with_item(limited_item, qty=5)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			create_sales_invoice_from_scan(scan.name)
+		self.assertIn("Serial", str(ctx.exception))
+		self.assertIn(limited_item, str(ctx.exception))

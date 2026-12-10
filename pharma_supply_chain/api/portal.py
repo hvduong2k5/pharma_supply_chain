@@ -15,7 +15,13 @@ from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, today
 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
-from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
+from pharma_supply_chain.api.prescription_ai import (
+	_count_available_serials,
+	_find_available_serials,
+	_find_fefo_batch,
+	_parse_serial_list,
+	_validate_serial_qty,
+)
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
 from pharma_supply_chain.batch_actions import (
 	dispose_restricted_stock as _dispose_restricted_stock,
@@ -1312,27 +1318,45 @@ def update_prescription_scan(
 		for r in parsed_items:
 			matched = (r.get("matched_item") or "").strip() or None
 			uom = r.get("uom")
+			qty = flt(r.get("qty")) or 1
 			avail, fefo_batch, fefo_exp = 0.0, None, None
 			is_etc = 0
+			serial_no_str = ""
 			if matched and frappe.db.exists("Item", matched):
 				meta = frappe.db.get_value(
-					"Item", matched, ["stock_uom", "pharma_is_prescription_drug"], as_dict=True
+					"Item",
+					matched,
+					["stock_uom", "pharma_is_prescription_drug", "has_batch_no", "has_serial_no"],
+					as_dict=True,
 				)
 				uom = uom or meta.stock_uom
 				is_etc = cint(meta.pharma_is_prescription_drug)
 				if sales_wh:
 					avail, fefo_batch, fefo_exp = _find_fefo_batch(matched, sales_wh)
+				if cint(meta.has_serial_no):
+					needed_serials = _validate_serial_qty(matched, qty)
+					manual_serials = _parse_serial_list(r.get("serial_no"))
+					if manual_serials:
+						serial_no_str = "\n".join(manual_serials)
+					elif sales_wh:
+						batch_filter = fefo_batch if cint(meta.has_batch_no) else None
+						serial_no_str = "\n".join(
+							_find_available_serials(matched, sales_wh, needed_serials, batch_no=batch_filter)
+						)
+					if not cint(meta.has_batch_no) and sales_wh:
+						avail = float(_count_available_serials(matched, sales_wh))
 			doc.append(
 				"items",
 				{
 					"extracted_drug_name": r.get("extracted_drug_name") or matched or _("Unknown Drug"),
 					"dosage_instruction": r.get("dosage_instruction") or "",
-					"qty": flt(r.get("qty")) or 1,
+					"qty": qty,
 					"matched_item": matched,
 					"uom": uom,
 					"available_qty": avail,
 					"suggested_batch": fefo_batch,
 					"batch_expiry": fefo_exp,
+					"serial_no": serial_no_str,
 					"is_prescription_drug": is_etc,
 				},
 			)

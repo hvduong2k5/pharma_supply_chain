@@ -61,11 +61,11 @@ Truy cập: `http://pharma.localhost:8000` (hoặc `http://localhost:8000`)
 ### Phút 7:30 – 9:30 | AI Hỗ Trợ Dược Sĩ — Quét Đơn Thuốc (`duocsi@pharma.local`)
 1. Mở **Quét đơn thuốc AI (`Prescription Scan`)** $\rightarrow$ Tạo mới, nhập tên bệnh nhân `Nguyễn Văn An`, upload file ảnh `sample_prescription.png` (private) và bấm Lưu.
 2. Bấm **Quét đơn AI**:
-   - Hệ thống hiển thị `AI Mode` (`Gemini Live` hoặc `Mock Fallback`), trích xuất `Paracetamol 500mg`, `Ibuprofen 400mg`, `Amoxicillin 500mg (ETC)`.
-   - Tự động khớp tồn khả dụng và gợi ý lô FEFO (`BATCH-NEAR`, `BATCH-IBU-01`, `BATCH-AMOX-01`).
-   - Hiển thị hộp **Cảnh báo Tương tác & Kê đơn (AI)**.
-3. Thử bấm **Tạo Hóa Đơn Bán** khi chưa xác minh $\rightarrow$ bị chặn nhắc Dược sĩ xác minh (tài khoản chỉ có `Sales User` không có quyền xác minh).
-4. Dược sĩ bấm **✓ Xác minh phiên quét** $\rightarrow$ bấm **Tạo Hóa Đơn Bán** $\rightarrow$ sinh `Sales Invoice` Draft (trạng thái phiên quét chuyển sang `Invoice Draft`, chỉ chuyển sang `Invoiced` khi hóa đơn được Submit) và tự sinh `Prescription` (`Verified`) cho thuốc ETC.
+   - Hệ thống hiển thị `AI Mode` (`Gemini Live` hoặc `Mock Fallback` kèm **banner cảnh báo rõ đang chạy dữ liệu giả lập**, không bao giờ fallback âm thầm), trích xuất `Paracetamol 500mg`, `Ibuprofen 400mg`, `Amoxicillin 500mg (ETC)`.
+   - Tự động khớp tồn khả dụng (trừ phần đã giữ chỗ — `Reserved Qty`) và gợi ý lô FEFO (`BATCH-NEAR`, `BATCH-IBU-01`, `BATCH-AMOX-01`), hoặc tự động gợi ý **Serial No** khả dụng đối với thiết bị y tế như `OMRON-BP`.
+   - Hiển thị hộp **Cảnh báo Tương tác & Kê đơn (AI)** và khóa danh sách thuốc nếu phiên quét đã tạo `Prescription`.
+3. Thử bấm **Tạo hóa đơn nháp** khi chưa xác minh $\rightarrow$ bị chặn nhắc Dược sĩ xác minh (tài khoản chỉ có `Sales User` không có quyền xác minh).
+4. Dược sĩ bấm **✓ Xác minh phiên quét** $\rightarrow$ bấm **Tạo hóa đơn nháp** $\rightarrow$ sinh `Sales Invoice` Draft (trạng thái phiên quét chuyển sang `Invoice Draft`, chỉ chuyển sang `Invoiced` khi hóa đơn được Submit) và tự sinh `Prescription` (`Verified`) cho thuốc ETC.
 
 ### Phút 9:30 – 10:00 | Tổng Kết & QA
 - Chốt 3 giá trị cốt lõi: **Kiểm soát an toàn dược (Cách ly/FEFO/Thu hồi ở server)** — **Truy vết đầy đủ (Batch + Serial + Audit)** — **AI hỗ trợ có bước Dược sĩ kiểm duyệt (Human-in-the-loop)**.

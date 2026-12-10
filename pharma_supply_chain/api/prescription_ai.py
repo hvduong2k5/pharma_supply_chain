@@ -29,6 +29,7 @@ _ITEM_FIELDS = [
 	"item_name",
 	"stock_uom",
 	"has_batch_no",
+	"has_serial_no",
 	"pharma_active_ingredient",
 	"pharma_strength",
 	"pharma_is_prescription_drug",
@@ -62,6 +63,7 @@ def _normalize_item_row(row):
 			"item_name": _row_value(row, "item_name"),
 			"stock_uom": _row_value(row, "stock_uom"),
 			"has_batch_no": _row_value(row, "has_batch_no"),
+			"has_serial_no": _row_value(row, "has_serial_no"),
 			"pharma_active_ingredient": _row_value(row, "pharma_active_ingredient"),
 			"pharma_strength": _row_value(row, "pharma_strength"),
 			"pharma_is_prescription_drug": _row_value(row, "pharma_is_prescription_drug"),
@@ -292,6 +294,140 @@ def _find_fefo_batch(item_code, warehouse):
 				suggested_expiry = batch.expiry_date
 
 	return total_qty, suggested_batch, suggested_expiry
+
+
+def _parse_serial_list(serial_text: str | None) -> list[str]:
+	if not serial_text:
+		return []
+	parts = []
+	for line in str(serial_text).replace(",", "\n").splitlines():
+		token = line.strip()
+		if token and token not in parts:
+			parts.append(token)
+	return parts
+
+
+def _validate_serial_qty(item_code: str, qty) -> int:
+	qty_val = flt(qty)
+	if qty_val <= 0 or qty_val != int(qty_val):
+		frappe.throw(
+			_(
+				"Mặt hàng quản lý Serial {0} chỉ chấp nhận số lượng nguyên dương (không được nhập {1})."
+			).format(item_code, qty_val),
+			title=_("Số lượng Serial không hợp lệ"),
+		)
+	return int(qty_val)
+
+
+def _count_available_serials(item_code: str, warehouse: str, batch_no: str | None = None) -> int:
+	if not item_code or not warehouse:
+		return 0
+	filters = {"item_code": item_code, "warehouse": warehouse, "status": "Active"}
+	if batch_no:
+		filters["batch_no"] = batch_no
+	return cint(frappe.db.count("Serial No", filters))
+
+
+def _find_available_serials(
+	item_code: str, warehouse: str, qty: int | float, batch_no: str | None = None
+) -> list[str]:
+	if not item_code or not warehouse:
+		return []
+	filters = {"item_code": item_code, "warehouse": warehouse, "status": "Active"}
+	if batch_no:
+		filters["batch_no"] = batch_no
+	limit = max(cint(qty), 1)
+	return frappe.get_all(
+		"Serial No",
+		filters=filters,
+		pluck="name",
+		order_by="creation asc",
+		limit=limit,
+	)
+
+
+def _attach_batch_and_serial(
+	item_entry: dict,
+	item_code: str,
+	qty,
+	sales_warehouse: str,
+	suggested_batch: str | None = None,
+	saved_serial_no: str | None = None,
+):
+	item_flags = (
+		frappe.db.get_value("Item", item_code, ["has_batch_no", "has_serial_no"], as_dict=True)
+		or frappe._dict()
+	)
+	has_batch = cint(item_flags.get("has_batch_no"))
+	has_serial = cint(item_flags.get("has_serial_no"))
+
+	if has_batch and not suggested_batch:
+		_avail, suggested_batch, _exp = _find_fefo_batch(item_code, sales_warehouse)
+
+	if has_serial:
+		needed = _validate_serial_qty(item_code, qty)
+		serials = _parse_serial_list(saved_serial_no)
+		if not serials:
+			serials = _find_available_serials(
+				item_code,
+				sales_warehouse,
+				needed,
+				batch_no=suggested_batch if has_batch else None,
+			)
+		if len(serials) < needed:
+			frappe.throw(
+				_("Mặt hàng {0} không đủ Serial khả dụng tại kho {1} (cần {2}, hiện có {3}).").format(
+					item_code, sales_warehouse, needed, len(serials)
+				),
+				title=_("Thiếu số Serial"),
+			)
+		if len(serials) > needed:
+			frappe.throw(
+				_(
+					"Mặt hàng {0} có {1} số Serial nhưng số lượng bán là {2}. Vui lòng nhập đúng {2} serial."
+				).format(item_code, len(serials), needed),
+				title=_("Số lượng Serial không khớp"),
+			)
+		active_rows = frappe.get_all(
+			"Serial No",
+			filters={
+				"name": ["in", serials],
+				"item_code": item_code,
+				"warehouse": sales_warehouse,
+				"status": "Active",
+			},
+			fields=["name", "batch_no"],
+		)
+		active_map = {r.name: r.batch_no for r in active_rows}
+		invalid = [s for s in serials if s not in active_map]
+		if invalid:
+			frappe.throw(
+				_("Serial không khả dụng tại kho {0} cho {1}: {2}").format(
+					sales_warehouse, item_code, ", ".join(invalid)
+				),
+				title=_("Serial không hợp lệ"),
+			)
+		if has_batch:
+			if suggested_batch:
+				mismatched_batch = [
+					s for s in serials if active_map.get(s) and active_map.get(s) != suggested_batch
+				]
+				if mismatched_batch:
+					frappe.throw(
+						_("Serial {0} không thuộc lô {1} đã chọn.").format(
+							", ".join(mismatched_batch), suggested_batch
+						),
+						title=_("Serial lệch lô"),
+					)
+			elif active_map.get(serials[0]):
+				suggested_batch = active_map.get(serials[0])
+
+		item_entry["serial_no"] = "\n".join(serials)
+		item_entry["use_serial_batch_fields"] = 1
+
+	if has_batch and suggested_batch:
+		item_entry["batch_no"] = suggested_batch
+		item_entry["use_serial_batch_fields"] = 1
 
 
 def _safe_site_file_path(base_dir, relative_path):
@@ -649,6 +785,7 @@ def _run_scan(docname: str):
 	doc.set("items", [])
 	etc_items = []
 	unmatched_names = []
+	short_serial_warnings = []
 	for entry in result.get("items") or []:
 		matched_code = _resolve_matched_item(entry)
 		if not matched_code:
@@ -659,31 +796,51 @@ def _run_scan(docname: str):
 		# lookup, so stock_uom / ETC flag never depend on row shape.
 		item_meta = _fetch_item_row(matched_code) if matched_code else None
 
+		entry_qty = flt(entry.get("qty")) or 1
 		avail_qty, suggested_batch, batch_expiry = (0.0, None, None)
 		reserved_qty = 0.0
 		is_etc = 0
 		uom = None
+		serial_no_str = ""
 		if item_meta:
 			uom = getattr(item_meta, "stock_uom", None)
 			is_etc = int(bool(getattr(item_meta, "pharma_is_prescription_drug", 0)))
+			has_batch = cint(getattr(item_meta, "has_batch_no", 0))
+			has_serial = cint(getattr(item_meta, "has_serial_no", 0))
 			if is_etc:
 				etc_items.append(f"{matched_code} ({item_meta.item_name})")
 			if sales_warehouse:
 				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(matched_code, sales_warehouse)
 				reserved_qty = _get_reserved_qty(matched_code, sales_warehouse)
+				if has_serial:
+					needed_serials = max(cint(entry_qty), 1)
+					batch_filter = suggested_batch if has_batch else None
+					serials = _find_available_serials(
+						matched_code, sales_warehouse, needed_serials, batch_no=batch_filter
+					)
+					serial_no_str = "\n".join(serials)
+					if not has_batch:
+						avail_qty = float(_count_available_serials(matched_code, sales_warehouse))
+					if len(serials) < needed_serials:
+						short_serial_warnings.append(
+							_(
+								"Mặt hàng {0} không đủ serial khả dụng tại kho bán (cần {1}, hiện có {2})."
+							).format(matched_code, needed_serials, len(serials))
+						)
 
 		doc.append(
 			"items",
 			{
 				"extracted_drug_name": entry.get("extracted_drug_name") or _("Unknown Drug"),
 				"dosage_instruction": entry.get("dosage_instruction") or "",
-				"qty": flt(entry.get("qty")) or 1,
+				"qty": entry_qty,
 				"matched_item": matched_code or None,
 				"uom": uom,
 				"available_qty": avail_qty,
 				"reserved_qty": reserved_qty,
 				"suggested_batch": suggested_batch,
 				"batch_expiry": batch_expiry,
+				"serial_no": serial_no_str,
 				"is_prescription_drug": is_etc,
 			},
 		)
@@ -695,6 +852,7 @@ def _run_scan(docname: str):
 		warnings.append(
 			_("Không khớp được mã thuốc — dược sĩ chọn tay: {0}").format(", ".join(unmatched_names))
 		)
+	warnings.extend(short_serial_warnings)
 	doc.ai_interaction_warning = _format_warning_html(warnings, etc_items)
 	doc.scan_status = "Scanned"
 	doc.save()
@@ -866,6 +1024,7 @@ def create_sales_invoice_from_scan(docname: str):
 	inv.update_stock = 1
 	inv.set_warehouse = sales_warehouse
 
+	serial_by_item = {row.matched_item: row.serial_no for row in matched_rows if row.get("serial_no")}
 	if has_rx:
 		rx = frappe.get_doc("Prescription", scan_doc.prescription)
 		if rx.status == "Verified":
@@ -888,10 +1047,14 @@ def create_sales_invoice_from_scan(docname: str):
 				"uom": uom,
 				"warehouse": sales_warehouse,
 			}
-			suggested_batch = batch_by_item.get(row.item_code)
-			if suggested_batch:
-				item_entry["batch_no"] = suggested_batch
-				item_entry["use_serial_batch_fields"] = 1
+			_attach_batch_and_serial(
+				item_entry,
+				row.item_code,
+				item_entry["qty"],
+				sales_warehouse,
+				suggested_batch=batch_by_item.get(row.item_code),
+				saved_serial_no=serial_by_item.get(row.item_code),
+			)
 			inv.append("items", item_entry)
 	else:
 		for row in matched_rows:
@@ -902,9 +1065,14 @@ def create_sales_invoice_from_scan(docname: str):
 				"uom": uom,
 				"warehouse": sales_warehouse,
 			}
-			if row.suggested_batch:
-				item_entry["batch_no"] = row.suggested_batch
-				item_entry["use_serial_batch_fields"] = 1
+			_attach_batch_and_serial(
+				item_entry,
+				row.matched_item,
+				item_entry["qty"],
+				sales_warehouse,
+				suggested_batch=row.suggested_batch,
+				saved_serial_no=row.get("serial_no"),
+			)
 			inv.append("items", item_entry)
 
 	assert_prescription_allowed(inv.items, scan_doc.prescription)

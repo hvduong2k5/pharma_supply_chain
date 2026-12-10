@@ -812,11 +812,13 @@
 			if (!activeDoc) return [];
 			const rowsOut = [];
 			container.querySelectorAll("tr.scan-item-row").forEach((tr) => {
+				const serialEl = tr.querySelector(".scan-in-serial");
 				rowsOut.push({
 					extracted_drug_name: tr.querySelector(".scan-in-drug").value.trim(),
 					matched_item: tr.querySelector(".scan-in-match").value,
 					qty: Number(tr.querySelector(".scan-in-qty").value || 1),
 					dosage_instruction: tr.querySelector(".scan-in-dose").value.trim(),
+					serial_no: serialEl ? serialEl.value.trim() : "",
 				});
 			});
 			return rowsOut;
@@ -910,6 +912,13 @@
 							</div>
 							<div class="pp-panel-body">
 								<div id="scan-detail-msg"></div>
+								${
+									activeDoc.ai_mode && String(activeDoc.ai_mode).includes("Mock")
+										? `<div class="pp-alert pp-alert-warning" style="margin-bottom:14px;">
+											<strong>⚠️ Chế độ giả lập (Mock Fallback):</strong> Kết quả trích xuất là dữ liệu mẫu (chưa gọi Gemini AI thực). Dược sĩ vui lòng đối chiếu ảnh đơn thuốc gốc trước khi xác minh.
+										</div>`
+										: ""
+								}
 
 								<div class="pp-form-grid" style="margin-bottom:14px;">
 									<div class="pp-field">
@@ -1004,6 +1013,7 @@
 												<th style="width:90px;">SL</th>
 												<th>Liều dùng trích xuất</th>
 												<th>Gợi ý lô FEFO &amp; Tồn bán</th>
+												<th style="width:160px;">Serial No</th>
 												<th>Phân loại</th>
 											</tr>
 										</thead>
@@ -1066,6 +1076,15 @@
 														}
 													</td>
 													<td>
+														<textarea class="pp-input pp-mono scan-in-serial" rows="2" placeholder="Mỗi dòng 1 serial" ${
+															activeDoc.prescription
+																? "disabled"
+																: ""
+														}>${PP.escape(
+																	row.serial_no || ""
+																)}</textarea>
+													</td>
+													<td>
 														${
 															row.is_prescription_drug
 																? `<span class="pp-pill pp-pill-recalled">ETC (Kê đơn)</span>`
@@ -1076,7 +1095,7 @@
 												</tr>`
 															)
 															.join("")
-													: `<tr><td colspan="6" class="pp-empty">Nhấn <strong>⌖ Quét đơn AI ngay</strong> ở góc trên để AI đọc đơn thuốc và gợi ý lô FEFO.</td></tr>`
+													: `<tr><td colspan="7" class="pp-empty">Nhấn <strong>⌖ Quét đơn AI ngay</strong> ở góc trên để AI đọc đơn thuốc và gợi ý lô FEFO.</td></tr>`
 											}
 										</tbody>
 									</table>

@@ -13,6 +13,7 @@
   "reserved_qty",
   "suggested_batch",
   "batch_expiry",
+  "serial_no",
   "is_prescription_drug"
  ],
  "fields": [
@@ -77,6 +78,12 @@
    "fieldtype": "Date",
    "label": "Batch Expiry",
    "read_only": 1
+  },
+  {
+   "fieldname": "serial_no",
+   "fieldtype": "Small Text",
+   "label": "Serial No",
+   "description": "Danh sách serial được gợi ý (mỗi dòng 1 serial)."
   },
   {
    "fieldname": "is_prescription_drug",

@@ -47,15 +47,28 @@ The existing PostgreSQL site `site-pharma.localhost`, its data, and the existing
 
 E-invoice, external government/payment integrations, customer portal, and production HA/DR are out of scope for this demo.
 
-## AI Prescription Scan (implemented, Mock-first)
+## AI Prescription Scan (implemented, hardened Mock-first)
 
 OCR/LLM medication-interaction automation is implemented via the AI Prescription Scan
 (`pharma_supply_chain/api/prescription_ai.py`), contrary to the earlier exclusion above.
-It runs in **Mock Fallback** mode by default: no API key is required, no image is sent
-to a third party, and unmatched drugs are left blank for the pharmacist to match by hand.
+It runs in **Mock Fallback** mode by default when `gemini_api_key` is unset (no image is
+sent to a third party). Both the `/pharma` portal and Frappe Desk render an explicit
+warning banner whenever Mock Fallback is active so the pharmacist is never silently misled.
 Set `gemini_api_key` (`bench --site pharma.localhost set-config gemini_api_key "<key>"`)
 to enable Gemini Live mode, in which the prescription image is sent to Google's
-Generative Language API. See `pharma_supply_chain/tests/test_prescription_ai.py`.
+Generative Language API.
+
+Hardened safeguards implemented across the AI Scan pipeline (`#1`–`#12`):
+- **Fail-closed matching (AI-01):** Unmatched drugs remain blank (`matched_item = None`) and block `create_sales_invoice_from_scan` until matched or removed.
+- **Server ETC gate (AI-03):** `assert_prescription_allowed` blocks ETC sales on POS, Sales Invoice, and AI Scan without an unused `Verified` Prescription.
+- **Single source of truth (AI-04):** Once a `Prescription` is created from a scan, scan items are locked; edits go through `update_prescription_items`, and `create_sales_invoice_from_scan` bills strictly from `Prescription.items`.
+- **Serial & Batch+Serial support (AI-05):** `_find_available_serials` and `Prescription Scan Item.serial_no` suggest active serials, reject fractional quantities on serial items, and validate active availability in the sales warehouse before invoice insertion.
+- **FEFO minus reserved stock (AI-06):** `_find_fefo_batch` and `_get_reserved_qty` compute sellable stock excluding reserved quantities.
+- **Mandatory Customer (AI-07):** Silent fallback to a random customer is removed; valid enabled `Customer` selection is enforced on scan/POS/invoice.
+- **Invoice Draft lifecycle (AI-10):** `create_sales_invoice_from_scan` sets `scan_status = "Invoice Draft"` (`docstatus = 0`), transitions to `"Invoiced"` only upon `Sales Invoice` submit (`docstatus = 1`) unless `Pharmacy Settings.auto_submit_scan_invoice` is enabled, supports `unlink_scan_draft_invoice`, and excludes drafts from `ai_invoiced_count`.
+- **Private image security (AI-11):** Prescription images are stored under `/private/files/` and guarded against path traversal.
+
+See `pharma_supply_chain/tests/test_prescription_ai.py` and `pharma_supply_chain/tests/test_sales_flows.py`.
 
 How it works since AI-02/AI-08: Gemini only does OCR — it returns raw text and raw
 drug rows, never a catalog, so prompt size does not depend on catalog size. Matching
