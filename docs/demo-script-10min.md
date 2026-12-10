@@ -23,6 +23,7 @@ Truy cập: `http://pharma.localhost:8000` (hoặc `http://localhost:8000`)
   ```powershell
   docker exec -w /workspace/development/frappe-bench devcontainer-frappe-1 bench --site pharma.localhost set-config gemini_api_key "YOUR_GEMINI_API_KEY"
   ```
+  *(Chạy trên WSL/local thay vì Docker thì bỏ phần `docker exec ...`, chỉ chạy `bench --site pharma.localhost set-config gemini_api_key "YOUR_GEMINI_API_KEY"` trong thư mục bench.)*
 - **Chế độ dự phòng (Mock Fallback):** Nếu không cấu hình key hoặc mất mạng lúc demo, hệ thống tự động chuyển sang `Mock Fallback` vẫn đọc đủ 3 thuốc, khớp tồn kho FEFO và hiển thị cảnh báo tương tác thuốc mà không làm gián đoạn buổi trình bày.
 
 ---

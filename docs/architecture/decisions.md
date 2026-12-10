@@ -45,7 +45,17 @@ The existing PostgreSQL site `site-pharma.localhost`, its data, and the existing
 
 ## Non-decisions / explicit exclusions
 
-OCR, LLM, medication-interaction automation, e-invoice, external government/payment integrations, customer portal, and production HA/DR are out of scope for this demo.
+E-invoice, external government/payment integrations, customer portal, and production HA/DR are out of scope for this demo.
+
+## AI Prescription Scan (implemented, Mock-first)
+
+OCR/LLM medication-interaction automation is implemented via the AI Prescription Scan
+(`pharma_supply_chain/api/prescription_ai.py`), contrary to the earlier exclusion above.
+It runs in **Mock Fallback** mode by default: no API key is required, no image is sent
+to a third party, and unmatched drugs are left blank for the pharmacist to match by hand.
+Set `gemini_api_key` (`bench --site pharma.localhost set-config gemini_api_key "<key>"`)
+to enable Gemini Live mode, in which the prescription image is sent to Google's
+Generative Language API. See `pharma_supply_chain/tests/test_prescription_ai.py`.
 
 ## Implementation gate
 

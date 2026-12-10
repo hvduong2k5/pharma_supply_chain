@@ -32,27 +32,17 @@ def _get_item_catalog():
 	)
 
 
-def _find_fefo_batch(item_code, warehouse):
-	if not item_code or not warehouse:
-		return 0.0, None, None
-
-	has_batch = frappe.db.get_value("Item", item_code, "has_batch_no")
-	if not has_batch:
-		qty = flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"))
-		return qty, None, None
-
+def _valid_fefo_batches(item_code):
+	"""Released, non-expired batches for an item, in FEFO order (earliest expiry first)."""
 	batches = frappe.get_all(
 		"Batch",
 		filters={"item": item_code, "disabled": 0, "pharma_quality_status": "Released"},
 		fields=["name", "expiry_date"],
 	)
 	today_date = getdate()
-	valid_batches = []
-	for batch in batches:
-		if batch.expiry_date and getdate(batch.expiry_date) < today_date:
-			continue
-		valid_batches.append(batch)
-
+	valid_batches = [
+		batch for batch in batches if not (batch.expiry_date and getdate(batch.expiry_date) < today_date)
+	]
 	valid_batches.sort(
 		key=lambda b: (
 			b.expiry_date is None,
@@ -60,6 +50,66 @@ def _find_fefo_batch(item_code, warehouse):
 			b.name,
 		)
 	)
+	return valid_batches
+
+
+def _get_reserved_qty(item_code, warehouse):
+	"""Quantity already reserved for other documents in a warehouse (not sellable)."""
+	if not item_code or not warehouse:
+		return 0.0
+
+	has_batch = frappe.db.get_value("Item", item_code, "has_batch_no")
+	if not has_batch:
+		bin_row = frappe.db.get_value(
+			"Bin",
+			{"item_code": item_code, "warehouse": warehouse},
+			["actual_qty", "reserved_qty"],
+			as_dict=True,
+		)
+		return max(flt(bin_row.reserved_qty) if bin_row else 0.0, 0.0)
+
+	total_reserved = 0.0
+	for batch in _valid_fefo_batches(item_code):
+		physical = flt(
+			get_batch_qty(
+				batch_no=batch.name,
+				item_code=item_code,
+				warehouse=warehouse,
+				for_stock_levels=True,
+				ignore_reserved_stock=True,
+			)
+		)
+		available = flt(
+			get_batch_qty(
+				batch_no=batch.name,
+				item_code=item_code,
+				warehouse=warehouse,
+				for_stock_levels=True,
+				ignore_reserved_stock=False,
+			)
+		)
+		total_reserved += max(physical - available, 0.0)
+	return total_reserved
+
+
+def _find_fefo_batch(item_code, warehouse):
+	if not item_code or not warehouse:
+		return 0.0, None, None
+
+	has_batch = frappe.db.get_value("Item", item_code, "has_batch_no")
+	if not has_batch:
+		# Non-batch items: sellable qty is physical stock minus reserved stock (#6).
+		bin_row = frappe.db.get_value(
+			"Bin",
+			{"item_code": item_code, "warehouse": warehouse},
+			["actual_qty", "reserved_qty"],
+			as_dict=True,
+		)
+		actual = flt(bin_row.actual_qty) if bin_row else 0.0
+		reserved = flt(bin_row.reserved_qty) if bin_row else 0.0
+		return max(actual - reserved, 0.0), None, None
+
+	valid_batches = _valid_fefo_batches(item_code)
 
 	total_qty = 0.0
 	suggested_batch = None
@@ -181,7 +231,9 @@ def _match_catalog_item(catalog, preferred_codes, ingredient_keyword):
 	for row in catalog:
 		if kw and (kw in (row.pharma_active_ingredient or "").lower() or kw in (row.item_name or "").lower()):
 			return row
-	return catalog[0] if catalog else None
+	# AI-01: never guess — no match means no item. Returning the first
+	# catalog row here once assigned a face mask (MASK-MED) to Paracetamol.
+	return None
 
 
 def _mock_scan_result(catalog):
@@ -277,22 +329,29 @@ def scan_prescription(docname: str):
 
 	doc.set("items", [])
 	etc_items = []
+	unmatched_names = []
 	for entry in result.get("items") or []:
 		matched_code = entry.get("matched_item") or ""
 		if matched_code and matched_code not in catalog_map:
 			matched_code = ""
+		if not matched_code:
+			# AI-01: keep the row so the pharmacist can match it by hand,
+			# but flag it instead of silently invoicing a wrong item.
+			unmatched_names.append(entry.get("extracted_drug_name") or _("Unknown Drug"))
 		item_meta = catalog_map.get(matched_code)
 
 		avail_qty, suggested_batch, batch_expiry = (0.0, None, None)
+		reserved_qty = 0.0
 		is_etc = 0
 		uom = None
 		if item_meta:
-			uom = item_meta.stock_uom
-			is_etc = int(bool(item_meta.pharma_is_prescription_drug))
+			uom = getattr(item_meta, "stock_uom", None)
+			is_etc = int(bool(getattr(item_meta, "pharma_is_prescription_drug", 0)))
 			if is_etc:
 				etc_items.append(f"{item_meta.item_code} ({item_meta.item_name})")
 			if sales_warehouse:
 				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(matched_code, sales_warehouse)
+				reserved_qty = _get_reserved_qty(matched_code, sales_warehouse)
 
 		doc.append(
 			"items",
@@ -303,6 +362,7 @@ def scan_prescription(docname: str):
 				"matched_item": matched_code or None,
 				"uom": uom,
 				"available_qty": avail_qty,
+				"reserved_qty": reserved_qty,
 				"suggested_batch": suggested_batch,
 				"batch_expiry": batch_expiry,
 				"is_prescription_drug": is_etc,
@@ -311,7 +371,12 @@ def scan_prescription(docname: str):
 
 	doc.ai_mode = ai_mode
 	doc.raw_ocr_text = result.get("raw_text") or ""
-	doc.ai_interaction_warning = _format_warning_html(result.get("interaction_warnings"), etc_items)
+	warnings = list(result.get("interaction_warnings") or [])
+	if unmatched_names:
+		warnings.append(
+			_("Không khớp được mã thuốc — dược sĩ chọn tay: {0}").format(", ".join(unmatched_names))
+		)
+	doc.ai_interaction_warning = _format_warning_html(warnings, etc_items)
 	doc.scan_status = "Scanned"
 	doc.save()
 
@@ -402,6 +467,13 @@ def create_sales_invoice_from_scan(docname: str):
 	matched_rows = [row for row in scan_doc.items if row.matched_item]
 	if not matched_rows:
 		frappe.throw(_("No matched items found in Prescription Scan."))
+
+	# AI-01 (fail closed): never invoice a scan that still has unmatched rows —
+	# the pharmacist must match or remove those rows first.
+	unmatched_rows = [row for row in scan_doc.items if not row.matched_item]
+	if unmatched_rows:
+		names = ", ".join(row.extracted_drug_name or _("Unknown Drug") for row in unmatched_rows)
+		frappe.throw(_("Còn dòng thuốc chưa khớp mã hệ thống, không thể tạo hóa đơn: {0}").format(names))
 
 	has_etc = any(row.is_prescription_drug for row in matched_rows)
 	if has_etc and not scan_doc.prescription:
