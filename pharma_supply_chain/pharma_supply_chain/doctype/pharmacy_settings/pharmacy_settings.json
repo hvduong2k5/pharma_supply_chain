@@ -61,6 +61,13 @@
    "fieldtype": "Check",
    "default": "0",
    "description": "Cho phép Dược sĩ (Pharma Pharmacist) lập hóa đơn trả hàng (Sales Return) về kho cách ly/thu hồi."
+  },
+  {
+   "fieldname": "auto_submit_scan_invoice",
+   "label": "Auto-Submit Invoice from AI Scan",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "Tự động Submit hóa đơn bán ngay khi tạo từ Phiên quét AI (mặc định tắt — tạo Hóa đơn nháp để Dược sĩ kiểm tra)."
   }
  ],
  "field_order": [
@@ -69,7 +76,8 @@
   "return_warehouse",
   "expiry_alert_days",
   "enforce_verifier_segregation",
-  "allow_pharmacist_sales_return"
+  "allow_pharmacist_sales_return",
+  "auto_submit_scan_invoice"
  ],
  "track_changes": 1,
  "issingle": 1

@@ -328,12 +328,16 @@
 							</div>
 						</div>
 
-						<div style="margin-bottom:16px;">
+						<div style="margin-bottom:16px;display:flex;flex-direction:column;gap:8px;">
 							<label class="pp-check-row">
 								<input type="checkbox" id="set-allow-pharm-return" ${
 									s.allow_pharmacist_sales_return ? "checked" : ""
 								} />
 								<span>Cho phép Dược sĩ (Pharma Pharmacist) lập Hóa đơn trả hàng (Sales Return) về Kho Thu Hồi / Cách Ly</span>
+							</label>
+							<label class="pp-check-row">
+								<input type="checkbox" id="set-auto-submit-scan" ${s.auto_submit_scan_invoice ? "checked" : ""} />
+								<span>Tự động Submit hóa đơn ngay khi tạo từ Phiên quét AI (mặc định tắt để giữ Hóa đơn nháp cho Dược sĩ rà soát)</span>
 							</label>
 						</div>
 
@@ -406,6 +410,10 @@
 						allow_pharmacist_sales_return: document.getElementById(
 							"set-allow-pharm-return"
 						).checked
+							? 1
+							: 0,
+						auto_submit_scan_invoice: document.getElementById("set-auto-submit-scan")
+							.checked
 							? 1
 							: 0,
 					});

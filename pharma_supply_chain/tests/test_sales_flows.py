@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, today
@@ -33,6 +35,7 @@ from pharma_supply_chain.api.portal import (
 from pharma_supply_chain.api.prescription_ai import (
 	create_prescription_from_scan,
 	create_sales_invoice_from_scan,
+	scan_prescription,
 )
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
@@ -1427,3 +1430,74 @@ class TestPrescriptionInvoiceSync(IntegrationTestCase):
 			settings = frappe.get_single("Pharmacy Settings")
 			settings.allow_pharmacist_sales_return = 0
 			settings.save(ignore_permissions=True)
+
+	def test_ai_scan_uses_patched_mock_without_real_ai_call(self):
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "SYNC Patched AI Patient",
+				"customer": SYNC_CUSTOMER,
+			}
+		).insert(ignore_permissions=True)
+
+		with patch(
+			"pharma_supply_chain.api.prescription_ai._call_gemini_vision",
+			side_effect=AssertionError("Must not call real Gemini AI service in unit tests"),
+		):
+			res = scan_prescription(scan.name)
+
+		self.assertEqual(res["scan_status"], "Scanned")
+		self.assertEqual(res["ai_mode"], "Mock Fallback")
+		self.assertGreaterEqual(res["items_count"], 1)
+
+	def test_etc_blocked_at_scan_when_linked_prescription_not_verified(self):
+		pending_rx = self._make_rx(
+			[{"item_code": SYNC_ETC_ITEM, "prescribed_qty": 2, "uom": "Viên"}],
+			status="Pending Verification",
+		)
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "SYNC Unverified Rx Scan",
+				"customer": SYNC_CUSTOMER,
+				"scan_status": "Scanned",
+				"verified_by_pharmacist": 1,
+				"prescription": pending_rx.name,
+				"items": [
+					{
+						"extracted_drug_name": "SYNC Amoxicillin 500mg",
+						"matched_item": SYNC_ETC_ITEM,
+						"qty": 2,
+						"uom": "Viên",
+						"is_prescription_drug": 1,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice_from_scan(scan.name)
+
+	def test_pos_checkout_matches_or_blocks_mismatched_prescription(self):
+		rx = self._make_rx([{"item_code": SYNC_ETC_ITEM, "prescribed_qty": 5, "uom": "Viên"}])
+
+		# Mismatched qty (3 vs 5) must be rejected with clear item detail
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			pos_checkout(
+				customer=SYNC_CUSTOMER,
+				items=[{"item_code": SYNC_ETC_ITEM, "qty": 3, "uom": "Viên", "rate": 3000}],
+				prescription=rx.name,
+			)
+		self.assertIn(SYNC_ETC_ITEM, str(ctx.exception))
+
+		# Matching qty (5 vs 5) succeeds and dispenses the prescription
+		receipt = pos_checkout(
+			customer=SYNC_CUSTOMER,
+			items=[{"item_code": SYNC_ETC_ITEM, "qty": 5, "uom": "Viên", "rate": 3000}],
+			prescription=rx.name,
+		)
+		self.assertTrue(receipt["name"])
+		self.assertEqual(receipt["prescription"], rx.name)
+		rx.reload()
+		self.assertEqual(rx.status, "Dispensed")
+		self.assertEqual(rx.sales_invoice, receipt["name"])

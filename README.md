@@ -21,10 +21,12 @@ Hệ thống cung cấp **Cổng điều hành hợp nhất `/pharma`** (12 màn
   - Nhập kho mặc định đưa lô vào trạng thái `Quarantine`.
   - Chỉ Quản lý (`Stock Manager`) mới được **Duyệt nhả lô (`Pharma Batch Release`)** (tự động tạo `Stock Entry` chuyển tồn sang Kho Bán Hàng và ghi dấu vết người duyệt), **Tạm giữ (`Hold`)** hoặc **Thu hồi (`Drug Recall`)**.
   - Cấu hình `Stock Settings` tự động xuất bán theo lô gần hạn nhất (**FEFO** — *First Expired, First Out*) và cấm xuất âm kho.
-- **Quản lý Đơn thuốc (ETC) & AI Quét đơn thuốc (`Prescription Scan`):**
-  - Tệp đơn thuốc đính kèm bắt buộc lưu ở chế độ riêng tư (`/private/files/`, `is_private = 1`).
-  - Hỗ trợ **Gemini 2.5 Flash Live Mode** và tự động chuyển **Mock Fallback** khi chưa cấu hình API key hoặc mất mạng.
-  - Trích xuất thuốc, đối chiếu danh mục, gợi ý lô FEFO khả dụng, cảnh báo tương tác/thuốc kê đơn (ETC) và bắt buộc Dược sĩ xác minh trước khi tạo `Prescription` hoặc `Sales Invoice`.
+- **Quản lý Đơn thuốc (ETC), Khách hàng & AI Quét đơn thuốc (`Prescription Scan`):**
+  - **Chốt chặn thuốc kê đơn (ETC Gate):** Chặn bán thuốc ETC trên mọi kênh (POS, Hóa đơn bán, Quét đơn AI) nếu chưa gắn Đơn thuốc ở trạng thái `Verified` chưa sử dụng (`api/selling_guard.py`).
+  - **Vòng đời Đơn thuốc (`prescription_state.py`):** Hỗ trợ đầy đủ luồng `Draft → Pending Verification → Verified → Dispensed`, kèm `Rejected` (từ chối), `Reopen` (mở lại có lý do) và `Cancelled`, ghi vết kiểm toán lịch sử trạng thái và ghi chú kiểm toán.
+  - **Đồng bộ Đơn thuốc ↔ Hóa đơn (`dispensing.py`):** Tự động quy đổi UOM (`UOM Conversion Detail`) và gộp dòng theo thuốc khi so khớp; báo lỗi chi tiết từng thuốc lệch ngay trước khi submit; hủy hóa đơn bán tự động mở lại đơn về `Verified`, còn phiếu trả hàng giữ nguyên trạng thái `Dispensed` và ghi audit lên đơn thuốc.
+  - **Quản lý Khách hàng chuẩn hóa (`api/customers.py`):** Tìm kiếm phân trang theo tên/SĐT/MST, tạo nhanh khách hàng ngay trên POS/Hóa đơn/Quét đơn AI, chặn trùng SĐT/MST/tên và không tự động fallback sang khách lẻ ẩn ở backend.
+  - **AI Quét đơn thuốc (`Prescription Scan`):** Tệp đơn thuốc đính kèm lưu riêng tư (`/private/files/`, `is_private = 1`); hỗ trợ **Gemini 2.5 Flash Live Mode** và tự động chuyển **Mock Fallback**; chỉ Dược sĩ (`Pharma Pharmacist`) hoặc `System Manager` mới được xác minh và lập chứng từ; trạng thái chuyển đúng `Pending → Scanned → Invoice Draft → Invoiced` (chỉ đặt `Invoiced` khi Hóa đơn được submit `docstatus = 1`).
 - **Phân quyền RBAC theo 3 vai trò nghiệp vụ:**
   - **Thủ kho (`Pharma Storekeeper`):** Nhập hàng vào Kho Cách Ly, xem danh mục/lô và báo cáo tồn; không được tự ý nhả lô hoặc xuất bán.
   - **Dược sĩ (`Pharma Pharmacist Profile`):** Bán hàng POS/Hóa đơn, quét đơn AI, xác minh đơn thuốc ETC; không được duyệt nhả lô/thu hồi hay đổi cấu hình kho.
@@ -126,18 +128,30 @@ Xem kịch bản trình diễn chi tiết từng bước tại [docs/demo-script
 
 ## Chạy Bộ Kiểm thử Tự động (Automated Integration Tests)
 
-Dự án đi kèm **16 bài kiểm thử tích hợp** kiểm tra toàn bộ chốt chặn kho/lô, FEFO, RBAC, cảnh báo cận hạn, AI Scan và API cổng `/pharma`:
+Dự án đi kèm bộ kiểm thử tích hợp toàn diện (**79 integration tests** trên 4 module) kiểm tra toàn bộ chốt chặn kho/lô, FEFO, RBAC, cảnh báo cận hạn, AI Scan, Khách hàng, Đơn thuốc ETC, quy đổi UOM, POS và hủy/trả hàng:
 
 ```bash
+# Bật chế độ cho phép chạy test trên site
 bench --site pharma.localhost set-config allow_tests true
+
+# Chạy toàn bộ test suite của app
 bench --site pharma.localhost run-tests --app pharma_supply_chain
+
+# Chạy riêng bộ test luồng bán hàng / đơn thuốc / khách hàng / POS
+bench --site pharma.localhost run-tests --app pharma_supply_chain --module pharma_supply_chain.tests.test_sales_flows
 ```
 
-| Test Suite | Số lượng | Nội dung kiểm thử |
-| :--- | :---: | :--- |
-| `tests/test_stock_validation.py` | 7 tests | Chặn xuất từ Kho Cách Ly, chặn xuất lô hết hạn / chưa nhả / Hold / Recalled, FEFO chọn lô gần hạn nhất, luồng xác minh & cấp phát đơn thuốc, bắt buộc kho trả hàng |
-| `tests/test_batch_approval_rbac.py` | 5 tests | Phân quyền Thủ kho vs Quản lý khi nhả/giữ lô, thu hồi thuốc khóa bán vĩnh viễn, báo cáo & cảnh báo cận hạn, AI Scan Mock Mode & chốt chặn Dược sĩ xác minh |
-| `tests/test_portal_api.py` | 4 tests | Cờ năng lực RBAC trong `get_portal_bootstrap`, luồng Nhập kho $\rightarrow$ Duyệt nhả lô, POS Checkout tự động FEFO & chốt chặn trả hàng, phân quyền & validate `Pharmacy Settings` |
+*(Nếu chạy bằng Docker devcontainer từ PowerShell trên Windows:)*
+```powershell
+docker exec -w /workspace/development/frappe-bench devcontainer-frappe-1 bench --site pharma.localhost run-tests --app pharma_supply_chain
+```
+
+| Test Suite | Nội dung kiểm thử |
+| :--- | :--- |
+| `tests/test_sales_flows.py` | Chốt chặn ETC trên POS/Hóa đơn/Scan, thẩm quyền verify `Prescription` & `Prescription Scan` (`Sales User` bị chặn, `Pharma Pharmacist` được duyệt), tách người tạo/người duyệt, CRUD & chống trùng Khách hàng (`api/customers.py`), state machine đơn thuốc (`Reject`/`Reopen`/`Cancel`), nạp đơn vào giỏ POS & chặn lệch SL, quy đổi UOM & gộp dòng, vòng đời `Invoice Draft → Invoiced`, hủy hóa đơn mở lại đơn + audit, trả hàng giữ `Dispensed` + cấu hình quyền trả hàng cho Dược sĩ, AI Scan dùng mock patch (không gọi mạng thật) |
+| `tests/test_portal_api.py` | Cờ năng lực RBAC trong `get_portal_bootstrap`, phân quyền API đọc, luồng Nhập kho $\rightarrow$ Duyệt nhả lô (Batch/Non-batch/Serial), đa ĐVT trên PR/POS/Invoice, POS Checkout tự động FEFO, hủy hóa đơn, phân quyền & đồng bộ cờ kho trong `Pharmacy Settings` |
+| `tests/test_batch_approval_rbac.py` | Phân quyền Thủ kho vs Quản lý khi nhả/giữ lô, xuất hủy lô hạn chế, thu hồi thuốc khóa bán vĩnh viễn, báo cáo & cảnh báo cận hạn, AI Scan Mock Mode & chốt chặn Dược sĩ xác minh |
+| `tests/test_stock_validation.py` | Chặn nhập thẳng vào Kho Bán Hàng, chặn xuất từ Kho Cách Ly, chặn xuất lô hết hạn / chưa nhả / Hold / Recalled, FEFO chọn lô gần hạn nhất, luồng xác minh & cấp phát đơn thuốc, bắt buộc kho trả hàng |
 
 ---
 
@@ -150,8 +164,11 @@ pharma_supply_chain/
 │   └── samples/sample_prescription.png # Ảnh đơn thuốc mẫu test AI Scan
 ├── pharma_supply_chain/
 │   ├── api/
+│   │   ├── customers.py                # API tìm kiếm, tạo nhanh & quản lý Khách hàng
 │   │   ├── portal.py                   # Backend API facade cho 12 màn hình /pharma
-│   │   └── prescription_ai.py          # AI Quét đơn (Gemini Live + Mock Fallback)
+│   │   ├── prescription_ai.py          # AI Quét đơn (Gemini Live + Mock Fallback)
+│   │   └── selling_guard.py            # Chốt chặn thuốc kê đơn (ETC) dùng chung
+│   ├── prescription_state.py           # State machine vòng đời Đơn thuốc
 │   ├── public/
 │   │   ├── css/pharma_portal.css       # Design System CSS tự chủ (Offline-ready)
 │   │   ├── css/pharma_desk.css         # Theme mở rộng cho Frappe Desk
@@ -170,7 +187,7 @@ pharma_supply_chain/
 │   ├── quality.py                      # Chốt chặn Kho Cách Ly & Kho Trả Hàng
 │   ├── setup.py                        # Custom Fields, Role Profiles, Custom DocPerms, Stock Settings FEFO
 │   ├── demo_full.py                    # Idempotent demo data seeder
-│   └── tests/                          # 16 Automated Integration Tests
+│   └── tests/                          # 79 Automated Integration Tests (4 suites)
 └── .github/workflows/ci.yml            # GitHub Actions CI (Frappe + ERPNext v16)
 ```
 
@@ -178,12 +195,13 @@ pharma_supply_chain/
 
 ## Contributing & CI
 
-- Cài đặt `pre-commit` (`ruff`, `eslint`, `prettier`, `pyupgrade`):
+- Chạy kiểm tra linter trước khi commit (`ruff`, `ruff-format`, `eslint`, `prettier`):
   ```bash
   cd apps/pharma_supply_chain
   pre-commit install
+  pre-commit run --all-files
   ```
-- GitHub Actions CI tự động cài đặt `erpnext` (`version-16`) + `pharma_supply_chain` và chạy bộ kiểm thử tự động.
+- GitHub Actions CI tự động cài đặt `erpnext` (`version-16`) + `pharma_supply_chain`, chạy Frappe Linter và toàn bộ bộ kiểm thử tự động.
 
 ## License
 

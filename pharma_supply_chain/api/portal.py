@@ -60,6 +60,7 @@ def _get_settings_dict():
 			"return_warehouse": "",
 			"expiry_alert_days": 90,
 			"allow_pharmacist_sales_return": 0,
+			"auto_submit_scan_invoice": 0,
 		}
 	doc = frappe.get_single("Pharmacy Settings")
 	return {
@@ -68,6 +69,7 @@ def _get_settings_dict():
 		"return_warehouse": doc.return_warehouse or "",
 		"expiry_alert_days": cint(doc.expiry_alert_days if doc.expiry_alert_days is not None else 90),
 		"allow_pharmacist_sales_return": cint(doc.get("allow_pharmacist_sales_return")),
+		"auto_submit_scan_invoice": cint(doc.get("auto_submit_scan_invoice")),
 	}
 
 
@@ -202,6 +204,17 @@ def get_portal_bootstrap():
 		limit=10,
 	)
 
+	invoiced_scan_links = frappe.get_all(
+		"Prescription Scan",
+		filters={"scan_status": "Invoiced", "sales_invoice": ["is", "set"]},
+		pluck="sales_invoice",
+	)
+	ai_invoiced_count = (
+		frappe.db.count("Sales Invoice", {"name": ["in", invoiced_scan_links], "docstatus": 1})
+		if invoiced_scan_links
+		else 0
+	)
+
 	return {
 		"user": {
 			"id": user,
@@ -222,6 +235,7 @@ def get_portal_bootstrap():
 			"pending_rx_count": frappe.db.count(
 				"Prescription", {"status": ["in", ["Draft", "Pending Verification"]]}
 			),
+			"ai_invoiced_count": ai_invoiced_count,
 		},
 		"notifications": notifications,
 	}
@@ -1267,6 +1281,33 @@ def update_prescription_scan(
 
 	parsed_items = _parse_json(items, None)
 	if isinstance(parsed_items, list):
+		if doc.prescription:
+			existing_sig = [
+				(
+					(r.matched_item or "").strip(),
+					flt(r.qty) or 1,
+					(r.uom or "").strip(),
+				)
+				for r in doc.items
+			]
+			incoming_sig = []
+			for r in parsed_items:
+				matched = (r.get("matched_item") or "").strip()
+				uom = (r.get("uom") or "").strip()
+				if not uom and matched and frappe.db.exists("Item", matched):
+					uom = frappe.db.get_value("Item", matched, "stock_uom") or ""
+				incoming_sig.append((matched, flt(r.get("qty")) or 1, uom))
+			if incoming_sig != existing_sig:
+				frappe.throw(
+					_(
+						"Đơn thuốc {0} đã được tạo — không thể sửa danh sách thuốc trên phiên quét. "
+						"Hãy cập nhật trực tiếp trên Đơn thuốc."
+					).format(doc.prescription),
+					title=_("Phiên quét đã khóa theo Đơn thuốc"),
+				)
+			parsed_items = None
+
+	if isinstance(parsed_items, list):
 		doc.set("items", [])
 		for r in parsed_items:
 			matched = (r.get("matched_item") or "").strip() or None
@@ -1535,10 +1576,9 @@ def create_sales_return(source_invoice: str, warehouse: str, return_qty_map: str
 
 	# When Pharma Pharmacist is explicitly enabled via Pharmacy Settings, allow return submission
 	# even if their ERPNext role lacks direct Sales Invoice submit permission.
-	bypass_si_perm = not frappe.has_permission("Sales Invoice", "submit")
-	if bypass_si_perm:
+	if not frappe.has_permission("Sales Invoice", "submit"):
 		ret.flags.ignore_permissions = True
-	ret.insert(ignore_permissions=bypass_si_perm)
+	ret.insert(ignore_permissions=bool(ret.flags.ignore_permissions))
 	ret.submit()
 	return {
 		"name": ret.name,
@@ -1920,6 +1960,7 @@ def save_pharmacy_settings(
 	return_warehouse: str = "",
 	expiry_alert_days: int = 90,
 	allow_pharmacist_sales_return: int | None = None,
+	auto_submit_scan_invoice: int | None = None,
 ):
 	_require_authenticated()
 	frappe.has_permission("Pharmacy Settings", "write", throw=True)
@@ -1930,8 +1971,46 @@ def save_pharmacy_settings(
 	doc.expiry_alert_days = cint(expiry_alert_days)
 	if allow_pharmacist_sales_return is not None:
 		doc.allow_pharmacist_sales_return = cint(allow_pharmacist_sales_return)
+	if auto_submit_scan_invoice is not None:
+		doc.auto_submit_scan_invoice = cint(auto_submit_scan_invoice)
 	doc.save()
 	return _get_settings_dict()
+
+
+@frappe.whitelist()
+def update_prescription_items(name: str, items: str | list):
+	"""Update items on an un-dispensed Prescription as the single source of truth (AI-04)."""
+	_require_authenticated()
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	doc = frappe.get_doc("Prescription", name)
+	doc.check_permission("write")
+	if doc.status in ("Dispensed", "Cancelled") or doc.sales_invoice:
+		frappe.throw(
+			_("Không thể sửa danh sách thuốc của Đơn thuốc {0} khi đã cấp phát hoặc gắn hóa đơn.").format(
+				doc.name
+			)
+		)
+	parsed = _parse_json(items, []) or []
+	clean_rows = []
+	for r in parsed:
+		code = (r.get("item_code") or "").strip()
+		qty = flt(r.get("prescribed_qty") or r.get("qty"))
+		if not code or qty <= 0:
+			continue
+		uom = (r.get("uom") or "").strip() or frappe.db.get_value("Item", code, "stock_uom") or "Viên"
+		clean_rows.append(
+			{
+				"item_code": code,
+				"prescribed_qty": qty,
+				"uom": uom,
+				"instructions": r.get("instructions") or "",
+			}
+		)
+	if not clean_rows:
+		frappe.throw(_("Đơn thuốc cần ít nhất 1 dòng thuốc với Số lượng > 0."))
+	doc.set("items", clean_rows)
+	doc.save()
+	return doc.as_dict()
 
 
 @frappe.whitelist()
