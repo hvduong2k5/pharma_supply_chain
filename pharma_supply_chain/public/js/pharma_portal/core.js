@@ -12,18 +12,102 @@
 	};
 
 	const NAV_ITEMS = [
-		{ id: "overview", section: "Điều hành", label: "Tổng quan", crumb: "Tổng quan dược phẩm", icon: "◫", show: () => true },
-		{ id: "pos", section: "Bán hàng & Lâm sàng", label: "Quầy bán lẻ (POS)", crumb: "Quầy bán lẻ", icon: "⊞", show: (c) => c.can_sell },
-		{ id: "ai-scan", section: "Bán hàng & Lâm sàng", label: "Quét đơn AI", crumb: "Quét đơn thuốc AI", icon: "⌖", show: (c) => c.can_sell || c.can_verify_rx },
-		{ id: "prescriptions", section: "Bán hàng & Lâm sàng", label: "Đơn thuốc", crumb: "Đơn thuốc (Prescription)", icon: "✚", show: (c) => c.can_sell || c.can_verify_rx },
-		{ id: "sales-invoices", section: "Bán hàng & Lâm sàng", label: "Hóa đơn bán & Trả hàng", crumb: "Hóa đơn bán hàng", icon: "▤", show: (c) => c.can_sell },
-		{ id: "items", section: "Danh mục & Kho / QC", label: "Danh mục thuốc", crumb: "Danh mục thuốc & vật tư", icon: "◈", show: () => true },
-		{ id: "purchase-receipts", section: "Danh mục & Kho / QC", label: "Nhập kho", crumb: "Phiếu nhập kho (Cách ly)", icon: "↓", show: (c) => c.can_buy_stock },
-		{ id: "batches", section: "Danh mục & Kho / QC", label: "Lô thuốc", crumb: "Quản lý lô thuốc (Batch)", icon: "⬡", show: () => true },
-		{ id: "batch-releases", section: "Danh mục & Kho / QC", label: "Duyệt nhả lô", crumb: "Phiếu duyệt nhả lô", icon: "✓", show: (c) => c.can_manage_qc },
-		{ id: "drug-recalls", section: "Danh mục & Kho / QC", label: "Thu hồi thuốc", crumb: "Phiếu thu hồi lô thuốc", icon: "⚠", show: (c) => c.can_manage_qc },
-		{ id: "report", section: "Giám sát & Cấu hình", label: "Báo cáo tồn theo lô", crumb: "Tồn kho theo lô dược", icon: "▥", show: (c) => c.can_view_report },
-		{ id: "settings", section: "Giám sát & Cấu hình", label: "Cấu hình dược phẩm", crumb: "Cấu hình kho & cảnh báo", icon: "⚙", show: (c) => c.can_edit_settings },
+		{
+			id: "overview",
+			section: "Điều hành",
+			label: "Tổng quan",
+			crumb: "Tổng quan dược phẩm",
+			icon: "◫",
+			show: () => true,
+		},
+		{
+			id: "pos",
+			section: "Bán hàng & Lâm sàng",
+			label: "Quầy bán lẻ (POS)",
+			crumb: "Quầy bán lẻ",
+			icon: "⊞",
+			show: (c) => c.can_sell,
+		},
+		{
+			id: "ai-scan",
+			section: "Bán hàng & Lâm sàng",
+			label: "Quét đơn AI",
+			crumb: "Quét đơn thuốc AI",
+			icon: "⌖",
+			show: (c) => c.can_sell || c.can_verify_rx,
+		},
+		{
+			id: "prescriptions",
+			section: "Bán hàng & Lâm sàng",
+			label: "Đơn thuốc",
+			crumb: "Đơn thuốc (Prescription)",
+			icon: "✚",
+			show: (c) => c.can_sell || c.can_verify_rx,
+		},
+		{
+			id: "sales-invoices",
+			section: "Bán hàng & Lâm sàng",
+			label: "Hóa đơn bán & Trả hàng",
+			crumb: "Hóa đơn bán hàng",
+			icon: "▤",
+			show: (c) => c.can_sell,
+		},
+		{
+			id: "items",
+			section: "Danh mục & Kho / QC",
+			label: "Danh mục thuốc",
+			crumb: "Danh mục thuốc & vật tư",
+			icon: "◈",
+			show: () => true,
+		},
+		{
+			id: "purchase-receipts",
+			section: "Danh mục & Kho / QC",
+			label: "Nhập kho",
+			crumb: "Phiếu nhập kho (Cách ly)",
+			icon: "↓",
+			show: (c) => c.can_buy_stock,
+		},
+		{
+			id: "batches",
+			section: "Danh mục & Kho / QC",
+			label: "Lô thuốc",
+			crumb: "Quản lý lô thuốc (Batch)",
+			icon: "⬡",
+			show: () => true,
+		},
+		{
+			id: "batch-releases",
+			section: "Danh mục & Kho / QC",
+			label: "Duyệt nhả lô",
+			crumb: "Phiếu duyệt nhả lô",
+			icon: "✓",
+			show: (c) => c.can_manage_qc,
+		},
+		{
+			id: "drug-recalls",
+			section: "Danh mục & Kho / QC",
+			label: "Thu hồi thuốc",
+			crumb: "Phiếu thu hồi lô thuốc",
+			icon: "⚠",
+			show: (c) => c.can_manage_qc,
+		},
+		{
+			id: "report",
+			section: "Giám sát & Cấu hình",
+			label: "Báo cáo tồn theo lô",
+			crumb: "Tồn kho theo lô dược",
+			icon: "▥",
+			show: (c) => c.can_view_report,
+		},
+		{
+			id: "settings",
+			section: "Giám sát & Cấu hình",
+			label: "Cấu hình dược phẩm",
+			crumb: "Cấu hình kho & cảnh báo",
+			icon: "⚙",
+			show: (c) => c.can_edit_settings,
+		},
 	];
 
 	PP.escape = function (val) {
@@ -130,7 +214,8 @@
 			const lines = String(data.exception).trim().split("\n");
 			return PP.stripHtml(lines[lines.length - 1]);
 		}
-		if (data.exc_type === "PermissionError") return "Bạn không có quyền thực hiện thao tác này (HTTP 403).";
+		if (data.exc_type === "PermissionError")
+			return "Bạn không có quyền thực hiện thao tác này (HTTP 403).";
 		return `Yêu cầu không thành công (HTTP ${fallbackStatus || 417}).`;
 	};
 
@@ -190,7 +275,12 @@
 		const root = document.getElementById("pp-toast-root");
 		if (!root) return;
 		const el = document.createElement("div");
-		const cls = type === "error" ? "pp-toast pp-toast-error" : type === "warning" ? "pp-toast pp-toast-warning" : "pp-toast";
+		const cls =
+			type === "error"
+				? "pp-toast pp-toast-error"
+				: type === "warning"
+				? "pp-toast pp-toast-warning"
+				: "pp-toast";
 		el.className = cls;
 		el.textContent = message;
 		root.appendChild(el);
@@ -242,7 +332,8 @@
 		const badgeEl = document.getElementById("pp-notif-count");
 		if (badgeEl && PP.state.boot) {
 			const unread = (PP.state.boot.notifications || []).filter((n) => !n.read).length;
-			badgeEl.textContent = unread > 0 ? String(unread) : String((PP.state.boot.notifications || []).length);
+			badgeEl.textContent =
+				unread > 0 ? String(unread) : String((PP.state.boot.notifications || []).length);
 		}
 		return PP.state.boot;
 	};
@@ -406,10 +497,16 @@
 							<span class="pp-avatar">${PP.escape(initials)}</span>
 							<div>
 								<div style="font-weight:600;line-height:1.15;">${PP.escape(user.full_name)}</div>
-								<div style="font-size:11px;color:var(--pp-muted);line-height:1.1;">${PP.escape(user.role_profile || user.email)}</div>
+								<div style="font-size:11px;color:var(--pp-muted);line-height:1.1;">${PP.escape(
+									user.role_profile || user.email
+								)}</div>
 							</div>
 						</div>
-						${boot.capabilities.is_admin ? `<a href="/desk/pharma-overview" class="pp-btn pp-btn-sm" title="Mở Frappe Desk cho Admin kỹ thuật">Desk ↗</a>` : ""}
+						${
+							boot.capabilities.is_admin
+								? `<a href="/desk/pharma-overview" class="pp-btn pp-btn-sm" title="Mở Frappe Desk cho Admin kỹ thuật">Desk ↗</a>`
+								: ""
+						}
 						<button type="button" class="pp-btn pp-btn-sm" id="pp-logout-btn">Đăng xuất</button>
 					</div>
 				</header>
@@ -417,7 +514,10 @@
 					<aside class="pp-sidebar">
 						<div id="pp-sidebar-nav">${navHtml}</div>
 						<div class="pp-sidebar-footer">
-							<div>Site: <strong class="pp-mono">${PP.escape((window.PHARMA_BOOT && window.PHARMA_BOOT.site_name) || "pharma.localhost")}</strong></div>
+							<div>Site: <strong class="pp-mono">${PP.escape(
+								(window.PHARMA_BOOT && window.PHARMA_BOOT.site_name) ||
+									"pharma.localhost"
+							)}</strong></div>
 							<div style="margin-top:2px;">Hiển thị theo phân quyền vai trò</div>
 						</div>
 					</aside>
@@ -468,7 +568,9 @@
 											(n) => `
 									<div style="padding:10px 14px;border-bottom:1px solid var(--pp-border);font-size:12.5px;">
 										<div>${PP.escape(PP.stripHtml(n.subject))}</div>
-										<div style="font-size:11px;color:var(--pp-muted);margin-top:3px;">${PP.fmtDateTime(n.creation)}</div>
+										<div style="font-size:11px;color:var(--pp-muted);margin-top:3px;">${PP.fmtDateTime(
+											n.creation
+										)}</div>
 									</div>`
 										)
 										.join("")

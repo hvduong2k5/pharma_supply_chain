@@ -14,7 +14,9 @@ frappe.ui.form.on("Prescription", {
 				);
 			} else if (status === "Verified") {
 				frm.set_intro(
-					__("Đơn thuốc đã được xác minh bởi Dược sĩ. Có thể liên kết vào Hóa đơn bán hàng (Sales Invoice)."),
+					__(
+						"Đơn thuốc đã được xác minh bởi Dược sĩ. Có thể liên kết vào Hóa đơn bán hàng (Sales Invoice)."
+					),
 					"blue"
 				);
 			} else if (status === "Dispensed") {
@@ -29,11 +31,7 @@ frappe.ui.form.on("Prescription", {
 			}
 		}
 
-		if (
-			!frm.is_new() &&
-			["Draft", "Pending Verification"].includes(status) &&
-			can_verify
-		) {
+		if (!frm.is_new() && ["Draft", "Pending Verification"].includes(status) && can_verify) {
 			const verify_btn = frm.add_custom_button(__("Xác minh đơn thuốc"), () => {
 				frm.set_value("status", "Verified");
 				frm.save();

@@ -14,14 +14,21 @@
 		let uploadedAttachment = "";
 
 		const [initialRows, catalogItems] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_prescriptions", { status: currentStatus }),
+			PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
+				status: currentStatus,
+			}),
 			PP.call("pharma_supply_chain.api.portal.list_items"),
 		]);
 		let rows = initialRows || [];
 
 		let draftLines = [
 			{
-				item_code: (catalogItems.find((i) => i.pharma_is_prescription_drug) || catalogItems[0] || {}).item_code || "",
+				item_code:
+					(
+						catalogItems.find((i) => i.pharma_is_prescription_drug) ||
+						catalogItems[0] ||
+						{}
+					).item_code || "",
 				prescribed_qty: 20,
 				instructions: "Uống 1 viên/lần x 2 lần/ngày sau ăn",
 			},
@@ -40,9 +47,11 @@
 				catalogItems
 					.map(
 						(it) =>
-							`<option value="${PP.escape(it.item_code)}" ${it.item_code === selected ? "selected" : ""}>${PP.escape(
-								it.item_code
-							)} — ${PP.escape(it.item_name)}${it.pharma_is_prescription_drug ? " [ETC]" : ""}</option>`
+							`<option value="${PP.escape(it.item_code)}" ${
+								it.item_code === selected ? "selected" : ""
+							}>${PP.escape(it.item_code)} — ${PP.escape(it.item_name)}${
+								it.pharma_is_prescription_drug ? " [ETC]" : ""
+							}</option>`
 					)
 					.join("");
 
@@ -55,7 +64,9 @@
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('ai-scan')">⌖ Quét đơn bằng AI</button>
-						<button class="pp-btn pp-btn-primary" id="rx-toggle-new">${showCreate ? "Đóng biểu mẫu" : "+ Tạo Đơn thuốc mới"}</button>
+						<button class="pp-btn pp-btn-primary" id="rx-toggle-new">${
+							showCreate ? "Đóng biểu mẫu" : "+ Tạo Đơn thuốc mới"
+						}</button>
 					</div>
 				</div>
 
@@ -90,7 +101,9 @@
 								<input type="file" id="rx-file-input" accept="image/*,.pdf" class="pp-input" style="max-width:340px;" />
 								<span id="rx-file-status" class="pp-help">${
 									uploadedAttachment
-										? `🔒 Đã tải lên riêng tư: <code>${PP.escape(uploadedAttachment)}</code>`
+										? `🔒 Đã tải lên riêng tư: <code>${PP.escape(
+												uploadedAttachment
+										  )}</code>`
 										: "Chưa đính kèm tệp (tệp tải lên sẽ tự động đặt is_private = 1)"
 								}</span>
 							</div>
@@ -115,9 +128,15 @@
 										.map(
 											(ln, idx) => `
 										<tr data-idx="${idx}">
-											<td><select class="pp-select rx-ln-item" data-idx="${idx}">${itemOptions(ln.item_code)}</select></td>
-											<td><input type="number" min="1" step="any" class="pp-input rx-ln-qty" data-idx="${idx}" value="${PP.escape(ln.prescribed_qty)}" /></td>
-											<td><input type="text" class="pp-input rx-ln-ins" data-idx="${idx}" value="${PP.escape(ln.instructions)}" placeholder="Liều dùng, thời điểm uống..." /></td>
+											<td><select class="pp-select rx-ln-item" data-idx="${idx}">${itemOptions(
+												ln.item_code
+											)}</select></td>
+											<td><input type="number" min="1" step="any" class="pp-input rx-ln-qty" data-idx="${idx}" value="${PP.escape(
+												ln.prescribed_qty
+											)}" /></td>
+											<td><input type="text" class="pp-input rx-ln-ins" data-idx="${idx}" value="${PP.escape(
+												ln.instructions
+											)}" placeholder="Liều dùng, thời điểm uống..." /></td>
 											<td style="text-align:center;">
 												${
 													draftLines.length > 1
@@ -147,9 +166,9 @@
 							${tabs
 								.map(
 									(t) =>
-										`<button type="button" class="pp-tab ${currentStatus === t.id ? "active" : ""}" data-st="${t.id}">${PP.escape(
-											t.label
-										)}</button>`
+										`<button type="button" class="pp-tab ${
+											currentStatus === t.id ? "active" : ""
+										}" data-st="${t.id}">${PP.escape(t.label)}</button>`
 								)
 								.join("")}
 						</div>
@@ -175,14 +194,25 @@
 										? rows
 												.map((rx) => {
 													const canVerify =
-														caps.can_verify_rx && ["Draft", "Pending Verification"].includes(rx.status);
+														caps.can_verify_rx &&
+														["Draft", "Pending Verification"].includes(
+															rx.status
+														);
 													const itemsHtml = (rx.items || [])
 														.map(
 															(it) =>
-																`<div><span class="pp-mono">${PP.escape(it.item_code)}</span> × <strong>${PP.fmtNum(
+																`<div><span class="pp-mono">${PP.escape(
+																	it.item_code
+																)}</span> × <strong>${PP.fmtNum(
 																	it.prescribed_qty
-																)}</strong> ${PP.escape(it.uom || "")}${
-																	it.instructions ? ` <span class="pp-help">(${PP.escape(it.instructions)})</span>` : ""
+																)}</strong> ${PP.escape(
+																	it.uom || ""
+																)}${
+																	it.instructions
+																		? ` <span class="pp-help">(${PP.escape(
+																				it.instructions
+																		  )})</span>`
+																		: ""
 																}</div>`
 														)
 														.join("");
@@ -198,18 +228,30 @@
 											<td>
 												${
 													rx.attachment
-														? `<a href="${PP.escape(rx.attachment)}" target="_blank" rel="noopener" class="pp-pill pp-pill-neutral">🔒 Tệp riêng tư</a>`
+														? `<a href="${PP.escape(
+																rx.attachment
+														  )}" target="_blank" rel="noopener" class="pp-pill pp-pill-neutral">🔒 Tệp riêng tư</a>`
 														: `<span class="pp-help">Không đính kèm</span>`
 												}
 											</td>
 											<td>
 												${PP.statusPill(rx.status)}
-												${rx.verified_by ? `<div class="pp-help" style="margin-top:3px;">Bởi: ${PP.escape(rx.verified_by)}</div>` : ""}
+												${
+													rx.verified_by
+														? `<div class="pp-help" style="margin-top:3px;">Bởi: ${PP.escape(
+																rx.verified_by
+														  )}</div>`
+														: ""
+												}
 											</td>
 											<td>
 												${
 													rx.sales_invoice
-														? `<a href="#sales-invoices/${PP.escape(rx.sales_invoice)}" class="pp-mono">${PP.escape(rx.sales_invoice)}</a>`
+														? `<a href="#sales-invoices/${PP.escape(
+																rx.sales_invoice
+														  )}" class="pp-mono">${PP.escape(
+																rx.sales_invoice
+														  )}</a>`
 														: `<span class="pp-help">—</span>`
 												}
 											</td>
@@ -241,7 +283,9 @@
 			container.querySelectorAll(".pp-tab[data-st]").forEach((btn) => {
 				btn.onclick = async () => {
 					currentStatus = btn.getAttribute("data-st") || "";
-					rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", { status: currentStatus });
+					rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
+						status: currentStatus,
+					});
 					render();
 				};
 			});
@@ -252,10 +296,14 @@
 					btn.disabled = true;
 					btn.textContent = "Đang xác minh...";
 					try {
-						await PP.call("pharma_supply_chain.api.portal.verify_prescription", { name: rxName });
+						await PP.call("pharma_supply_chain.api.portal.verify_prescription", {
+							name: rxName,
+						});
 						PP.toast(`Đã xác minh đơn thuốc ${rxName}.`);
 						await PP.refreshBootstrap();
-						rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", { status: currentStatus });
+						rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
+							status: currentStatus,
+						});
 						render();
 					} catch (err) {
 						btn.disabled = false;
@@ -271,7 +319,9 @@
 						draftLines[Number(el.getAttribute("data-idx"))].item_code = el.value;
 					});
 					container.querySelectorAll(".rx-ln-qty").forEach((el) => {
-						draftLines[Number(el.getAttribute("data-idx"))].prescribed_qty = Number(el.value || 1);
+						draftLines[Number(el.getAttribute("data-idx"))].prescribed_qty = Number(
+							el.value || 1
+						);
 					});
 					container.querySelectorAll(".rx-ln-ins").forEach((el) => {
 						draftLines[Number(el.getAttribute("data-idx"))].instructions = el.value;
@@ -283,10 +333,13 @@
 					const file = fileInput.files && fileInput.files[0];
 					if (!file) return;
 					const statusEl = document.getElementById("rx-file-status");
-					statusEl.textContent = "Đang tải tệp lên kho lưu trữ riêng tư (/private/files/)...";
+					statusEl.textContent =
+						"Đang tải tệp lên kho lưu trữ riêng tư (/private/files/)...";
 					try {
 						uploadedAttachment = await PP.uploadPrivateFile(file);
-						statusEl.innerHTML = `🔒 Đã tải lên riêng tư: <code>${PP.escape(uploadedAttachment)}</code>`;
+						statusEl.innerHTML = `🔒 Đã tải lên riêng tư: <code>${PP.escape(
+							uploadedAttachment
+						)}</code>`;
 					} catch (err) {
 						statusEl.textContent = "Lỗi tải tệp: " + err.message;
 						PP.toast(err.message, "error");
@@ -338,16 +391,23 @@
 							attachment: uploadedAttachment || null,
 							items: draftLines.filter((l) => l.item_code),
 						};
-						const res = await PP.call("pharma_supply_chain.api.portal.create_prescription", { payload });
+						const res = await PP.call(
+							"pharma_supply_chain.api.portal.create_prescription",
+							{ payload }
+						);
 						PP.toast(`Đã tạo đơn thuốc ${res.name} (${res.status}).`);
 						showCreate = false;
 						uploadedAttachment = "";
 						await PP.refreshBootstrap();
-						rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", { status: currentStatus });
+						rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
+							status: currentStatus,
+						});
 						render();
 					} catch (err) {
 						saveBtn.disabled = false;
-						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
 					}
 				};
 			}
@@ -367,7 +427,9 @@
 		let scans = scansList || [];
 		let activeName = param || (scans[0] && scans[0].name) || "";
 		let activeDoc = activeName
-			? await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: activeName }).catch(() => null)
+			? await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", {
+					name: activeName,
+			  }).catch(() => null)
 			: null;
 
 		function openNewScanModal() {
@@ -387,7 +449,12 @@
 							<select id="scan-new-customer" class="pp-select">
 								<option value="">-- Mặc định khách lẻ --</option>
 								${customers
-									.map((c) => `<option value="${PP.escape(c.name)}">${PP.escape(c.customer_name || c.name)}</option>`)
+									.map(
+										(c) =>
+											`<option value="${PP.escape(c.name)}">${PP.escape(
+												c.customer_name || c.name
+											)}</option>`
+									)
 									.join("")}
 							</select>
 						</div>
@@ -411,7 +478,9 @@
 						hint.textContent = "Đang tải ảnh đơn thuốc riêng tư...";
 						try {
 							modalFileUrl = await PP.uploadPrivateFile(f);
-							hint.innerHTML = `🔒 Đã tải ảnh riêng tư: <code>${PP.escape(modalFileUrl)}</code>`;
+							hint.innerHTML = `🔒 Đã tải ảnh riêng tư: <code>${PP.escape(
+								modalFileUrl
+							)}</code>`;
 						} catch (err) {
 							hint.textContent = "Lỗi tải ảnh: " + err.message;
 						}
@@ -422,20 +491,33 @@
 						btn.disabled = true;
 						document.getElementById("scan-new-err").innerHTML = "";
 						try {
-							const created = await PP.call("pharma_supply_chain.api.portal.create_prescription_scan", {
-								patient_name: document.getElementById("scan-new-patient").value.trim(),
-								customer: document.getElementById("scan-new-customer").value,
-								prescription_image: modalFileUrl,
-							});
+							const created = await PP.call(
+								"pharma_supply_chain.api.portal.create_prescription_scan",
+								{
+									patient_name: document
+										.getElementById("scan-new-patient")
+										.value.trim(),
+									customer: document.getElementById("scan-new-customer").value,
+									prescription_image: modalFileUrl,
+								}
+							);
 							PP.closeModal();
-							PP.toast(`Đã tạo phiên quét ${created.name}. Nhấn "Quét đơn AI" để phân tích.`);
-							scans = await PP.call("pharma_supply_chain.api.portal.list_prescription_scans");
+							PP.toast(
+								`Đã tạo phiên quét ${created.name}. Nhấn "Quét đơn AI" để phân tích.`
+							);
+							scans = await PP.call(
+								"pharma_supply_chain.api.portal.list_prescription_scans"
+							);
 							activeName = created.name;
 							activeDoc = created;
 							render();
 						} catch (err) {
 							btn.disabled = false;
-							document.getElementById("scan-new-err").innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+							document.getElementById(
+								"scan-new-err"
+							).innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
 						}
 					};
 				},
@@ -463,9 +545,11 @@
 				catalogItems
 					.map(
 						(it) =>
-							`<option value="${PP.escape(it.item_code)}" ${it.item_code === selected ? "selected" : ""}>${PP.escape(
-								it.item_code
-							)} — ${PP.escape(it.item_name)}${it.pharma_is_prescription_drug ? " [ETC]" : ""}</option>`
+							`<option value="${PP.escape(it.item_code)}" ${
+								it.item_code === selected ? "selected" : ""
+							}>${PP.escape(it.item_code)} — ${PP.escape(it.item_name)}${
+								it.pharma_is_prescription_drug ? " [ETC]" : ""
+							}</option>`
 					)
 					.join("");
 
@@ -493,8 +577,12 @@
 									? scans
 											.map(
 												(s) => `
-									<div class="scan-hist-item" data-name="${PP.escape(s.name)}" style="padding:11px 14px;border-bottom:1px solid var(--pp-border);cursor:pointer;background:${
-													s.name === activeName ? "var(--pp-primary-container)" : "transparent"
+									<div class="scan-hist-item" data-name="${PP.escape(
+										s.name
+									)}" style="padding:11px 14px;border-bottom:1px solid var(--pp-border);cursor:pointer;background:${
+													s.name === activeName
+														? "var(--pp-primary-container)"
+														: "transparent"
 												};">
 										<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
 											<span class="pp-mono" style="font-weight:700;">${PP.escape(s.name)}</span>
@@ -525,7 +613,9 @@
 									${
 										activeDoc.ai_mode
 											? `<span class="pp-pill ${
-													String(activeDoc.ai_mode).includes("Gemini") ? "pp-pill-teal" : "pp-pill-neutral"
+													String(activeDoc.ai_mode).includes("Gemini")
+														? "pp-pill-teal"
+														: "pp-pill-neutral"
 											  }">AI: ${PP.escape(activeDoc.ai_mode)}</span>`
 											: ""
 									}
@@ -546,8 +636,12 @@
 												.map(
 													(c) =>
 														`<option value="${PP.escape(c.name)}" ${
-															c.name === activeDoc.customer ? "selected" : ""
-														}>${PP.escape(c.customer_name || c.name)}</option>`
+															c.name === activeDoc.customer
+																? "selected"
+																: ""
+														}>${PP.escape(
+															c.customer_name || c.name
+														)}</option>`
 												)
 												.join("")}
 										</select>
@@ -558,7 +652,9 @@
 											<input type="file" id="scan-replace-img" accept="image/*" class="pp-input" />
 											${
 												activeDoc.prescription_image
-													? `<a href="${PP.escape(activeDoc.prescription_image)}" target="_blank" rel="noopener" class="pp-pill pp-pill-neutral">🔒 Xem ảnh</a>`
+													? `<a href="${PP.escape(
+															activeDoc.prescription_image
+													  )}" target="_blank" rel="noopener" class="pp-pill pp-pill-neutral">🔒 Xem ảnh</a>`
 													: ""
 											}
 										</div>
@@ -576,7 +672,9 @@
 										? `
 								<div class="pp-field" style="margin-bottom:16px;">
 									<label class="pp-label">Văn bản trích xuất từ đơn thuốc (OCR)</label>
-									<textarea class="pp-textarea pp-mono" readonly style="min-height:70px;">${PP.escape(activeDoc.raw_ocr_text)}</textarea>
+									<textarea class="pp-textarea pp-mono" readonly style="min-height:70px;">${PP.escape(
+										activeDoc.raw_ocr_text
+									)}</textarea>
 								</div>`
 										: ""
 								}
@@ -604,20 +702,34 @@
 															.map(
 																(row) => `
 												<tr class="scan-item-row">
-													<td><input type="text" class="pp-input scan-in-drug" value="${PP.escape(row.extracted_drug_name || "")}" /></td>
+													<td><input type="text" class="pp-input scan-in-drug" value="${PP.escape(
+														row.extracted_drug_name || ""
+													)}" /></td>
 													<td><select class="pp-select scan-in-match">${itemSelectHtml(row.matched_item)}</select></td>
-													<td><input type="number" min="1" step="any" class="pp-input scan-in-qty" value="${PP.escape(row.qty || 1)}" /></td>
-													<td><input type="text" class="pp-input scan-in-dose" value="${PP.escape(row.dosage_instruction || "")}" /></td>
+													<td><input type="number" min="1" step="any" class="pp-input scan-in-qty" value="${PP.escape(
+														row.qty || 1
+													)}" /></td>
+													<td><input type="text" class="pp-input scan-in-dose" value="${PP.escape(
+														row.dosage_instruction || ""
+													)}" /></td>
 													<td>
 														${
 															row.suggested_batch
-																? `<div><a href="#batches/${PP.escape(row.suggested_batch)}" class="pp-mono"><strong>${PP.escape(
+																? `<div><a href="#batches/${PP.escape(
+																		row.suggested_batch
+																  )}" class="pp-mono"><strong>${PP.escape(
 																		row.suggested_batch
 																  )}</strong></a></div>
 																   <div class="pp-help">HSD: ${PP.fmtDate(row.batch_expiry)} • Tồn: <strong>${PP.fmtNum(
 																		row.available_qty
-																  )}</strong> ${PP.escape(row.uom || "")}</div>`
-																: `<span class="pp-help">Tồn khả dụng: ${PP.fmtNum(row.available_qty || 0)} ${PP.escape(row.uom || "")}</span>`
+																  )}</strong> ${PP.escape(
+																		row.uom || ""
+																  )}</div>`
+																: `<span class="pp-help">Tồn khả dụng: ${PP.fmtNum(
+																		row.available_qty || 0
+																  )} ${PP.escape(
+																		row.uom || ""
+																  )}</span>`
 														}
 													</td>
 													<td>
@@ -638,12 +750,16 @@
 
 								<div style="background:var(--pp-bg);border:1px solid var(--pp-border);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
 									<label class="pp-check-row">
-										<input type="checkbox" id="scan-chk-verified" ${activeDoc.verified_by_pharmacist ? "checked" : ""} />
+										<input type="checkbox" id="scan-chk-verified" ${
+											activeDoc.verified_by_pharmacist ? "checked" : ""
+										} />
 										<span><strong>Xác nhận chuyên môn của Dược sĩ:</strong> Tôi đã đối chiếu kết quả AI với đơn thuốc gốc, kiểm tra cảnh báo tương tác và đồng ý cho phép tạo chứng từ.</span>
 									</label>
 									${
 										activeDoc.verified_by
-											? `<div class="pp-help">Đã xác nhận bởi <strong>${PP.escape(activeDoc.verified_by)}</strong> lúc ${PP.fmtDateTime(
+											? `<div class="pp-help">Đã xác nhận bởi <strong>${PP.escape(
+													activeDoc.verified_by
+											  )}</strong> lúc ${PP.fmtDateTime(
 													activeDoc.verified_on
 											  )}</div>`
 											: ""
@@ -652,12 +768,16 @@
 										<div style="display:flex;gap:8px;flex-wrap:wrap;">
 											${
 												activeDoc.prescription
-													? `<a href="#prescriptions" class="pp-pill pp-pill-verified">Đơn thuốc: ${PP.escape(activeDoc.prescription)}</a>`
+													? `<a href="#prescriptions" class="pp-pill pp-pill-verified">Đơn thuốc: ${PP.escape(
+															activeDoc.prescription
+													  )}</a>`
 													: ""
 											}
 											${
 												activeDoc.sales_invoice
-													? `<a href="#sales-invoices/${PP.escape(activeDoc.sales_invoice)}" class="pp-pill pp-pill-released">Hóa đơn: ${PP.escape(
+													? `<a href="#sales-invoices/${PP.escape(
+															activeDoc.sales_invoice
+													  )}" class="pp-pill pp-pill-released">Hóa đơn: ${PP.escape(
 															activeDoc.sales_invoice
 													  )}</a>`
 													: ""
@@ -665,8 +785,12 @@
 										</div>
 										<div style="display:flex;gap:8px;flex-wrap:wrap;">
 											<button type="button" class="pp-btn" id="scan-save-btn">💾 Lưu chỉnh sửa &amp; Xác minh</button>
-											<button type="button" class="pp-btn" id="scan-create-rx" ${(activeDoc.items || []).length ? "" : "disabled"}>✚ Tạo Đơn thuốc</button>
-											<button type="button" class="pp-btn pp-btn-primary" id="scan-create-sinv" ${(activeDoc.items || []).length ? "" : "disabled"}>▤ Tạo Hóa đơn bán →</button>
+											<button type="button" class="pp-btn" id="scan-create-rx" ${
+												(activeDoc.items || []).length ? "" : "disabled"
+											}>✚ Tạo Đơn thuốc</button>
+											<button type="button" class="pp-btn pp-btn-primary" id="scan-create-sinv" ${
+												(activeDoc.items || []).length ? "" : "disabled"
+											}>▤ Tạo Hóa đơn bán →</button>
 										</div>
 									</div>
 								</div>
@@ -682,7 +806,10 @@
 			container.querySelectorAll(".scan-hist-item").forEach((el) => {
 				el.onclick = async () => {
 					activeName = el.getAttribute("data-name");
-					activeDoc = await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: activeName });
+					activeDoc = await PP.call(
+						"pharma_supply_chain.api.portal.get_prescription_scan",
+						{ name: activeName }
+					);
 					render();
 				};
 			});
@@ -697,14 +824,19 @@
 				msgBox.innerHTML = `<div class="pp-alert pp-alert-info">Đang tải ảnh đơn thuốc riêng tư...</div>`;
 				try {
 					const url = await PP.uploadPrivateFile(f, "Prescription Scan", activeDoc.name);
-					activeDoc = await PP.call("pharma_supply_chain.api.portal.update_prescription_scan", {
-						name: activeDoc.name,
-						prescription_image: url,
-					});
+					activeDoc = await PP.call(
+						"pharma_supply_chain.api.portal.update_prescription_scan",
+						{
+							name: activeDoc.name,
+							prescription_image: url,
+						}
+					);
 					PP.toast("Đã cập nhật ảnh đơn thuốc riêng tư.");
 					render();
 				} catch (err) {
-					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
 				}
 			};
 
@@ -714,15 +846,27 @@
 				btn.textContent = "Đang phân tích AI...";
 				msgBox.innerHTML = `<div class="pp-alert pp-alert-info">AI đang đọc đơn thuốc, đối chiếu danh mục hoạt chất và tìm lô FEFO khả dụng...</div>`;
 				try {
-					const res = await PP.call("pharma_supply_chain.api.prescription_ai.scan_prescription", { docname: activeDoc.name });
-					PP.toast(`Quét AI hoàn tất (${res.ai_mode}): nhận diện ${res.items_count} thuốc.`);
-					scans = await PP.call("pharma_supply_chain.api.portal.list_prescription_scans");
-					activeDoc = await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: activeDoc.name });
+					const res = await PP.call(
+						"pharma_supply_chain.api.prescription_ai.scan_prescription",
+						{ docname: activeDoc.name }
+					);
+					PP.toast(
+						`Quét AI hoàn tất (${res.ai_mode}): nhận diện ${res.items_count} thuốc.`
+					);
+					scans = await PP.call(
+						"pharma_supply_chain.api.portal.list_prescription_scans"
+					);
+					activeDoc = await PP.call(
+						"pharma_supply_chain.api.portal.get_prescription_scan",
+						{ name: activeDoc.name }
+					);
 					render();
 				} catch (err) {
 					btn.disabled = false;
 					btn.textContent = "⌖ Quét đơn AI ngay";
-					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
 				}
 			};
 
@@ -730,12 +874,15 @@
 				const editedItems = collectEditedItemsFromDom();
 				const isVerified = document.getElementById("scan-chk-verified").checked ? 1 : 0;
 				const cust = document.getElementById("scan-customer").value;
-				activeDoc = await PP.call("pharma_supply_chain.api.portal.update_prescription_scan", {
-					name: activeDoc.name,
-					customer: cust,
-					verified_by_pharmacist: isVerified,
-					items: editedItems.length ? editedItems : undefined,
-				});
+				activeDoc = await PP.call(
+					"pharma_supply_chain.api.portal.update_prescription_scan",
+					{
+						name: activeDoc.name,
+						customer: cust,
+						verified_by_pharmacist: isVerified,
+						items: editedItems.length ? editedItems : undefined,
+					}
+				);
 				scans = await PP.call("pharma_supply_chain.api.portal.list_prescription_scans");
 			}
 
@@ -749,7 +896,9 @@
 					render();
 				} catch (err) {
 					btn.disabled = false;
-					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
 				}
 			};
 
@@ -758,19 +907,30 @@
 				btn.disabled = true;
 				msgBox.innerHTML = "";
 				try {
-					if (document.getElementById("scan-chk-verified").checked && !activeDoc.verified_by_pharmacist) {
+					if (
+						document.getElementById("scan-chk-verified").checked &&
+						!activeDoc.verified_by_pharmacist
+					) {
 						await saveCurrentEdits();
 					}
-					const res = await PP.call("pharma_supply_chain.api.prescription_ai.create_prescription_from_scan", {
-						docname: activeDoc.name,
-					});
+					const res = await PP.call(
+						"pharma_supply_chain.api.prescription_ai.create_prescription_from_scan",
+						{
+							docname: activeDoc.name,
+						}
+					);
 					PP.toast(`Đã tạo chứng từ Đơn thuốc ${res.prescription}.`);
 					await PP.refreshBootstrap();
-					activeDoc = await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: activeDoc.name });
+					activeDoc = await PP.call(
+						"pharma_supply_chain.api.portal.get_prescription_scan",
+						{ name: activeDoc.name }
+					);
 					render();
 				} catch (err) {
 					btn.disabled = false;
-					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
 				}
 			};
 
@@ -779,18 +939,26 @@
 				btn.disabled = true;
 				msgBox.innerHTML = "";
 				try {
-					if (document.getElementById("scan-chk-verified").checked && !activeDoc.verified_by_pharmacist) {
+					if (
+						document.getElementById("scan-chk-verified").checked &&
+						!activeDoc.verified_by_pharmacist
+					) {
 						await saveCurrentEdits();
 					}
-					const res = await PP.call("pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan", {
-						docname: activeDoc.name,
-					});
+					const res = await PP.call(
+						"pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan",
+						{
+							docname: activeDoc.name,
+						}
+					);
 					PP.toast(`Đã tạo Hóa đơn bán nháp ${res.sales_invoice} kèm lô FEFO!`);
 					await PP.refreshBootstrap();
 					PP.navigate("sales-invoices", res.sales_invoice);
 				} catch (err) {
 					btn.disabled = false;
-					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+					msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
 				}
 			};
 		}

@@ -11,13 +11,16 @@
 		let returnFilter = "";
 		let showCreate = false;
 
-		const [initialInvoices, parties, catalogItems, allBatches, allPrescriptions] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_sales_invoices", { is_return: returnFilter }),
-			PP.ensureParties(),
-			PP.call("pharma_supply_chain.api.portal.list_items"),
-			PP.call("pharma_supply_chain.api.portal.list_batches"),
-			PP.call("pharma_supply_chain.api.portal.list_prescriptions").catch(() => []),
-		]);
+		const [initialInvoices, parties, catalogItems, allBatches, allPrescriptions] =
+			await Promise.all([
+				PP.call("pharma_supply_chain.api.portal.list_sales_invoices", {
+					is_return: returnFilter,
+				}),
+				PP.ensureParties(),
+				PP.call("pharma_supply_chain.api.portal.list_items"),
+				PP.call("pharma_supply_chain.api.portal.list_batches"),
+				PP.call("pharma_supply_chain.api.portal.list_prescriptions").catch(() => []),
+			]);
 
 		let invoices = initialInvoices || [];
 		const itemMap = {};
@@ -25,7 +28,8 @@
 			itemMap[it.item_code] = it;
 		});
 
-		const firstOtc = catalogItems.find((i) => !i.pharma_is_prescription_drug) || catalogItems[0] || {};
+		const firstOtc =
+			catalogItems.find((i) => !i.pharma_is_prescription_drug) || catalogItems[0] || {};
 		let formHeader = {
 			customer: ((parties && parties.customers && parties.customers[0]) || {}).name || "",
 			warehouse: settings.sales_warehouse || "",
@@ -59,10 +63,12 @@
 							${warehouses
 								.map(
 									(w) =>
-										`<option value="${PP.escape(w.name)}" ${w.name === defaultRetWh ? "selected" : ""}>${PP.escape(
-											w.name
-										)} — [${PP.escape(w.role_tag)}] ${
-											w.pharma_is_restricted_for_sale ? "(Kho hạn chế bán - Hợp lệ nhận hàng trả)" : "(Kho thương mại)"
+										`<option value="${PP.escape(w.name)}" ${
+											w.name === defaultRetWh ? "selected" : ""
+										}>${PP.escape(w.name)} — [${PP.escape(w.role_tag)}] ${
+											w.pharma_is_restricted_for_sale
+												? "(Kho hạn chế bán - Hợp lệ nhận hàng trả)"
+												: "(Kho thương mại)"
 										}</option>`
 								)
 								.join("")}
@@ -90,7 +96,9 @@
 										<td class="pp-mono">${PP.escape((it.resolved_batches || []).join(", ") || "—")}</td>
 										<td class="pp-num">${PP.fmtNum(it.qty)} ${PP.escape(it.uom || "")}</td>
 										<td>
-											<input type="number" min="1" max="${Math.abs(Number(it.qty || 1))}" step="any" class="pp-input ret-qty-in" data-code="${PP.escape(
+											<input type="number" min="1" max="${Math.abs(
+												Number(it.qty || 1)
+											)}" step="any" class="pp-input ret-qty-in" data-code="${PP.escape(
 											it.item_code
 										)}" value="${Math.abs(Number(it.qty || 1))}" />
 										</td>
@@ -116,19 +124,27 @@
 							qtyMap[el.getAttribute("data-code")] = Number(el.value || 0);
 						});
 						try {
-							const res = await PP.call("pharma_supply_chain.api.portal.create_sales_return", {
-								source_invoice: inv.name,
-								warehouse: document.getElementById("ret-wh-select").value,
-								return_qty_map: qtyMap,
-							});
+							const res = await PP.call(
+								"pharma_supply_chain.api.portal.create_sales_return",
+								{
+									source_invoice: inv.name,
+									warehouse: document.getElementById("ret-wh-select").value,
+									return_qty_map: qtyMap,
+								}
+							);
 							PP.closeModal();
 							PP.toast(`Đã lập phiếu trả hàng ${res.name} về ${res.warehouse}.`);
 							await PP.refreshBootstrap();
-							invoices = await PP.call("pharma_supply_chain.api.portal.list_sales_invoices", { is_return: returnFilter });
+							invoices = await PP.call(
+								"pharma_supply_chain.api.portal.list_sales_invoices",
+								{ is_return: returnFilter }
+							);
 							render();
 						} catch (err) {
 							btn.disabled = false;
-							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
 						}
 					};
 				},
@@ -146,9 +162,11 @@
 					matching
 						.map(
 							(b) =>
-								`<option value="${PP.escape(b.name)}" ${b.name === selectedBatch ? "selected" : ""}>${PP.escape(
-									b.name
-								)} [${PP.escape(b.pharma_quality_status)}] — HSD: ${PP.fmtDate(b.expiry_date)} (Tồn bán: ${PP.fmtNum(
+								`<option value="${PP.escape(b.name)}" ${
+									b.name === selectedBatch ? "selected" : ""
+								}>${PP.escape(b.name)} [${PP.escape(
+									b.pharma_quality_status
+								)}] — HSD: ${PP.fmtDate(b.expiry_date)} (Tồn bán: ${PP.fmtNum(
 									b.sales_qty
 								)})</option>`
 						)
@@ -165,7 +183,9 @@
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('pos')">⊞ Mở Quầy POS</button>
-						<button class="pp-btn pp-btn-primary" id="sinv-toggle-new">${showCreate ? "Đóng biểu mẫu" : "+ Lập Hóa đơn bán mới"}</button>
+						<button class="pp-btn pp-btn-primary" id="sinv-toggle-new">${
+							showCreate ? "Đóng biểu mẫu" : "+ Lập Hóa đơn bán mới"
+						}</button>
 					</div>
 				</div>
 
@@ -187,7 +207,9 @@
 										.map(
 											(c) =>
 												`<option value="${PP.escape(c.name)}" ${
-													c.name === formHeader.customer ? "selected" : ""
+													c.name === formHeader.customer
+														? "selected"
+														: ""
 												}>${PP.escape(c.customer_name || c.name)}</option>`
 										)
 										.join("")}
@@ -200,9 +222,13 @@
 										.map(
 											(w) =>
 												`<option value="${PP.escape(w.name)}" ${
-													w.name === formHeader.warehouse ? "selected" : ""
+													w.name === formHeader.warehouse
+														? "selected"
+														: ""
 												}>${PP.escape(w.name)} ${
-													w.pharma_is_restricted_for_sale ? "(Cấm xuất bán)" : "(Kho thương mại)"
+													w.pharma_is_restricted_for_sale
+														? "(Cấm xuất bán)"
+														: "(Kho thương mại)"
 												}</option>`
 										)
 										.join("")}
@@ -216,8 +242,12 @@
 										.map(
 											(rx) =>
 												`<option value="${PP.escape(rx.name)}" ${
-													rx.name === formHeader.pharma_prescription ? "selected" : ""
-												}>${PP.escape(rx.name)} — ${PP.escape(rx.patient_name)} [${PP.escape(rx.status)}]</option>`
+													rx.name === formHeader.pharma_prescription
+														? "selected"
+														: ""
+												}>${PP.escape(rx.name)} — ${PP.escape(
+													rx.patient_name
+												)} [${PP.escape(rx.status)}]</option>`
 										)
 										.join("")}
 								</select>
@@ -251,23 +281,37 @@
 													${catalogItems
 														.map(
 															(it) =>
-																`<option value="${PP.escape(it.item_code)}" ${
-																	it.item_code === ln.item_code ? "selected" : ""
-																}>${PP.escape(it.item_code)} — ${PP.escape(it.item_name)}${
-																	it.pharma_is_prescription_drug ? " [ETC]" : ""
+																`<option value="${PP.escape(
+																	it.item_code
+																)}" ${
+																	it.item_code === ln.item_code
+																		? "selected"
+																		: ""
+																}>${PP.escape(
+																	it.item_code
+																)} — ${PP.escape(it.item_name)}${
+																	it.pharma_is_prescription_drug
+																		? " [ETC]"
+																		: ""
 																}</option>`
 														)
 														.join("")}
 												</select>
 											</td>
-											<td><input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(ln.qty)}" /></td>
-											<td><input type="number" min="0" step="any" class="pp-input sinv-ln-rate" data-idx="${idx}" value="${PP.escape(ln.rate)}" /></td>
+											<td><input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(
+												ln.qty
+											)}" /></td>
+											<td><input type="number" min="0" step="any" class="pp-input sinv-ln-rate" data-idx="${idx}" value="${PP.escape(
+												ln.rate
+											)}" /></td>
 											<td>
 												<select class="pp-select sinv-ln-batch" data-idx="${idx}">
 													${batchOptionsForItem(ln.item_code, ln.batch_no)}
 												</select>
 											</td>
-											<td><input type="text" class="pp-input sinv-ln-serial" data-idx="${idx}" value="${PP.escape(ln.serial_no)}" placeholder="VD: OMRON-001" /></td>
+											<td><input type="text" class="pp-input sinv-ln-serial" data-idx="${idx}" value="${PP.escape(
+												ln.serial_no
+											)}" placeholder="VD: OMRON-001" /></td>
 											<td style="text-align:center;">
 												${
 													formLines.length > 1
@@ -300,9 +344,15 @@
 				<div class="pp-panel">
 					<div class="pp-filter-bar" style="justify-content:space-between;">
 						<div class="pp-tabs">
-							<button type="button" class="pp-tab ${returnFilter === "" ? "active" : ""}" data-rf="">Tất cả hóa đơn</button>
-							<button type="button" class="pp-tab ${returnFilter === "0" ? "active" : ""}" data-rf="0">Hóa đơn bán</button>
-							<button type="button" class="pp-tab ${returnFilter === "1" ? "active" : ""}" data-rf="1">Hóa đơn trả hàng (Return)</button>
+							<button type="button" class="pp-tab ${
+								returnFilter === "" ? "active" : ""
+							}" data-rf="">Tất cả hóa đơn</button>
+							<button type="button" class="pp-tab ${
+								returnFilter === "0" ? "active" : ""
+							}" data-rf="0">Hóa đơn bán</button>
+							<button type="button" class="pp-tab ${
+								returnFilter === "1" ? "active" : ""
+							}" data-rf="1">Hóa đơn trả hàng (Return)</button>
 						</div>
 						<span class="pp-help">Hiển thị <strong>${invoices.length}</strong> chứng từ gần nhất</span>
 					</div>
@@ -325,17 +375,32 @@
 									invoices.length
 										? invoices
 												.map((inv) => {
-													const isHighlighted = param && inv.name === param;
+													const isHighlighted =
+														param && inv.name === param;
 													const itemsSummary = (inv.items || [])
 														.map((it) => {
-															const batchesTxt = (it.resolved_batches || []).length
-																? ` • Lô: <span class="pp-mono">${PP.escape(it.resolved_batches.join(", "))}</span>`
+															const batchesTxt = (
+																it.resolved_batches || []
+															).length
+																? ` • Lô: <span class="pp-mono">${PP.escape(
+																		it.resolved_batches.join(
+																			", "
+																		)
+																  )}</span>`
 																: it.serial_no
-																? ` • Serial: <span class="pp-mono">${PP.escape(it.serial_no)}</span>`
+																? ` • Serial: <span class="pp-mono">${PP.escape(
+																		it.serial_no
+																  )}</span>`
 																: "";
-															return `<div><strong>${PP.escape(it.item_code)}</strong> × ${PP.fmtNum(it.qty)} ${PP.escape(
+															return `<div><strong>${PP.escape(
+																it.item_code
+															)}</strong> × ${PP.fmtNum(
+																it.qty
+															)} ${PP.escape(
 																it.uom || ""
-															)}${batchesTxt} <span class="pp-help">(${PP.escape(it.warehouse || "")})</span></div>`;
+															)}${batchesTxt} <span class="pp-help">(${PP.escape(
+																it.warehouse || ""
+															)})</span></div>`;
 														})
 														.join("");
 													return `
@@ -346,7 +411,9 @@
 													${inv.is_pos ? `<span class="pp-pill pp-pill-teal">POS</span>` : ""}
 													${
 														inv.is_return
-															? `<span class="pp-pill pp-pill-hold">Trả cho ${PP.escape(inv.return_against || "")}</span>`
+															? `<span class="pp-pill pp-pill-hold">Trả cho ${PP.escape(
+																	inv.return_against || ""
+															  )}</span>`
 															: ""
 													}
 												</div>
@@ -357,7 +424,9 @@
 											<td>
 												${
 													inv.pharma_prescription
-														? `<a href="#prescriptions" class="pp-mono">${PP.escape(inv.pharma_prescription)}</a>`
+														? `<a href="#prescriptions" class="pp-mono">${PP.escape(
+																inv.pharma_prescription
+														  )}</a>`
 														: `<span class="pp-help">—</span>`
 												}
 											</td>
@@ -369,7 +438,9 @@
 														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm sinv-submit-row" data-name="${PP.escape(
 																inv.name
 														  )}">✓ Gửi &amp; Xuất kho</button>`
-														: inv.docstatus === 1 && !inv.is_return && caps.can_return
+														: inv.docstatus === 1 &&
+														  !inv.is_return &&
+														  caps.can_return
 														? `<button type="button" class="pp-btn pp-btn-sm sinv-return-row" data-name="${PP.escape(
 																inv.name
 														  )}">↩ Trả hàng</button>`
@@ -395,7 +466,10 @@
 			container.querySelectorAll(".pp-tab[data-rf]").forEach((tab) => {
 				tab.onclick = async () => {
 					returnFilter = tab.getAttribute("data-rf");
-					invoices = await PP.call("pharma_supply_chain.api.portal.list_sales_invoices", { is_return: returnFilter });
+					invoices = await PP.call(
+						"pharma_supply_chain.api.portal.list_sales_invoices",
+						{ is_return: returnFilter }
+					);
 					render();
 				};
 			});
@@ -406,10 +480,15 @@
 					btn.disabled = true;
 					btn.textContent = "Đang gửi...";
 					try {
-						await PP.call("pharma_supply_chain.api.portal.submit_sales_invoice", { name });
+						await PP.call("pharma_supply_chain.api.portal.submit_sales_invoice", {
+							name,
+						});
 						PP.toast(`Đã xác nhận (Submit) và trừ tồn kho hóa đơn ${name}.`);
 						await PP.refreshBootstrap();
-						invoices = await PP.call("pharma_supply_chain.api.portal.list_sales_invoices", { is_return: returnFilter });
+						invoices = await PP.call(
+							"pharma_supply_chain.api.portal.list_sales_invoices",
+							{ is_return: returnFilter }
+						);
 						render();
 					} catch (err) {
 						btn.disabled = false;
@@ -439,7 +518,9 @@
 						formLines[Number(el.getAttribute("data-idx"))].qty = Number(el.value || 1);
 					});
 					container.querySelectorAll(".sinv-ln-rate").forEach((el) => {
-						formLines[Number(el.getAttribute("data-idx"))].rate = Number(el.value || 0);
+						formLines[Number(el.getAttribute("data-idx"))].rate = Number(
+							el.value || 0
+						);
 					});
 					container.querySelectorAll(".sinv-ln-batch").forEach((el) => {
 						formLines[Number(el.getAttribute("data-idx"))].batch_no = el.value;
@@ -462,7 +543,13 @@
 
 				document.getElementById("sinv-add-line").onclick = () => {
 					syncFormState();
-					formLines.push({ item_code: "", qty: 1, rate: 0, batch_no: "", serial_no: "" });
+					formLines.push({
+						item_code: "",
+						qty: 1,
+						rate: 0,
+						batch_no: "",
+						serial_no: "",
+					});
 					render();
 				};
 
@@ -486,20 +573,28 @@
 					errBox.innerHTML = "";
 					btn.disabled = true;
 					try {
-						const res = await PP.call("pharma_supply_chain.api.portal.create_sales_invoice", {
-							payload: {
-								customer: formHeader.customer,
-								warehouse: formHeader.warehouse,
-								pharma_prescription: formHeader.pharma_prescription,
-								submit: formHeader.submit ? 1 : 0,
-								update_stock: 1,
-								items: formLines.filter((l) => l.item_code),
-							},
-						});
-						PP.toast(`Đã lập Hóa đơn bán ${res.name} (${PP.fmtMoney(res.grand_total)}).`);
+						const res = await PP.call(
+							"pharma_supply_chain.api.portal.create_sales_invoice",
+							{
+								payload: {
+									customer: formHeader.customer,
+									warehouse: formHeader.warehouse,
+									pharma_prescription: formHeader.pharma_prescription,
+									submit: formHeader.submit ? 1 : 0,
+									update_stock: 1,
+									items: formLines.filter((l) => l.item_code),
+								},
+							}
+						);
+						PP.toast(
+							`Đã lập Hóa đơn bán ${res.name} (${PP.fmtMoney(res.grand_total)}).`
+						);
 						showCreate = false;
 						await PP.refreshBootstrap();
-						invoices = await PP.call("pharma_supply_chain.api.portal.list_sales_invoices", { is_return: returnFilter });
+						invoices = await PP.call(
+							"pharma_supply_chain.api.portal.list_sales_invoices",
+							{ is_return: returnFilter }
+						);
 						render();
 					} catch (err) {
 						btn.disabled = false;
@@ -521,9 +616,13 @@
 		let searchKw = "";
 		let cart = [];
 		let selectedCustomer =
-			((posData.customers || []).find((c) => (c.customer_name || "").toLowerCase().includes("lẻ")) ||
+			(
+				(posData.customers || []).find((c) =>
+					(c.customer_name || "").toLowerCase().includes("lẻ")
+				) ||
 				(posData.customers || [])[0] ||
-				{}).name || "";
+				{}
+			).name || "";
 		let selectedPrescription = "";
 		let paymentMode = "Cash";
 		let posErrorMsg = "";
@@ -553,11 +652,17 @@
 				large: true,
 				bodyHtml: `
 					<div class="pp-alert pp-alert-success">
-						Hóa đơn bán lẻ <strong>${PP.escape(receipt.name)}</strong> đã được Submit, ghi sổ cái kế toán và trừ tồn kho tự động theo chuẩn <strong>FEFO</strong>.
+						Hóa đơn bán lẻ <strong>${PP.escape(
+							receipt.name
+						)}</strong> đã được Submit, ghi sổ cái kế toán và trừ tồn kho tự động theo chuẩn <strong>FEFO</strong>.
 					</div>
 					<div style="display:flex;justify-content:space-between;margin-bottom:12px;font-size:13.5px;">
-						<span>Phương thức: <strong>${receipt.mode_of_payment === "Cash" ? "Tiền mặt (Cash)" : "Chuyển khoản"}</strong></span>
-						<span>Tổng thanh toán: <strong style="color:var(--pp-primary);font-size:16px;">${PP.fmtMoney(receipt.grand_total)}</strong></span>
+						<span>Phương thức: <strong>${
+							receipt.mode_of_payment === "Cash" ? "Tiền mặt (Cash)" : "Chuyển khoản"
+						}</strong></span>
+						<span>Tổng thanh toán: <strong style="color:var(--pp-primary);font-size:16px;">${PP.fmtMoney(
+							receipt.grand_total
+						)}</strong></span>
 					</div>
 					<div class="pp-table-wrap" style="border:1px solid var(--pp-border);border-radius:6px;">
 						<table class="pp-table">
@@ -582,9 +687,13 @@
 										<td class="pp-mono">
 											${
 												(d.batches || []).length
-													? `<span class="pp-pill pp-pill-released">Lô: ${PP.escape(d.batches.join(", "))}</span>`
+													? `<span class="pp-pill pp-pill-released">Lô: ${PP.escape(
+															d.batches.join(", ")
+													  )}</span>`
 													: d.serial_no
-													? `<span class="pp-pill pp-pill-info">Serial: ${PP.escape(d.serial_no)}</span>`
+													? `<span class="pp-pill pp-pill-info">Serial: ${PP.escape(
+															d.serial_no
+													  )}</span>`
 													: `<span class="pp-help">Không quản lý lô</span>`
 											}
 										</td>
@@ -642,10 +751,18 @@
 					<div class="pp-panel" style="margin-bottom:0;">
 						<div class="pp-filter-bar" style="justify-content:space-between;">
 							<div class="pp-tabs">
-								<button type="button" class="pp-tab ${categoryFilter === "ALL" ? "active" : ""}" data-cat="ALL">Tất cả</button>
-								<button type="button" class="pp-tab ${categoryFilter === "OTC" ? "active" : ""}" data-cat="OTC">Thuốc OTC</button>
-								<button type="button" class="pp-tab ${categoryFilter === "ETC" ? "active" : ""}" data-cat="ETC">Thuốc kê đơn (ETC)</button>
-								<button type="button" class="pp-tab ${categoryFilter === "DEVICE_SUPPLY" ? "active" : ""}" data-cat="DEVICE_SUPPLY">Vật tư &amp; Thiết bị</button>
+								<button type="button" class="pp-tab ${
+									categoryFilter === "ALL" ? "active" : ""
+								}" data-cat="ALL">Tất cả</button>
+								<button type="button" class="pp-tab ${
+									categoryFilter === "OTC" ? "active" : ""
+								}" data-cat="OTC">Thuốc OTC</button>
+								<button type="button" class="pp-tab ${
+									categoryFilter === "ETC" ? "active" : ""
+								}" data-cat="ETC">Thuốc kê đơn (ETC)</button>
+								<button type="button" class="pp-tab ${
+									categoryFilter === "DEVICE_SUPPLY" ? "active" : ""
+								}" data-cat="DEVICE_SUPPLY">Vật tư &amp; Thiết bị</button>
 							</div>
 							<input type="search" id="pos-search" class="pp-input" style="width:240px;" placeholder="Tìm tên thuốc, hoạt chất..." value="${PP.escape(
 								searchKw
@@ -657,7 +774,8 @@
 								items.length
 									? items
 											.map((it) => {
-												const outOfStock = Number(it.available_qty || 0) <= 0;
+												const outOfStock =
+													Number(it.available_qty || 0) <= 0;
 												const catPill = it.is_etc
 													? `<span class="pp-pill pp-pill-recalled">ETC Kê đơn</span>`
 													: it.category === "DEVICE_SUPPLY"
@@ -665,14 +783,24 @@
 													: `<span class="pp-pill pp-pill-teal">OTC</span>`;
 												const trackingInfo = it.has_batch_no
 													? it.fefo_batch
-														? `Lô FEFO: <strong class="pp-mono">${PP.escape(it.fefo_batch)}</strong> (${PP.fmtDate(it.fefo_expiry)})`
+														? `Lô FEFO: <strong class="pp-mono">${PP.escape(
+																it.fefo_batch
+														  )}</strong> (${PP.fmtDate(
+																it.fefo_expiry
+														  )})`
 														: `Chưa có lô Released còn hạn`
 													: it.has_serial_no
-													? `Theo Serial (${(it.available_serials || []).slice(0, 2).join(", ") || "Hết serial"})`
+													? `Theo Serial (${
+															(it.available_serials || [])
+																.slice(0, 2)
+																.join(", ") || "Hết serial"
+													  })`
 													: `Không theo dõi lô`;
 
 												return `
-									<div class="pp-pos-item ${outOfStock ? "out-of-stock" : ""}" data-code="${PP.escape(it.item_code)}">
+									<div class="pp-pos-item ${outOfStock ? "out-of-stock" : ""}" data-code="${PP.escape(
+													it.item_code
+												)}">
 										<div>
 											<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
 												<span class="pp-mono" style="color:var(--pp-muted);">${PP.escape(it.item_code)}</span>
@@ -680,14 +808,18 @@
 											</div>
 											<div style="font-weight:700;font-size:14px;line-height:1.3;">${PP.escape(it.item_name)}</div>
 											<div class="pp-help" style="margin-top:2px;">${PP.escape(
-												[it.active_ingredient, it.strength].filter(Boolean).join(" ") || it.item_group
+												[it.active_ingredient, it.strength]
+													.filter(Boolean)
+													.join(" ") || it.item_group
 											)}</div>
 										</div>
 										<div style="border-top:1px solid var(--pp-border);padding-top:8px;">
 											<div class="pp-help" style="margin-bottom:5px;">${trackingInfo}</div>
 											<div style="display:flex;justify-content:space-between;align-items:baseline;">
 												<strong style="color:var(--pp-primary);font-size:14px;">${PP.fmtMoney(it.sell_rate)}</strong>
-												<span class="pp-help">Tồn: <strong>${PP.fmtNum(it.available_qty)}</strong> ${PP.escape(it.stock_uom)}</span>
+												<span class="pp-help">Tồn: <strong>${PP.fmtNum(it.available_qty)}</strong> ${PP.escape(
+													it.stock_uom
+												)}</span>
 											</div>
 										</div>
 									</div>`;
@@ -701,7 +833,11 @@
 					<div class="pp-pos-cart">
 						<div class="pp-panel-header">
 							<h2 class="pp-panel-title">Giỏ hàng tại quầy (${cart.reduce((n, i) => n + Number(i.qty), 0)})</h2>
-							${cart.length ? `<button type="button" class="pp-btn pp-btn-sm" id="pos-clear-cart">Xóa giỏ</button>` : ""}
+							${
+								cart.length
+									? `<button type="button" class="pp-btn pp-btn-sm" id="pos-clear-cart">Xóa giỏ</button>`
+									: ""
+							}
 						</div>
 						<div class="pp-panel-body">
 							${posErrorMsg ? `<div class="pp-alert pp-alert-error">${PP.escape(posErrorMsg)}</div>` : ""}
@@ -721,15 +857,23 @@
 							</div>
 
 							<div class="pp-field" style="margin-bottom:12px;">
-								<label class="pp-label">Đơn thuốc đã xác minh ${cartHasEtc ? `<span class="pp-req">* (Bắt buộc cho ETC)</span>` : ""}</label>
+								<label class="pp-label">Đơn thuốc đã xác minh ${
+									cartHasEtc
+										? `<span class="pp-req">* (Bắt buộc cho ETC)</span>`
+										: ""
+								}</label>
 								<select id="pos-rx" class="pp-select">
 									<option value="">-- Bán lẻ OTC không cần đơn --</option>
 									${(posData.verified_prescriptions || [])
 										.map(
 											(rx) =>
 												`<option value="${PP.escape(rx.name)}" ${
-													rx.name === selectedPrescription ? "selected" : ""
-												}>${PP.escape(rx.name)} — ${PP.escape(rx.patient_name)}</option>`
+													rx.name === selectedPrescription
+														? "selected"
+														: ""
+												}>${PP.escape(rx.name)} — ${PP.escape(
+													rx.patient_name
+												)}</option>`
 										)
 										.join("")}
 								</select>
@@ -750,10 +894,14 @@
 										<div class="pp-cart-row">
 											<div style="min-width:0;flex:1;">
 												<div style="font-weight:600;font-size:13px;">${PP.escape(c.item_name)} ${
-														c.is_etc ? `<span class="pp-pill pp-pill-recalled" style="padding:0 6px;font-size:10px;">ETC</span>` : ""
+														c.is_etc
+															? `<span class="pp-pill pp-pill-recalled" style="padding:0 6px;font-size:10px;">ETC</span>`
+															: ""
 													}</div>
 												<div class="pp-help">${PP.fmtMoney(c.rate)} / ${PP.escape(c.uom)}${
-														c.fefo_batch ? ` • FEFO: ${PP.escape(c.fefo_batch)}` : ""
+														c.fefo_batch
+															? ` • FEFO: ${PP.escape(c.fefo_batch)}`
+															: ""
 													}</div>
 											</div>
 											<div class="pp-qty-stepper">
@@ -774,14 +922,20 @@
 							<div class="pp-field" style="margin-bottom:14px;">
 								<label class="pp-label">Phương thức thanh toán</label>
 								<div class="pp-tabs" style="width:100%;display:grid;grid-template-columns:1fr 1fr;">
-									<button type="button" class="pp-tab ${paymentMode === "Cash" ? "active" : ""}" data-pm="Cash">💵 Tiền mặt</button>
-									<button type="button" class="pp-tab ${paymentMode === "Bank Draft" ? "active" : ""}" data-pm="Bank Draft">🏦 Chuyển khoản</button>
+									<button type="button" class="pp-tab ${
+										paymentMode === "Cash" ? "active" : ""
+									}" data-pm="Cash">💵 Tiền mặt</button>
+									<button type="button" class="pp-tab ${
+										paymentMode === "Bank Draft" ? "active" : ""
+									}" data-pm="Bank Draft">🏦 Chuyển khoản</button>
 								</div>
 							</div>
 
 							<div style="display:flex;justify-content:space-between;align-items:baseline;padding:10px 0;border-top:1px solid var(--pp-border);margin-bottom:10px;">
 								<span style="font-weight:600;">Tổng thanh toán</span>
-								<strong style="font-family:var(--pp-font-title);font-size:22px;color:var(--pp-primary);">${PP.fmtMoney(cartTotal)}</strong>
+								<strong style="font-family:var(--pp-font-title);font-size:22px;color:var(--pp-primary);">${PP.fmtMoney(
+									cartTotal
+								)}</strong>
 							</div>
 
 							<button type="button" class="pp-btn pp-btn-primary" id="pos-checkout-btn" style="width:100%;height:42px;font-size:14px;" ${

@@ -15,10 +15,24 @@
 			include_expired: 1,
 		};
 		let alertBannerHtml = "";
-		let reportData = await PP.call("pharma_supply_chain.api.portal.get_batch_balance_report", filters);
+		let reportData = await PP.call(
+			"pharma_supply_chain.api.portal.get_batch_balance_report",
+			filters
+		);
 
 		function exportCsv(rows) {
-			const headers = ["Ma thuoc", "Ten thuoc", "Hoat chat", "So lo", "Trang thai QC", "Kho", "Han dung", "So ngay con lai", "So luong ton", "DVT"];
+			const headers = [
+				"Mã thuốc",
+				"Tên thuốc",
+				"Hoạt chất",
+				"Số lô",
+				"Trạng thái QC",
+				"Kho",
+				"Hạn dùng",
+				"Số ngày còn lại",
+				"Số lượng tồn",
+				"ĐVT",
+			];
 			const escapeCsv = (val) => {
 				const s = val === null || val === undefined ? "" : String(val);
 				return `"${s.replace(/"/g, '""')}"`;
@@ -42,7 +56,9 @@
 						.join(",")
 				);
 			}
-			const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+			const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
+				type: "text/csv;charset=utf-8;",
+			});
 			const url = URL.createObjectURL(blob);
 			const a = document.createElement("a");
 			a.href = url;
@@ -55,8 +71,15 @@
 
 		function render() {
 			const rows = (reportData && reportData.rows) || [];
-			const expiredCount = rows.filter((r) => r.days_to_expiry !== null && Number(r.days_to_expiry) <= 0).length;
-			const urgentCount = rows.filter((r) => r.days_to_expiry !== null && Number(r.days_to_expiry) > 0 && Number(r.days_to_expiry) <= 30).length;
+			const expiredCount = rows.filter(
+				(r) => r.days_to_expiry !== null && Number(r.days_to_expiry) <= 0
+			).length;
+			const urgentCount = rows.filter(
+				(r) =>
+					r.days_to_expiry !== null &&
+					Number(r.days_to_expiry) > 0 &&
+					Number(r.days_to_expiry) <= 30
+			).length;
 			const totalQty = rows.reduce((s, r) => s + Number(r.qty || 0), 0);
 
 			container.innerHTML = `
@@ -116,9 +139,15 @@
 							<label class="pp-label">Ngưỡng cảnh báo hạn dùng</label>
 							<select id="rep-f-days" class="pp-select">
 								<option value="" ${filters.days_threshold === "" ? "selected" : ""}>Tất cả hạn dùng</option>
-								<option value="30" ${filters.days_threshold === "30" ? "selected" : ""}>≤ 30 ngày (Khẩn cấp)</option>
-								<option value="60" ${filters.days_threshold === "60" ? "selected" : ""}>≤ 60 ngày (Cảnh báo)</option>
-								<option value="90" ${filters.days_threshold === "90" ? "selected" : ""}>≤ 90 ngày (Theo dõi)</option>
+								<option value="30" ${
+									filters.days_threshold === "30" ? "selected" : ""
+								}>≤ 30 ngày (Khẩn cấp)</option>
+								<option value="60" ${
+									filters.days_threshold === "60" ? "selected" : ""
+								}>≤ 60 ngày (Cảnh báo)</option>
+								<option value="90" ${
+									filters.days_threshold === "90" ? "selected" : ""
+								}>≤ 90 ngày (Theo dõi)</option>
 								<option value="180" ${filters.days_threshold === "180" ? "selected" : ""}>≤ 180 ngày</option>
 							</select>
 						</div>
@@ -126,10 +155,16 @@
 							<label class="pp-label">Trạng thái QC</label>
 							<select id="rep-f-status" class="pp-select">
 								<option value="" ${filters.status === "" ? "selected" : ""}>Tất cả trạng thái</option>
-								<option value="Quarantine" ${filters.status === "Quarantine" ? "selected" : ""}>Quarantine (Cách ly)</option>
-								<option value="Released" ${filters.status === "Released" ? "selected" : ""}>Released (Đã nhả)</option>
+								<option value="Quarantine" ${
+									filters.status === "Quarantine" ? "selected" : ""
+								}>Quarantine (Cách ly)</option>
+								<option value="Released" ${
+									filters.status === "Released" ? "selected" : ""
+								}>Released (Đã nhả)</option>
 								<option value="Hold" ${filters.status === "Hold" ? "selected" : ""}>Hold (Tạm giữ)</option>
-								<option value="Recalled" ${filters.status === "Recalled" ? "selected" : ""}>Recalled (Thu hồi)</option>
+								<option value="Recalled" ${
+									filters.status === "Recalled" ? "selected" : ""
+								}>Recalled (Thu hồi)</option>
 							</select>
 						</div>
 						<label class="pp-check-row" style="height:36px;">
@@ -165,7 +200,9 @@
 												<div style="font-weight:600;">${PP.escape(r.item_name)}</div>
 												<div class="pp-help">${PP.escape(r.active_ingredient || "—")}</div>
 											</td>
-											<td><a href="#batches/${PP.escape(r.batch)}" class="pp-mono"><strong>${PP.escape(r.batch)}</strong></a></td>
+											<td><a href="#batches/${PP.escape(r.batch)}" class="pp-mono"><strong>${PP.escape(
+														r.batch
+													)}</strong></a></td>
 											<td>${PP.statusPill(r.raw_status || r.status)}</td>
 											<td>${PP.escape(r.warehouse)}</td>
 											<td>${PP.fmtDate(r.expiry)}</td>
@@ -189,7 +226,10 @@
 					status: document.getElementById("rep-f-status").value,
 					include_expired: document.getElementById("rep-f-exp").checked ? 1 : 0,
 				};
-				reportData = await PP.call("pharma_supply_chain.api.portal.get_batch_balance_report", filters);
+				reportData = await PP.call(
+					"pharma_supply_chain.api.portal.get_batch_balance_report",
+					filters
+				);
 				render();
 			};
 
@@ -201,7 +241,9 @@
 					alertBtn.disabled = true;
 					alertBtn.textContent = "Đang quét cảnh báo...";
 					try {
-						const res = await PP.call("pharma_supply_chain.alerts.run_expiry_alert_now");
+						const res = await PP.call(
+							"pharma_supply_chain.alerts.run_expiry_alert_now"
+						);
 						await PP.refreshBootstrap();
 						alertBannerHtml = `
 							<div class="pp-alert pp-alert-success">
@@ -238,7 +280,9 @@
 				warehouses
 					.map(
 						(w) =>
-							`<option value="${PP.escape(w.name)}" ${w.name === selected ? "selected" : ""}>${PP.escape(w.name)}</option>`
+							`<option value="${PP.escape(w.name)}" ${
+								w.name === selected ? "selected" : ""
+							}>${PP.escape(w.name)}</option>`
 					)
 					.join("");
 
@@ -277,7 +321,9 @@
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Ngưỡng ngày cảnh báo cận hạn mặc định <span class="pp-req">*</span></label>
-								<input type="number" min="1" max="730" id="set-exp-days" class="pp-input" value="${PP.escape(s.expiry_alert_days || 90)}" />
+								<input type="number" min="1" max="730" id="set-exp-days" class="pp-input" value="${PP.escape(
+									s.expiry_alert_days || 90
+								)}" />
 								<div class="pp-help">Số ngày trước hạn dùng để đưa vào KPI Lô cận hạn trên Tổng quan (mặc định: 90 ngày).</div>
 							</div>
 						</div>
@@ -345,7 +391,9 @@
 						quarantine_warehouse: document.getElementById("set-q-wh").value,
 						sales_warehouse: document.getElementById("set-s-wh").value,
 						return_warehouse: document.getElementById("set-r-wh").value,
-						expiry_alert_days: Number(document.getElementById("set-exp-days").value || 90),
+						expiry_alert_days: Number(
+							document.getElementById("set-exp-days").value || 90
+						),
 					});
 					await PP.ensureParties(true);
 					await PP.refreshBootstrap();
@@ -355,7 +403,9 @@
 					render();
 				} catch (err) {
 					btn.disabled = false;
-					msgHtml = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+					msgHtml = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
 					render();
 				}
 			};

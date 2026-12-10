@@ -277,9 +277,7 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 		frappe.set_user(STOCK_MGR)
 		release_batch_from_form(batch_id, 10, "Released for alert test")
 
-		_, rows = run_balance_report(
-			{"warehouse": S_WH, "days_threshold": "30", "include_expired": 1}
-		)
+		_, rows = run_balance_report({"warehouse": S_WH, "days_threshold": "30", "include_expired": 1})
 		batches_found = [r["batch"] for r in rows]
 		self.assertIn(batch_id, batches_found)
 

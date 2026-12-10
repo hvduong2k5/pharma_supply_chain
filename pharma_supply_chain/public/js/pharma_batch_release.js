@@ -8,10 +8,10 @@ function show_quarantine_stock(frm) {
 			const avail = flt(res.message);
 			const indicator = avail > 0 ? "blue" : "orange";
 			frm.set_intro(
-				__("Tồn khả dụng tại Kho Cách Ly cho lô {0}: {1} (theo Stock UOM). Khi Submit sẽ tự động tạo Stock Entry chuyển sang Kho Bán Hàng.", [
-					frappe.utils.escape_html(frm.doc.batch_no),
-					avail,
-				]),
+				__(
+					"Tồn khả dụng tại Kho Cách Ly cho lô {0}: {1} (theo Stock UOM). Khi Submit sẽ tự động tạo Stock Entry chuyển sang Kho Bán Hàng.",
+					[frappe.utils.escape_html(frm.doc.batch_no), avail]
+				),
 				indicator
 			);
 			if (!frm.doc.qty && avail > 0) {

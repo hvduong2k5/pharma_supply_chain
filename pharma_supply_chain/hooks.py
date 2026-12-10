@@ -9,14 +9,16 @@ app_license = "mit"
 # ------------------
 
 required_apps = ["erpnext"]
-add_to_apps_screen = [{
-    "name": app_name,
-    "title": app_title,
-    "logo": "/assets/pharma_supply_chain/pharma.svg",
-    "route": "/pharma",
-    "sequence_id": 2,
-}]
-after_install = "pharma_supply_chain.setup.install_custom_fields"
+add_to_apps_screen = [
+	{
+		"name": app_name,
+		"title": app_title,
+		"logo": "/assets/pharma_supply_chain/pharma.svg",
+		"route": "/pharma",
+		"sequence_id": 2,
+	}
+]
+after_install = "pharma_supply_chain.setup.after_install"
 after_migrate = "pharma_supply_chain.setup.install_custom_fields"
 
 scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
@@ -321,4 +323,3 @@ fixtures = [
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-

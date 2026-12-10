@@ -120,7 +120,9 @@ class TestPortalAPI(IntegrationTestCase):
 
 		_ensure_user(STOREKEEPER, "TPA Storekeeper", ["Stock User", "Purchase User"])
 		_ensure_user(PHARMACIST, "TPA Pharmacist", ["Sales User", "Pharma Pharmacist"])
-		_ensure_user(MANAGER, "TPA Manager", ["Stock Manager", "Purchase Manager", "Sales Manager", "Accounts Manager"])
+		_ensure_user(
+			MANAGER, "TPA Manager", ["Stock Manager", "Purchase Manager", "Sales Manager", "Accounts Manager"]
+		)
 
 	def setUp(self):
 		super().setUp()
@@ -182,7 +184,9 @@ class TestPortalAPI(IntegrationTestCase):
 		self.assertEqual(detail_before["batch"]["pharma_quality_status"], "Quarantine")
 
 		frappe.set_user(MANAGER)
-		rel_res = create_batch_release(batch_no=batch_id, qty=50, inspection_notes="QC portal release test OK")
+		rel_res = create_batch_release(
+			batch_no=batch_id, qty=50, inspection_notes="QC portal release test OK"
+		)
 		self.assertTrue(rel_res["release"])
 		self.assertTrue(rel_res["transfer"])
 

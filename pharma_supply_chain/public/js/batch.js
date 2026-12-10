@@ -11,14 +11,17 @@ frappe.ui.form.on("Batch", {
 		if (!frm.is_new()) {
 			if (status === "Quarantine") {
 				frm.set_intro(
-					__("Trạng thái Cách ly (Quarantine): Lô chưa được phép xuất bán. Quản lý cần duyệt nhả lô để chuyển sang kho bán hàng."),
+					__(
+						"Trạng thái Cách ly (Quarantine): Lô chưa được phép xuất bán. Quản lý cần duyệt nhả lô để chuyển sang kho bán hàng."
+					),
 					"orange"
 				);
 			} else if (status === "Released") {
 				frm.set_intro(
-					__("Trạng thái Đã duyệt nhả (Released){0}: Được phép xuất bán theo FEFO khi còn hạn sử dụng.", [
-						approver,
-					]),
+					__(
+						"Trạng thái Đã duyệt nhả (Released){0}: Được phép xuất bán theo FEFO khi còn hạn sử dụng.",
+						[approver]
+					),
 					"green"
 				);
 			} else if (status === "Hold") {
@@ -26,19 +29,25 @@ frappe.ui.form.on("Batch", {
 					? ` — ${__("Lý do")}: ${frappe.utils.escape_html(frm.doc.pharma_hold_reason)}`
 					: "";
 				frm.set_intro(
-					__("Trạng thái Tạm giữ (Hold){0}{1}: Đang khóa xuất bán trên mọi kênh.", [approver, reason]),
+					__("Trạng thái Tạm giữ (Hold){0}{1}: Đang khóa xuất bán trên mọi kênh.", [
+						approver,
+						reason,
+					]),
 					"red"
 				);
 			} else if (status === "Recalled") {
 				frm.set_intro(
-					__("Trạng thái Đã thu hồi (Recalled): Lô bị khóa bán vĩnh viễn và không thể mở bán lại."),
+					__(
+						"Trạng thái Đã thu hồi (Recalled): Lô bị khóa bán vĩnh viễn và không thể mở bán lại."
+					),
 					"red"
 				);
 			}
 		}
 
 		if (frm.is_new()) return;
-		const can_manage = frappe.user.has_role("Stock Manager") || frappe.user.has_role("System Manager");
+		const can_manage =
+			frappe.user.has_role("Stock Manager") || frappe.user.has_role("System Manager");
 		if (!can_manage || status === "Recalled") return;
 
 		if (["Quarantine", "Hold"].includes(status)) {
@@ -80,10 +89,10 @@ frappe.ui.form.on("Batch", {
 										d.hide();
 										if (r.message) {
 											frappe.show_alert({
-												message: __("Đã duyệt nhả lô ({0}) và chuyển kho ({1})", [
-													r.message.release,
-													r.message.transfer,
-												]),
+												message: __(
+													"Đã duyệt nhả lô ({0}) và chuyển kho ({1})",
+													[r.message.release, r.message.transfer]
+												),
 												indicator: "green",
 											});
 											frm.reload_doc();

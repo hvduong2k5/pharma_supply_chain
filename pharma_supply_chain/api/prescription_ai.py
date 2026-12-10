@@ -8,9 +8,11 @@ import os
 
 import frappe
 import requests
+from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe import _
 from frappe.utils import flt, getdate, today
-from erpnext.stock.doctype.batch.batch import get_batch_qty
+
+from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 
 
 def _get_item_catalog():
@@ -81,20 +83,31 @@ def _find_fefo_batch(item_code, warehouse):
 	return total_qty, suggested_batch, suggested_expiry
 
 
+def _safe_site_file_path(base_dir, relative_path):
+	"""Resolve a path and refuse anything escaping base_dir."""
+	base = os.path.realpath(base_dir)
+	path = os.path.realpath(os.path.join(base, relative_path))
+	if path != base and not path.startswith(base + os.sep):
+		return None
+	return path
+
+
 def _load_image_bytes(file_url):
 	if not file_url:
 		return None, None
 	if file_url.startswith("/private/files/"):
-		rel = file_url.lstrip("/")
-		path = frappe.get_site_path(rel)
+		path = _safe_site_file_path(
+			frappe.get_site_path("private", "files"), file_url[len("/private/files/") :]
+		)
 	elif file_url.startswith("/files/"):
-		path = frappe.get_site_path("public", file_url.lstrip("/"))
+		path = _safe_site_file_path(frappe.get_site_path("public", "files"), file_url[len("/files/") :])
 	else:
 		return None, None
 
-	if not os.path.exists(path):
+	if not path or not os.path.isfile(path):
 		return None, None
-	with open(path, "rb") as f:
+	# The path is confined to the site files directory by _safe_site_file_path.
+	with open(path, "rb") as f:  # nosemgrep: frappe-security-file-traversal
 		data = f.read()
 	mime_type = mimetypes.guess_type(path)[0] or "image/png"
 	return data, mime_type
@@ -166,10 +179,7 @@ def _match_catalog_item(catalog, preferred_codes, ingredient_keyword):
 			return by_code[code]
 	kw = (ingredient_keyword or "").lower()
 	for row in catalog:
-		if kw and (
-			kw in (row.pharma_active_ingredient or "").lower()
-			or kw in (row.item_name or "").lower()
-		):
+		if kw and (kw in (row.pharma_active_ingredient or "").lower() or kw in (row.item_name or "").lower()):
 			return row
 	return catalog[0] if catalog else None
 
@@ -215,9 +225,9 @@ def _mock_scan_result(catalog):
 def _format_warning_html(warnings, etc_items):
 	notes = list(warnings or [])
 	if etc_items:
-		etc_note = _("Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận trước khi lập hóa đơn.").format(
-			", ".join(sorted(set(etc_items)))
-		)
+		etc_note = _(
+			"Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận trước khi lập hóa đơn."
+		).format(", ".join(sorted(set(etc_items))))
 		if etc_note not in notes:
 			notes.append(etc_note)
 	if not notes:
@@ -236,7 +246,7 @@ def _format_warning_html(warnings, etc_items):
 
 
 @frappe.whitelist()
-def scan_prescription(docname):
+def scan_prescription(docname: str):
 	doc = frappe.get_doc("Prescription Scan", docname)
 	doc.check_permission("write")
 
@@ -282,9 +292,7 @@ def scan_prescription(docname):
 			if is_etc:
 				etc_items.append(f"{item_meta.item_code} ({item_meta.item_name})")
 			if sales_warehouse:
-				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(
-					matched_code, sales_warehouse
-				)
+				avail_qty, suggested_batch, batch_expiry = _find_fefo_batch(matched_code, sales_warehouse)
 
 		doc.append(
 			"items",
@@ -359,7 +367,7 @@ def _create_prescription_record(scan_doc):
 
 
 @frappe.whitelist()
-def create_prescription_from_scan(docname):
+def create_prescription_from_scan(docname: str):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
 	if not {"System Manager", "Pharma Pharmacist", "Sales User"}.intersection(frappe.get_roles()):
@@ -371,7 +379,7 @@ def create_prescription_from_scan(docname):
 
 
 @frappe.whitelist()
-def create_sales_invoice_from_scan(docname):
+def create_sales_invoice_from_scan(docname: str):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
 	if not scan_doc.verified_by_pharmacist:
@@ -408,7 +416,9 @@ def create_sales_invoice_from_scan(docname):
 	inv.conversion_rate = 1
 	if selling_pl:
 		inv.selling_price_list = selling_pl
-		inv.price_list_currency = frappe.db.get_value("Price List", selling_pl, "currency") or company_currency
+		inv.price_list_currency = (
+			frappe.db.get_value("Price List", selling_pl, "currency") or company_currency
+		)
 		inv.plc_conversion_rate = 1
 	inv.posting_date = today()
 	inv.due_date = today()
@@ -432,6 +442,7 @@ def create_sales_invoice_from_scan(docname):
 			item_entry["use_serial_batch_fields"] = 1
 		inv.append("items", item_entry)
 
+	assert_prescription_allowed(inv.items, scan_doc.prescription)
 	inv.insert()
 	scan_doc.sales_invoice = inv.name
 	scan_doc.scan_status = "Invoiced"
