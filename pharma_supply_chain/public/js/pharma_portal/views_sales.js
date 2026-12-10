@@ -11,7 +11,9 @@
 			`<option value="">-- Chọn khách hàng --</option>` +
 			rows
 				.map((c) => {
-					const label = `${c.customer_name || c.name}${c.mobile_no ? " — " + c.mobile_no : ""}`;
+					const label = `${c.customer_name || c.name}${
+						c.mobile_no ? " — " + c.mobile_no : ""
+					}`;
 					return `<option value="${PP.escape(c.name)}" ${
 						c.name === selectedValue ? "selected" : ""
 					}>${PP.escape(label)}</option>`;
@@ -65,20 +67,31 @@
 					errBox.innerHTML = "";
 					btn.disabled = true;
 					try {
-						const created = await PP.call("pharma_supply_chain.api.customers.create_customer", {
-							payload: {
-								customer_name: document.getElementById("qc-cust-name").value.trim(),
-								mobile_no: document.getElementById("qc-cust-phone").value.trim(),
-								email_id: document.getElementById("qc-cust-email").value.trim(),
-								tax_id: document.getElementById("qc-cust-tax").value.trim(),
-							},
-						});
+						const created = await PP.call(
+							"pharma_supply_chain.api.customers.create_customer",
+							{
+								payload: {
+									customer_name: document
+										.getElementById("qc-cust-name")
+										.value.trim(),
+									mobile_no: document
+										.getElementById("qc-cust-phone")
+										.value.trim(),
+									email_id: document
+										.getElementById("qc-cust-email")
+										.value.trim(),
+									tax_id: document.getElementById("qc-cust-tax").value.trim(),
+								},
+							}
+						);
 						PP.closeModal();
 						PP.toast(`Đã tạo khách hàng ${created.customer_name}.`);
 						if (typeof onCreated === "function") onCreated(created);
 					} catch (err) {
 						btn.disabled = false;
-						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message)}</div>`;
+						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
 					}
 				};
 			},
@@ -98,11 +111,14 @@
 				clearTimeout(debounceTimer);
 				debounceTimer = setTimeout(async () => {
 					try {
-						const res = await PP.call("pharma_supply_chain.api.customers.search_customers", {
-							query: state.query.trim(),
-							limit: 20,
-							offset: 0,
-						});
+						const res = await PP.call(
+							"pharma_supply_chain.api.customers.search_customers",
+							{
+								query: state.query.trim(),
+								limit: 20,
+								offset: 0,
+							}
+						);
 						state.items = (res && res.items) || [];
 						state.total = Number((res && res.total) || state.items.length);
 						selectEl.innerHTML = renderCustomerOptionsHtml(
@@ -123,7 +139,9 @@
 				state.selected = selectEl.value;
 				state.selectedObj =
 					(state.items || []).find((c) => c.name === state.selected) ||
-					(state.selectedObj && state.selectedObj.name === state.selected ? state.selectedObj : null);
+					(state.selectedObj && state.selectedObj.name === state.selected
+						? state.selectedObj
+						: null);
 				if (typeof onSelect === "function") onSelect(state.selected, state.selectedObj);
 			};
 		}
@@ -131,7 +149,10 @@
 		if (addBtn && selectEl) {
 			addBtn.onclick = () => {
 				openQuickCreateCustomerModal((created) => {
-					state.items = [created, ...(state.items || []).filter((c) => c.name !== created.name)];
+					state.items = [
+						created,
+						...(state.items || []).filter((c) => c.name !== created.name),
+					];
 					state.total = Number(state.total || 0) + 1;
 					state.selected = created.name;
 					state.selectedObj = created;
@@ -157,21 +178,27 @@
 		let returnFilter = "";
 		let showCreate = false;
 
-		const [initialInvoices, parties, customerSearchInit, catalogItems, allBatches, allPrescriptions] =
-			await Promise.all([
-				PP.call("pharma_supply_chain.api.portal.list_sales_invoices", {
-					is_return: returnFilter,
-				}),
-				PP.ensureParties(),
-				PP.call("pharma_supply_chain.api.customers.search_customers", {
-					query: "",
-					limit: 20,
-					offset: 0,
-				}),
-				PP.call("pharma_supply_chain.api.portal.list_items"),
-				PP.call("pharma_supply_chain.api.portal.list_batches"),
-				PP.call("pharma_supply_chain.api.portal.list_prescriptions").catch(() => []),
-			]);
+		const [
+			initialInvoices,
+			parties,
+			customerSearchInit,
+			catalogItems,
+			allBatches,
+			allPrescriptions,
+		] = await Promise.all([
+			PP.call("pharma_supply_chain.api.portal.list_sales_invoices", {
+				is_return: returnFilter,
+			}),
+			PP.ensureParties(),
+			PP.call("pharma_supply_chain.api.customers.search_customers", {
+				query: "",
+				limit: 20,
+				offset: 0,
+			}),
+			PP.call("pharma_supply_chain.api.portal.list_items"),
+			PP.call("pharma_supply_chain.api.portal.list_batches"),
+			PP.call("pharma_supply_chain.api.portal.list_prescriptions").catch(() => []),
+		]);
 
 		let invoices = initialInvoices || [];
 		const itemMap = {};
@@ -830,10 +857,14 @@
 						)}</strong> đã được Submit, ghi sổ cái kế toán và trừ tồn kho tự động theo chuẩn <strong>FEFO</strong>.
 					</div>
 					<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 16px;margin-bottom:12px;font-size:13.5px;background:var(--pp-bg);padding:10px 12px;border-radius:6px;border:1px solid var(--pp-border);">
-						<div>Khách hàng: <strong>${PP.escape(receipt.customer_name || receipt.customer || "—")}</strong></div>
+						<div>Khách hàng: <strong>${PP.escape(
+							receipt.customer_name || receipt.customer || "—"
+						)}</strong></div>
 						<div>Đơn thuốc: ${
 							receipt.prescription
-								? `<span class="pp-pill pp-pill-verified pp-mono">${PP.escape(receipt.prescription)}</span>`
+								? `<span class="pp-pill pp-pill-verified pp-mono">${PP.escape(
+										receipt.prescription
+								  )}</span>`
 								: `<span class="pp-help">Không có (Bán lẻ OTC)</span>`
 						}</div>
 						<div>Phương thức: <strong>${

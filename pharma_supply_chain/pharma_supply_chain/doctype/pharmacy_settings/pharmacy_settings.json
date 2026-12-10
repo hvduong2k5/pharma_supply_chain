@@ -47,13 +47,21 @@
    "reqd": 1,
    "in_list_view": 1,
    "default": "90"
+  },
+  {
+   "fieldname": "enforce_verifier_segregation",
+   "label": "Enforce Verifier Segregation (ETC)",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "Bắt buộc người xác minh đơn thuốc ETC khác người tạo đơn."
   }
  ],
  "field_order": [
   "quarantine_warehouse",
   "sales_warehouse",
   "return_warehouse",
-  "expiry_alert_days"
+  "expiry_alert_days",
+  "enforce_verifier_segregation"
  ],
  "track_changes": 1,
  "issingle": 1

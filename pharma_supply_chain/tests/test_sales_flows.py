@@ -9,10 +9,15 @@ from pharma_supply_chain.api.customers import (
 	update_customer,
 )
 from pharma_supply_chain.api.portal import (
+	cancel_prescription,
 	create_batch_release,
+	create_prescription,
 	create_purchase_receipt,
 	create_sales_invoice,
 	pos_checkout,
+	reject_prescription,
+	reopen_prescription,
+	verify_prescription,
 )
 from pharma_supply_chain.api.prescription_ai import create_sales_invoice_from_scan
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
@@ -186,6 +191,62 @@ class TestSalesGuard(IntegrationTestCase):
 			create_sales_invoice(
 				{"customer": CUSTOMER, "items": [{"item_code": ETC_ITEM, "qty": 1, "rate": 1000}]}
 			)
+
+	def test_prescription_invalid_transition_is_blocked(self):
+		rx = _make_prescription("Draft")
+		rx.status = "Verified"
+		with self.assertRaises(frappe.ValidationError):
+			rx.save()
+
+	def test_reject_requires_reason(self):
+		rx = _make_prescription("Pending Verification")
+		rx.status = "Rejected"
+		with self.assertRaises(frappe.ValidationError):
+			rx.save()
+
+	def test_reject_and_reopen_prescription(self):
+		rx = _make_prescription("Pending Verification")
+		self.assertEqual(reject_prescription(rx.name, "Liều không hợp lý")["status"], "Rejected")
+		self.assertEqual(reopen_prescription(rx.name, "Bác sĩ đã sửa đơn")["status"], "Pending Verification")
+		rx.reload()
+		self.assertIsNone(rx.verified_by)
+
+	def test_cancel_prescription(self):
+		rx = _make_prescription("Pending Verification")
+		self.assertEqual(cancel_prescription(rx.name, "Bệnh nhân hủy")["status"], "Cancelled")
+
+	def test_verify_prescription_sets_audit(self):
+		rx = _make_prescription("Pending Verification")
+		res = verify_prescription(rx.name)
+		self.assertEqual(res["status"], "Verified")
+		self.assertTrue(res["verified_by"])
+
+	def test_verify_blocks_draft(self):
+		rx = _make_prescription("Draft")
+		with self.assertRaises(frappe.ValidationError):
+			verify_prescription(rx.name)
+
+	def test_verifier_segregation_blocks_self_verification(self):
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.enforce_verifier_segregation = 1
+		settings.save(ignore_permissions=True)
+		try:
+			rx = _make_prescription("Pending Verification")
+			with self.assertRaises(frappe.PermissionError):
+				verify_prescription(rx.name)
+		finally:
+			settings.enforce_verifier_segregation = 0
+			settings.save(ignore_permissions=True)
+
+	def test_create_prescription_forces_pending_status(self):
+		res = create_prescription(
+			{
+				"patient_name": "TSG Force Status",
+				"items": [{"item_code": ETC_ITEM, "prescribed_qty": 2, "uom": "Viên"}],
+				"status": "Verified",
+			}
+		)
+		self.assertEqual(res["status"], "Pending Verification")
 
 
 class TestCustomerAPI(IntegrationTestCase):
@@ -556,7 +617,9 @@ class TestSalesCustomerRequirements(IntegrationTestCase):
 	def test_pos_checkout_rejects_missing_customer(self):
 		frappe.set_user(SCR_PHARMACIST)
 		with self.assertRaises(frappe.ValidationError):
-			pos_checkout(customer="", warehouse=SCR_S_WH, items=[{"item_code": SCR_OTC_ITEM, "qty": 1, "rate": 1500}])
+			pos_checkout(
+				customer="", warehouse=SCR_S_WH, items=[{"item_code": SCR_OTC_ITEM, "qty": 1, "rate": 1500}]
+			)
 
 	def test_create_sales_invoice_rejects_missing_customer(self):
 		frappe.set_user(SCR_PHARMACIST)
@@ -644,7 +707,9 @@ class TestSalesCustomerRequirements(IntegrationTestCase):
 		self.assertEqual(otc_receipt["customer"], new_cust["name"])
 		self.assertEqual(otc_receipt["customer_name"], new_cust["customer_name"])
 		self.assertEqual(otc_receipt["prescription"], "")
-		self.assertEqual(frappe.db.get_value("Sales Invoice", otc_receipt["name"], "customer"), new_cust["name"])
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", otc_receipt["name"], "customer"), new_cust["name"]
+		)
 
 		# ETC POS checkout with Verified prescription returns customer_name and prescription ID
 		rx = frappe.get_doc(
