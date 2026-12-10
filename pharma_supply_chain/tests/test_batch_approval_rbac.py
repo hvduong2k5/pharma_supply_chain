@@ -1,4 +1,5 @@
 import frappe
+from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
@@ -186,10 +187,32 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 
 		hold_res = hold_batch(batch_id, "Moisture check")
 		self.assertEqual(hold_res["status"], "Hold")
+		self.assertTrue(hold_res["transfer"])
+		self.assertEqual(hold_res["transferred_qty"], 5)
 		batch_doc.reload()
 		self.assertEqual(batch_doc.pharma_quality_status, "Hold")
 		self.assertEqual(batch_doc.pharma_hold_reason, "Moisture check")
 		self.assertEqual(batch_doc.pharma_approved_by, STOCK_MGR)
+
+		# Stock moved physically from Sales back to Quarantine (GSP)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=S_WH), 0)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=Q_WH), 10)
+
+		# Re-releasing the Held batch via Pharma Batch Release now succeeds cleanly
+		rerelease_res = release_batch_from_form(batch_id, 10, "Re-verified QC passed")
+		self.assertEqual(rerelease_res["status"], "Released")
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=S_WH), 10)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=Q_WH), 0)
+
+	def test_hold_quarantine_batch_with_zero_sales_stock_creates_no_transfer(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-HOLD-Q", 60, 8)
+		frappe.set_user(STOCK_MGR)
+
+		hold_res = hold_batch(batch_id, "Quarantine inspection hold")
+		self.assertEqual(hold_res["status"], "Hold")
+		self.assertIsNone(hold_res["transfer"])
+		self.assertEqual(hold_res["transferred_qty"], 0)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=Q_WH), 8)
 
 	def test_drug_recall_sets_approved_by_and_blocks_sale(self):
 		batch_id = self._seed_quarantine_batch("TPR-LOT-REC", 90, 10)

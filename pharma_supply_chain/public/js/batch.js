@@ -129,10 +129,15 @@ frappe.ui.form.on("Batch", {
 								reason: values.reason,
 							},
 							freeze: true,
-							callback() {
+							callback(r) {
 								d.hide();
+								const msg = r.message && r.message.transfer
+									? __("Lô đã chuyển sang Tạm giữ (Hold) và chuyển tồn về Kho Cách Ly ({0}).", [
+											r.message.transfer,
+									  ])
+									: __("Lô đã chuyển sang trạng thái Tạm giữ (Hold).");
 								frappe.show_alert({
-									message: __("Lô đã chuyển sang trạng thái Tạm giữ (Hold)."),
+									message: msg,
 									indicator: "orange",
 								});
 								frm.reload_doc();

@@ -81,7 +81,7 @@
 			bodyHtml: `
 				<div id="pp-hold-err"></div>
 				<div class="pp-alert pp-alert-warning">
-					Lô chuyển sang <strong>Hold</strong> sẽ bị chặn xuất bán ngay lập tức trên mọi kênh (POS, Sales Invoice, Delivery Note).
+					Lô chuyển sang <strong>Hold</strong> sẽ bị chặn xuất bán ngay lập tức trên mọi kênh; nếu lô đang có tồn ở <strong>Kho Bán Hàng</strong>, hệ thống tự động tạo phiếu chuyển kho đưa tồn về <strong>Kho Cách Ly</strong> (chuẩn GSP).
 				</div>
 				<div class="pp-field">
 					<label class="pp-label">Lý do tạm giữ <span class="pp-req">*</span></label>
@@ -103,7 +103,10 @@
 							reason: document.getElementById("dlg-hold-reason").value.trim(),
 						});
 						PP.closeModal();
-						PP.toast(`Lô ${batchNo} đã chuyển sang Tạm giữ (Hold).`, "warning");
+						const transferNote = res && res.transfer
+							? ` và đã tự động chuyển ${PP.fmtNum(res.transferred_qty)} về Kho Cách Ly (${res.transfer})`
+							: "";
+						PP.toast(`Lô ${batchNo} đã chuyển sang Tạm giữ (Hold)${transferNote}.`, "warning");
 						await PP.refreshBootstrap();
 						if (typeof onDone === "function") onDone(res);
 					} catch (err) {
