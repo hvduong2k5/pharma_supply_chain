@@ -83,20 +83,31 @@ def _find_fefo_batch(item_code, warehouse):
 	return total_qty, suggested_batch, suggested_expiry
 
 
+def _safe_site_file_path(base_dir, relative_path):
+	"""Resolve a path and refuse anything escaping base_dir."""
+	base = os.path.realpath(base_dir)
+	path = os.path.realpath(os.path.join(base, relative_path))
+	if path != base and not path.startswith(base + os.sep):
+		return None
+	return path
+
+
 def _load_image_bytes(file_url):
 	if not file_url:
 		return None, None
 	if file_url.startswith("/private/files/"):
-		rel = file_url.lstrip("/")
-		path = frappe.get_site_path(rel)
+		path = _safe_site_file_path(
+			frappe.get_site_path("private", "files"), file_url[len("/private/files/") :]
+		)
 	elif file_url.startswith("/files/"):
-		path = frappe.get_site_path("public", file_url.lstrip("/"))
+		path = _safe_site_file_path(frappe.get_site_path("public", "files"), file_url[len("/files/") :])
 	else:
 		return None, None
 
-	if not os.path.exists(path):
+	if not path or not os.path.isfile(path):
 		return None, None
-	with open(path, "rb") as f:
+	# The path is confined to the site files directory by _safe_site_file_path.
+	with open(path, "rb") as f:  # nosemgrep: frappe-security-file-traversal
 		data = f.read()
 	mime_type = mimetypes.guess_type(path)[0] or "image/png"
 	return data, mime_type
@@ -235,7 +246,7 @@ def _format_warning_html(warnings, etc_items):
 
 
 @frappe.whitelist()
-def scan_prescription(docname):
+def scan_prescription(docname: str):
 	doc = frappe.get_doc("Prescription Scan", docname)
 	doc.check_permission("write")
 
@@ -356,7 +367,7 @@ def _create_prescription_record(scan_doc):
 
 
 @frappe.whitelist()
-def create_prescription_from_scan(docname):
+def create_prescription_from_scan(docname: str):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
 	if not {"System Manager", "Pharma Pharmacist", "Sales User"}.intersection(frappe.get_roles()):
@@ -368,7 +379,7 @@ def create_prescription_from_scan(docname):
 
 
 @frappe.whitelist()
-def create_sales_invoice_from_scan(docname):
+def create_sales_invoice_from_scan(docname: str):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
 	if not scan_doc.verified_by_pharmacist:

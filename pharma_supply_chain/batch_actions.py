@@ -7,7 +7,7 @@ from frappe.utils import flt, now_datetime
 
 
 @frappe.whitelist()
-def get_quarantine_batch_qty(batch_no):
+def get_quarantine_batch_qty(batch_no: str):
 	frappe.only_for(["Stock Manager", "System Manager", "Stock User"])
 	if not batch_no or not frappe.db.exists("Batch", batch_no):
 		return 0
@@ -26,7 +26,7 @@ def get_quarantine_batch_qty(batch_no):
 
 
 @frappe.whitelist()
-def release_batch_from_form(batch_no, qty, inspection_notes="Approved via Batch form"):
+def release_batch_from_form(batch_no: str, qty: float, inspection_notes: str = "Approved via Batch form"):
 	frappe.only_for(["Stock Manager", "System Manager"])
 	if not batch_no or not frappe.db.exists("Batch", batch_no):
 		frappe.throw(_("Batch {0} does not exist").format(batch_no))
@@ -53,7 +53,7 @@ def release_batch_from_form(batch_no, qty, inspection_notes="Approved via Batch 
 
 
 @frappe.whitelist()
-def hold_batch(batch_no, reason):
+def hold_batch(batch_no: str, reason: str):
 	frappe.only_for(["Stock Manager", "System Manager"])
 	if not batch_no or not frappe.db.exists("Batch", batch_no):
 		frappe.throw(_("Batch {0} does not exist").format(batch_no))

@@ -4,24 +4,23 @@ import frappe
 from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_receipt
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_invoice
+from frappe import _
 from frappe.utils import add_days, today
 
 
 def run():
 	if frappe.local.site != "pharma.localhost":
-		frappe.throw("Use the isolated demo site.")
+		frappe.throw(_("Use the isolated demo site."))
 	company, sale_wh = "Demo Pharma VN", "Stores - DPV"
 	batch, item = "PHARMA-FLOW-01", "PHARMA-DEMO-01"
 	if frappe.db.exists("Batch", batch):
-		frappe.throw("This sample batch already exists. Existing transactions were preserved.")
+		frappe.throw(_("This sample batch already exists. Existing transactions were preserved."))
 	warehouse = (
 		frappe.get_doc(
-			dict(
-				doctype="Warehouse",
-				warehouse_name="Demo Quarantine",
-				company=company,
-				parent_warehouse="All Warehouses - DPV",
-			)
+			doctype="Warehouse",
+			warehouse_name="Demo Quarantine",
+			company=company,
+			parent_warehouse="All Warehouses - DPV",
 		)
 		.insert()
 		.name
@@ -32,17 +31,13 @@ def run():
 	settings.update(dict(quarantine_warehouse=warehouse, sales_warehouse=sale_wh, expiry_alert_days=90))
 	settings.save()
 	frappe.db.set_single_value("Stock Settings", "pick_serial_and_batch_based_on", "Expiry")
-	frappe.get_doc(
-		dict(doctype="Batch", batch_id=batch, item=item, expiry_date=add_days(today(), 21))
-	).insert()
+	frappe.get_doc(doctype="Batch", batch_id=batch, item=item, expiry_date=add_days(today(), 21)).insert()
 	po = frappe.get_doc(
-		dict(
-			doctype="Purchase Order",
-			company=company,
-			supplier="Demo Pharma Supplier",
-			schedule_date=today(),
-			items=[dict(item_code=item, qty=24, rate=1000, warehouse=warehouse, schedule_date=today())],
-		)
+		doctype="Purchase Order",
+		company=company,
+		supplier="Demo Pharma Supplier",
+		schedule_date=today(),
+		items=[dict(item_code=item, qty=24, rate=1000, warehouse=warehouse, schedule_date=today())],
 	).insert()
 	po.submit()
 	receipt = make_purchase_receipt(po.name)
@@ -54,44 +49,38 @@ def run():
 	payable.insert()
 	payable.submit()
 	release = frappe.get_doc(
-		dict(
-			doctype="Pharma Batch Release",
-			batch_no=batch,
-			qty=24,
-			inspection_notes="Demo package, batch label and expiry inspected.",
-		)
+		doctype="Pharma Batch Release",
+		batch_no=batch,
+		qty=24,
+		inspection_notes="Demo package, batch label and expiry inspected.",
 	).insert()
 	release.submit()
 	rx = frappe.get_doc(
-		dict(
-			doctype="Prescription",
-			naming_series="RX-.YYYY.-.#####",
-			patient_name="Demo Patient B",
-			prescription_date=today(),
-			status="Pending Verification",
-			items=[dict(item_code=item, uom="Nos", prescribed_qty=3)],
-		)
+		doctype="Prescription",
+		naming_series="RX-.YYYY.-.#####",
+		patient_name="Demo Patient B",
+		prescription_date=today(),
+		status="Pending Verification",
+		items=[dict(item_code=item, uom="Nos", prescribed_qty=3)],
 	).insert()
 	rx.status = "Verified"
 	rx.save()
 	sale = frappe.get_doc(
-		dict(
-			doctype="Sales Invoice",
-			company=company,
-			customer="Demo Pharmacy Customer",
-			due_date=today(),
-			update_stock=1,
-			items=[
-				dict(
-					item_code=item,
-					qty=3,
-					rate=1500,
-					warehouse=sale_wh,
-					batch_no=batch,
-					use_serial_batch_fields=1,
-				)
-			],
-		)
+		doctype="Sales Invoice",
+		company=company,
+		customer="Demo Pharmacy Customer",
+		due_date=today(),
+		update_stock=1,
+		items=[
+			dict(
+				item_code=item,
+				qty=3,
+				rate=1500,
+				warehouse=sale_wh,
+				batch_no=batch,
+				use_serial_batch_fields=1,
+			)
+		],
 	).insert()
 	sale.submit()
 	rx.sales_invoice, rx.status = sale.name, "Dispensed"
@@ -110,11 +99,9 @@ def run():
 	credit.insert()
 	credit.submit()
 	recall = frappe.get_doc(
-		dict(
-			doctype="Drug Recall",
-			reason="Fictional supplier notice for the demonstration",
-			batches=[dict(item_code=item, batch_no=batch)],
-		)
+		doctype="Drug Recall",
+		reason="Fictional supplier notice for the demonstration",
+		batches=[dict(item_code=item, batch_no=batch)],
 	).insert()
 	recall.submit()
 	return dict(

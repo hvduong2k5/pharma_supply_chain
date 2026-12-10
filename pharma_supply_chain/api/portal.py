@@ -234,7 +234,7 @@ def list_warehouses():
 
 
 @frappe.whitelist()
-def list_items(search="", item_group=""):
+def list_items(search: str = "", item_group: str = ""):
 	_require_authenticated()
 	settings = _get_settings_dict()
 	filters = {"is_stock_item": 1}
@@ -317,7 +317,7 @@ def list_items(search="", item_group=""):
 
 
 @frappe.whitelist()
-def save_item(payload):
+def save_item(payload: str | dict):
 	_require_authenticated()
 	frappe.only_for(["Stock Manager", "Item Manager", "System Manager"])
 	data = frappe._dict(_parse_json(payload, {}))
@@ -442,7 +442,7 @@ def list_purchase_receipts():
 
 
 @frappe.whitelist()
-def create_purchase_receipt(payload):
+def create_purchase_receipt(payload: str | dict):
 	_require_authenticated()
 	frappe.only_for(["Stock User", "Purchase User", "Stock Manager", "Purchase Manager", "System Manager"])
 	data = frappe._dict(_parse_json(payload, {}))
@@ -532,7 +532,7 @@ def create_purchase_receipt(payload):
 
 
 @frappe.whitelist()
-def list_batches(status="", search=""):
+def list_batches(status: str = "", search: str = ""):
 	_require_authenticated()
 	settings = _get_settings_dict()
 	filters = {}
@@ -619,7 +619,7 @@ def list_batches(status="", search=""):
 
 
 @frappe.whitelist()
-def get_batch_detail(batch_no):
+def get_batch_detail(batch_no: str):
 	_require_authenticated()
 	if not batch_no or not frappe.db.exists("Batch", batch_no):
 		frappe.throw(_("Batch {0} does not exist").format(batch_no), frappe.DoesNotExistError)
@@ -725,7 +725,7 @@ def list_batch_releases():
 
 
 @frappe.whitelist()
-def create_batch_release(batch_no, qty, inspection_notes=""):
+def create_batch_release(batch_no: str, qty: float, inspection_notes: str = ""):
 	_require_authenticated()
 	return release_batch_from_form(batch_no=batch_no, qty=qty, inspection_notes=inspection_notes)
 
@@ -750,7 +750,7 @@ def list_drug_recalls():
 
 
 @frappe.whitelist()
-def create_drug_recall(reason, batches):
+def create_drug_recall(reason: str, batches: str | list):
 	_require_authenticated()
 	frappe.only_for(["Stock Manager", "System Manager"])
 	batch_rows = _parse_json(batches, [])
@@ -779,7 +779,7 @@ def create_drug_recall(reason, batches):
 
 
 @frappe.whitelist()
-def list_prescriptions(status=""):
+def list_prescriptions(status: str = ""):
 	_require_authenticated()
 	frappe.has_permission("Prescription", "read", throw=True)
 	filters = {}
@@ -814,7 +814,7 @@ def list_prescriptions(status=""):
 
 
 @frappe.whitelist()
-def create_prescription(payload):
+def create_prescription(payload: str | dict):
 	_require_authenticated()
 	frappe.has_permission("Prescription", "create", throw=True)
 	data = frappe._dict(_parse_json(payload, {}))
@@ -855,7 +855,7 @@ def create_prescription(payload):
 
 
 @frappe.whitelist()
-def verify_prescription(name):
+def verify_prescription(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription", name)
 	doc.check_permission("write")
@@ -896,7 +896,7 @@ def list_prescription_scans():
 
 
 @frappe.whitelist()
-def get_prescription_scan(name):
+def get_prescription_scan(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
 	doc.check_permission("read")
@@ -904,7 +904,7 @@ def get_prescription_scan(name):
 
 
 @frappe.whitelist()
-def create_prescription_scan(patient_name, customer="", prescription_image=""):
+def create_prescription_scan(patient_name: str, customer: str = "", prescription_image: str = ""):
 	_require_authenticated()
 	frappe.has_permission("Prescription Scan", "create", throw=True)
 	doc = frappe.get_doc(
@@ -921,7 +921,11 @@ def create_prescription_scan(patient_name, customer="", prescription_image=""):
 
 @frappe.whitelist()
 def update_prescription_scan(
-	name, verified_by_pharmacist=None, prescription_image=None, customer=None, items=None
+	name: str,
+	verified_by_pharmacist: int | str | None = None,
+	prescription_image: str | None = None,
+	customer: str | None = None,
+	items: str | list | None = None,
 ):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
@@ -972,7 +976,7 @@ def update_prescription_scan(
 
 
 @frappe.whitelist()
-def list_sales_invoices(is_return=None):
+def list_sales_invoices(is_return: int | str | None = None):
 	_require_authenticated()
 	frappe.has_permission("Sales Invoice", "read", throw=True)
 	filters = {}
@@ -1035,7 +1039,7 @@ def list_sales_invoices(is_return=None):
 
 
 @frappe.whitelist()
-def create_sales_invoice(payload):
+def create_sales_invoice(payload: str | dict):
 	_require_authenticated()
 	frappe.has_permission("Sales Invoice", "create", throw=True)
 	data = frappe._dict(_parse_json(payload, {}))
@@ -1110,7 +1114,7 @@ def create_sales_invoice(payload):
 
 
 @frappe.whitelist()
-def submit_sales_invoice(name):
+def submit_sales_invoice(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("submit")
@@ -1119,7 +1123,7 @@ def submit_sales_invoice(name):
 
 
 @frappe.whitelist()
-def cancel_sales_invoice(name):
+def cancel_sales_invoice(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("cancel")
@@ -1128,7 +1132,7 @@ def cancel_sales_invoice(name):
 
 
 @frappe.whitelist()
-def create_sales_return(source_invoice, warehouse, return_qty_map=None):
+def create_sales_return(source_invoice: str, warehouse: str, return_qty_map: str | dict | None = None):
 	_require_authenticated()
 	frappe.only_for(["Sales Manager", "Accounts Manager", "System Manager"])
 	if not source_invoice or not frappe.db.exists("Sales Invoice", source_invoice):
@@ -1250,7 +1254,13 @@ def get_pos_catalog():
 
 
 @frappe.whitelist()
-def pos_checkout(customer="", items=None, mode_of_payment="Cash", prescription="", warehouse=""):
+def pos_checkout(
+	customer: str = "",
+	items: str | list | None = None,
+	mode_of_payment: str = "Cash",
+	prescription: str = "",
+	warehouse: str = "",
+):
 	_require_authenticated()
 	frappe.has_permission("Sales Invoice", "create", throw=True)
 	cart = _parse_json(items, [])
@@ -1377,7 +1387,9 @@ def pos_checkout(customer="", items=None, mode_of_payment="Cash", prescription="
 
 
 @frappe.whitelist()
-def get_batch_balance_report(warehouse="", days_threshold="90", status="", include_expired=1):
+def get_batch_balance_report(
+	warehouse: str = "", days_threshold: str = "90", status: str = "", include_expired: int = 1
+):
 	_require_authenticated()
 	frappe.only_for(["Stock User", "Stock Manager", "Pharma Pharmacist", "System Manager"])
 	filters = {
@@ -1402,7 +1414,9 @@ def get_pharmacy_settings():
 
 
 @frappe.whitelist()
-def save_pharmacy_settings(quarantine_warehouse, sales_warehouse, return_warehouse="", expiry_alert_days=90):
+def save_pharmacy_settings(
+	quarantine_warehouse: str, sales_warehouse: str, return_warehouse: str = "", expiry_alert_days: int = 90
+):
 	_require_authenticated()
 	frappe.has_permission("Pharmacy Settings", "write", throw=True)
 	doc = frappe.get_single("Pharmacy Settings")

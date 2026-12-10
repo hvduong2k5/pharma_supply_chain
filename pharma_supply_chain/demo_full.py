@@ -1,6 +1,7 @@
 """Idempotent full-featured demo seeder for pharma.localhost."""
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, now_datetime, today
 
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
@@ -606,7 +607,7 @@ def _ensure_batches_and_stock():
 
 def seed_all(force=False):
 	if not force and frappe.local.site != "pharma.localhost":
-		frappe.throw("Use pharma.localhost for demo seeding (or pass force=True).")
+		frappe.throw(_("Use pharma.localhost for demo seeding (or pass force=True)."))
 
 	install_custom_fields()
 	ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
@@ -629,7 +630,7 @@ def seed_all(force=False):
 	_ensure_users()
 	pos_profile = _ensure_pos_profile()
 	_ensure_batches_and_stock()
-	frappe.db.commit()
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- demo seeder commits the seeded dataset
 
 	return {
 		"company": COMPANY,

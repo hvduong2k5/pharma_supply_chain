@@ -1,7 +1,7 @@
 # Thiết kế đầy đủ: AI Prescription Assistant (OCR + LLM + tương tác thuốc + tồn kho + RAG)
 
 > DocType mục tiêu: `pharma_supply_chain` trên nền Frappe/ERPNext v16.
-> Tài liệu liên quan: `docs/plans/ai-prescription-hardening-plan.md` (11 issue #1–#11, epic #12).
+> Tài liệu liên quan: `docs/plans/ai-prescription-hardening-plan.md` (11 issue #1–#11, epic #12); dữ liệu danh mục `ds-thuoc.xlsx`; spec liên thông `api-lien-thong-quoc-gia.openapi.yaml`.
 > Trạng thái: **thiết kế đề xuất** — chưa phải mô tả code đã có.
 > Cập nhật 2026-12-10: Knowledge Base cho RAG ưu tiên **đồng bộ từ dữ liệu thuốc của site hiện tại** (`Item` + hoạt chất/hàm lượng/dạng bào chế); tài liệu dược tải lên chỉ là nguồn bổ sung.
 
@@ -24,7 +24,7 @@
 13. [Yêu cầu phi chức năng](#13-yêu-cầu-phi-chức-năng)
 14. [Nghiệm thu và kiểm thử](#14-nghiệm-thu-và-kiểm-thử)
 15. [Lộ trình triển khai](#15-lộ-trình-triển-khai)
-16. [Câu hỏi mở](#16-câu-hỏi-mở)
+16. [Quyết định đã chốt và câu hỏi mở](#16-quyết-định-đã-chốt-và-câu-hỏi-mở)
 
 ---
 
@@ -590,7 +590,7 @@ Quy tắc RAG:
 
 - Mọi hành động trên phiên: tạo, chạy OCR, sửa, chọn thuốc, acknowledge, verify, tạo đơn/hóa đơn.
 - Lưu: actor, thời gian, trước/sau, model, prompt version, IP (hạn chế).
-- Ảnh đơn: private file, quyền theo role; hạn lưu theo `retention_days`; có thể xóa ảnh sau khi hết hạn nhưng giữ metadata audit.
+- Ảnh đơn: private file, quyền theo role; hạn lưu theo `retention_days` (mặc định 365 ngày, thời hạn chính thức chưa chốt); có thể xóa ảnh sau khi hết hạn nhưng giữ metadata audit.
 - Log không chứa nội dung đơn/ảnh/API key.
 - Consent của khách trước khi gửi ảnh tới dịch vụ AI bên ngoài; nếu không consent → chỉ lưu nội bộ, không gọi Gemini.
 - Export báo cáo có che dữ liệu nhạy cảm.
@@ -824,9 +824,9 @@ Lớp 2 (tùy chọn): Vector
 ### 11.4 Nguồn dữ liệu chuyên môn
 
 - **KB mặc định: dữ liệu thuốc của site hiện tại** (`Item` + mapping hoạt chất + hàm lượng/dạng bào chế + nhóm + hãng + số đăng ký + điều kiện bảo quản). Nguồn này luôn khớp danh mục đang bán nên được ưu tiên khi truy xuất.
-- Danh mục thuốc đã cung cấp (Excel) → Item + mapping hoạt chất; phải kiểm tra đầy đủ hàm lượng/dạng bào chế.
+- Danh mục thuốc `ds-thuoc.xlsx` (54.540 dòng) → Item + mapping hoạt chất; hàm lượng chỉ có 65%, dạng bào chế/đường dùng phải bổ sung, các cột chỉ định/chống chỉ định đang trống.
 - Tài liệu dược tải lên (PDF/MD) chỉ bổ sung nội dung chuyên môn ngoài danh mục và phải được thẩm định.
-- Quyết định 5948/QĐ-BYT (tương tác chống chỉ định) + nguồn được thẩm định có bản quyền nếu có.
+- Quyết định 5948/QĐ-BYT (tương tác chống chỉ định); không có nguồn tương tác được cấp phép khác.
 - Không coi danh mục thuốc là dữ liệu tương tác.
 - Mọi rule có người thẩm định và version.
 
@@ -864,7 +864,7 @@ Lớp 2 (tùy chọn): Vector
 | **Riêng tư** | Consent; retention; private files; không log nội dung nhạy cảm |
 | **Truy vết** | Audit log bất biến sau verify; lưu model/prompt/rule version |
 | **Khả năng bảo trì** | Engine tách module, test độc lập; rule/data versioned |
-| **Đa ngôn ngữ** | Tiếng Việt là chính; thuật ngữ thuốc có thể tiếng Anh |
+| **Đa ngôn ngữ** | Hỗ trợ thông tin/nhãn thuốc Việt–Anh; tiếng Việt là chính |
 | **Khả dụng người dùng** | Confidence rõ ràng, không màu mè; ai cũng biết bước tiếp theo |
 
 ---
@@ -930,17 +930,26 @@ Lớp 2 (tùy chọn): Vector
 
 ---
 
-## 16. Câu hỏi mở
+## 16. Quyết định đã chốt và câu hỏi mở
 
-1. Dữ liệu danh mục thuốc Excel hiện có bao nhiêu dòng, có đủ hoạt chất/hàm lượng/dạng bào chế không?
-2. Có giấy phép dùng nguồn tương tác nào (quốc gia, quốc tế) hay chỉ QĐ 5948?
-3. Dược sĩ chịu trách nhiệm thẩm định rule là ai, quy trình ký duyệt thế nào?
-4. Ảnh đơn thuốc có được gửi ra Gemini (Google) không, hay cần OCR/LLM on-prem vì lý do riêng tư?
-5. Hóa đơn có cho bán một phần đơn không, hay bắt buộc đủ số lượng?
-6. Có cần hỗ trợ đơn điện tử PDF ký số không?
-7. Mức lưu trữ ảnh và dữ liệu bệnh nhân theo quy định nội bộ là bao lâu?
-8. Có cần đa ngôn ngữ cho nhãn thuốc (Việt/Anh) không?
-9. KB từ dữ liệu thuốc site có index cả Item disabled/ngừng bán và phần mô tả tự do của Item không?
+### 16.1 Đã chốt
+
+| # | Vấn đề | Quyết định |
+|---|---|---|
+| 1 | Danh mục thuốc Excel | Import vào site. File `ds-thuoc.xlsx`: sheet `DanhSach` **54.540 dòng thuốc** (22 cột), sheet `DonVi` **54.756 dòng đơn vị tính** (53.804 số đăng ký, 14 đơn vị). Có sẵn: tên, số đăng ký, nhà sản xuất, nước sản xuất, quy cách, thành phần (99%), hàm lượng (65%). **Không có** cột hoạt chất chuẩn hóa và dạng bào chế; cột đường dùng cùng các cột chỉ định/chống chỉ định/cách bảo quản/tác dụng/liều lượng trống 100% → phải tách hoạt chất từ "Thành phần" và bổ sung dữ liệu chuyên môn sau. Cần đối soát chênh lệch số đăng ký giữa 2 sheet khi import. |
+| 2 | Giấy phép nguồn tương tác | **Không có giấy phép** nguồn khác; chỉ dùng QĐ 5948/QĐ-BYT. |
+| 3 | Người thẩm định rule | Người dùng có role profile dược sĩ (`Pharma Pharmacist Profile`, role `Pharma Pharmacist`); quy trình theo workflow Draft → Under Review → Approved/Rejected ở mục 5.3/6.7. |
+| 4 | Gửi ảnh đơn ra Gemini | **Có**, ở bản hiện tại; vẫn giữ consent, retention và che log theo 7.9. |
+| 5 | Bán một phần đơn | **Có thể điều chỉnh** số lượng; bắt buộc ghi lý do và lưu vết. |
+| 6 | Đơn điện tử / PDF | **Có xuất PDF.** Liên thông cổng quốc gia theo `api-lien-thong-quoc-gia.openapi.yaml` (mocapi.congdulieuyte.vn → donthuocquocgia.vn / duocquocgia.com.vn) triển khai ở giai đoạn sau. |
+| 7 | Lưu ảnh/dữ liệu bệnh nhân | **Chưa chốt** thời hạn; tạm giữ theo `retention_days = 365` và tiếp tục lưu. |
+| 8 | Đa ngôn ngữ thông tin thuốc | **Có hỗ trợ ngôn ngữ thuốc** (Việt/Anh); tiếng Việt là chính. |
+
+### 16.2 Còn mở
+
+1. KB từ dữ liệu thuốc site có index cả Item disabled/ngừng bán và phần mô tả tự do của Item không?
+2. Thời hạn lưu chính thức cho ảnh đơn và dữ liệu bệnh nhân (theo quy định pháp lý/nội bộ) là bao lâu?
+3. Thời điểm tích hợp cổng liên thông quốc gia: trong đợt triển khai này hay sau nghiệm thu?
 
 ---
 
