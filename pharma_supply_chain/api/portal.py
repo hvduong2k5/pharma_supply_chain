@@ -937,7 +937,6 @@ def create_prescription_scan(patient_name: str, customer: str = "", prescription
 @frappe.whitelist()
 def update_prescription_scan(
 	name: str,
-	verified_by_pharmacist: int | str | None = None,
 	prescription_image: str | None = None,
 	customer: str | None = None,
 	items: str | list | None = None,
@@ -952,8 +951,6 @@ def update_prescription_scan(
 		doc.prescription_image = prescription_image or None
 	if customer is not None:
 		doc.customer = customer or None
-	if verified_by_pharmacist is not None:
-		doc.verified_by_pharmacist = cint(verified_by_pharmacist)
 
 	parsed_items = _parse_json(items, None)
 	if isinstance(parsed_items, list):
@@ -986,6 +983,17 @@ def update_prescription_scan(
 				},
 			)
 
+	doc.save()
+	return doc.as_dict()
+
+
+@frappe.whitelist()
+def verify_prescription_scan(name: str, verified: int = 1):
+	_require_authenticated()
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	doc = frappe.get_doc("Prescription Scan", name)
+	doc.check_permission("write")
+	doc.verified_by_pharmacist = 1 if cint(verified) else 0
 	doc.save()
 	return doc.as_dict()
 

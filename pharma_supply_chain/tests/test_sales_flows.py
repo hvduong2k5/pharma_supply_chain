@@ -18,9 +18,14 @@ from pharma_supply_chain.api.portal import (
 	pos_checkout,
 	reject_prescription,
 	reopen_prescription,
+	update_prescription_scan,
 	verify_prescription,
+	verify_prescription_scan,
 )
-from pharma_supply_chain.api.prescription_ai import create_sales_invoice_from_scan
+from pharma_supply_chain.api.prescription_ai import (
+	create_prescription_from_scan,
+	create_sales_invoice_from_scan,
+)
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 
@@ -802,3 +807,183 @@ class TestSalesCustomerRequirements(IntegrationTestCase):
 
 		found_by_phone = search_customers(query=phone_55, limit=20, offset=0)
 		self.assertTrue(any(r["name"] == cust_55["name"] for r in found_by_phone["items"]))
+
+
+SCAN_SALES_ONLY = "scan_sales_only@example.com"
+SCAN_PHARMACIST = "scan_pharmacist@example.com"
+SCAN_CUSTOMER = "SCAN RBAC Customer"
+
+
+class TestPrescriptionScanVerificationRBAC(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		if not frappe.db.exists("Company", SCR_COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": SCR_COMPANY,
+					"abbr": SCR_ABBR,
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+
+		parent_wh = f"All Warehouses - {SCR_ABBR}"
+		for full_name, short_name, restricted in (
+			(SCR_Q_WH, "Quarantine", 1),
+			(SCR_S_WH, "Sales", 0),
+			(SCR_R_WH, "Return", 1),
+		):
+			if not frappe.db.exists("Warehouse", full_name):
+				frappe.get_doc(
+					{
+						"doctype": "Warehouse",
+						"warehouse_name": short_name,
+						"company": SCR_COMPANY,
+						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
+						"pharma_is_restricted_for_sale": restricted,
+					}
+				).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Customer", SCAN_CUSTOMER):
+			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+			terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": SCAN_CUSTOMER,
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Item", SCR_OTC_ITEM):
+			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": SCR_OTC_ITEM,
+					"item_name": "SCR Paracetamol 500mg",
+					"item_group": ig,
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+					"has_batch_no": 1,
+					"create_new_batch": 1,
+					"has_expiry_date": 1,
+					"shelf_life_in_days": 730,
+					"pharma_is_prescription_drug": 0,
+				}
+			).insert(ignore_permissions=True)
+
+		_ensure_cust_user(SCAN_SALES_ONLY, "Scan Sales Only", ["Sales User"])
+		_ensure_cust_user(SCAN_PHARMACIST, "Scan Pharmacist", ["Sales User", "Pharma Pharmacist"])
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.quarantine_warehouse = SCR_Q_WH
+		settings.sales_warehouse = SCR_S_WH
+		settings.return_warehouse = SCR_R_WH
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def _create_scanned_doc(self):
+		return frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "Bệnh nhân Kiểm Quyền Scan",
+				"customer": SCAN_CUSTOMER,
+				"scan_status": "Scanned",
+				"items": [
+					{
+						"extracted_drug_name": "SCR Paracetamol 500mg",
+						"matched_item": SCR_OTC_ITEM,
+						"qty": 2,
+						"uom": "Viên",
+						"is_prescription_drug": 0,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+
+	def test_sales_user_only_cannot_verify_scan_via_api(self):
+		scan = self._create_scanned_doc()
+		frappe.set_user(SCAN_SALES_ONLY)
+		with self.assertRaises(frappe.PermissionError):
+			verify_prescription_scan(scan.name, 1)
+
+	def test_sales_user_only_cannot_toggle_verified_flag_via_doc_save(self):
+		scan = self._create_scanned_doc()
+		frappe.set_user(SCAN_SALES_ONLY)
+		doc = frappe.get_doc("Prescription Scan", scan.name)
+		doc.verified_by_pharmacist = 1
+		with self.assertRaises(frappe.PermissionError):
+			doc.save()
+
+	def test_sales_user_only_can_still_edit_customer_and_items(self):
+		scan = self._create_scanned_doc()
+		frappe.set_user(SCAN_SALES_ONLY)
+		updated = update_prescription_scan(
+			name=scan.name,
+			customer=SCAN_CUSTOMER,
+			items=[
+				{
+					"extracted_drug_name": "Paracetamol 500mg (edited)",
+					"matched_item": SCR_OTC_ITEM,
+					"qty": 4,
+					"dosage_instruction": "Uống sau ăn",
+				}
+			],
+		)
+		self.assertEqual(updated["verified_by_pharmacist"], 0)
+		self.assertEqual(len(updated["items"]), 1)
+		self.assertEqual(updated["items"][0]["qty"], 4)
+
+	def test_sales_user_only_cannot_create_rx_or_invoice_from_verified_scan(self):
+		scan = self._create_scanned_doc()
+		frappe.set_user(SCAN_PHARMACIST)
+		verify_prescription_scan(scan.name, 1)
+
+		frappe.set_user(SCAN_SALES_ONLY)
+		with self.assertRaises(frappe.PermissionError):
+			create_prescription_from_scan(scan.name)
+		with self.assertRaises(frappe.PermissionError):
+			create_sales_invoice_from_scan(scan.name)
+
+	def test_pharmacist_with_sales_user_can_verify_and_create_rx_and_invoice(self):
+		scan = self._create_scanned_doc()
+		frappe.set_user(SCAN_PHARMACIST)
+		verified = verify_prescription_scan(scan.name, 1)
+		self.assertEqual(verified["verified_by_pharmacist"], 1)
+		self.assertEqual(verified["verified_by"], SCAN_PHARMACIST)
+		self.assertTrue(verified["verified_on"])
+
+		rx_res = create_prescription_from_scan(scan.name)
+		self.assertTrue(rx_res["prescription"])
+
+		inv_res = create_sales_invoice_from_scan(scan.name)
+		self.assertTrue(inv_res["sales_invoice"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", inv_res["sales_invoice"], "customer"), SCAN_CUSTOMER)
+
+	def test_system_manager_can_verify_and_unverify_scan(self):
+		scan = self._create_scanned_doc()
+		frappe.set_user("Administrator")
+		verified = verify_prescription_scan(scan.name, 1)
+		self.assertEqual(verified["verified_by_pharmacist"], 1)
+		self.assertEqual(verified["verified_by"], "Administrator")
+		self.assertTrue(verified["verified_on"])
+
+		unverified = verify_prescription_scan(scan.name, 0)
+		self.assertEqual(unverified["verified_by_pharmacist"], 0)
+		self.assertIsNone(unverified["verified_by"])
+		self.assertIsNone(unverified["verified_on"])

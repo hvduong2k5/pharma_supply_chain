@@ -1,5 +1,9 @@
 frappe.ui.form.on("Prescription Scan", {
 	refresh(frm) {
+		const canVerify =
+			frappe.user.has_role("Pharma Pharmacist") || frappe.user.has_role("System Manager");
+		frm.set_df_property("verified_by_pharmacist", "read_only", canVerify ? 0 : 1);
+
 		if (frm.is_new()) return;
 
 		const status = frm.doc.scan_status || "Pending";

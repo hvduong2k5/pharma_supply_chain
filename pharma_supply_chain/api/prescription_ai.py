@@ -370,8 +370,11 @@ def _create_prescription_record(scan_doc):
 def create_prescription_from_scan(docname: str):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
-	if not {"System Manager", "Pharma Pharmacist", "Sales User"}.intersection(frappe.get_roles()):
-		frappe.throw(_("You are not permitted to create Prescriptions."), frappe.PermissionError)
+	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
+		frappe.throw(
+			_("Chỉ Dược sĩ (Pharma Pharmacist) mới được tạo Đơn thuốc từ phiên quét AI."),
+			frappe.PermissionError,
+		)
 	if not scan_doc.verified_by_pharmacist:
 		frappe.throw(_("Pharmacist must verify the scanned result before creating a Prescription."))
 	rx_name = _create_prescription_record(scan_doc)
@@ -382,6 +385,11 @@ def create_prescription_from_scan(docname: str):
 def create_sales_invoice_from_scan(docname: str):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
+	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
+		frappe.throw(
+			_("Chỉ Dược sĩ (Pharma Pharmacist) mới được tạo Hóa đơn bán từ phiên quét AI."),
+			frappe.PermissionError,
+		)
 	if not scan_doc.verified_by_pharmacist:
 		frappe.throw(_("Pharmacist verification is required before creating a Sales Invoice."))
 	if scan_doc.sales_invoice and frappe.db.exists("Sales Invoice", scan_doc.sales_invoice):
