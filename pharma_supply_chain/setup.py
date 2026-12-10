@@ -184,6 +184,13 @@ def setup_pharma_defaults():
 			"Item",
 			(("Stock Manager", ("select", "read", "create", "write")),),
 		),
+		(
+			"Customer",
+			(
+				("Sales Manager", ("select", "read", "create", "write")),
+				("Pharma Pharmacist", ("select", "read", "create", "write")),
+			),
+		),
 	):
 		if frappe.db.exists("DocType", target_dt):
 			from frappe.permissions import add_permission, update_permission_property

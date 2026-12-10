@@ -1,7 +1,13 @@
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import today
+from frappe.utils import flt, today
 
+from pharma_supply_chain.api.customers import (
+	create_customer,
+	get_customer,
+	search_customers,
+	update_customer,
+)
 from pharma_supply_chain.api.portal import create_sales_invoice, pos_checkout
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
@@ -14,6 +20,13 @@ RETURN_WH = f"Return - {ABBR}"
 CUSTOMER = "TSG Walk-in Customer"
 OTC_ITEM = "TSG-PARA-500"
 ETC_ITEM = "TSG-AMOX-500"
+
+CUST_COMPANY = "Test Customer API Co"
+CUST_ABBR = "TCA"
+CUST_ITEM = "TCA-CONSULT-OTC"
+CUST_STOREKEEPER = "tca_storekeeper@example.com"
+CUST_PHARMACIST = "tca_pharmacist@example.com"
+CUST_MANAGER = "tca_manager@example.com"
 
 
 def _make_prescription(status):
@@ -36,6 +49,20 @@ def _make_prescription(status):
 	)
 	doc.insert(ignore_permissions=True)
 	return doc
+
+
+def _ensure_cust_user(email, first_name, roles):
+	if not frappe.db.exists("User", email):
+		u = frappe.new_doc("User")
+		u.email = email
+		u.first_name = first_name
+		u.user_type = "System User"
+		u.send_welcome_email = 0
+		u.insert(ignore_permissions=True)
+	else:
+		u = frappe.get_doc("User", email)
+	u.set("roles", [{"role": r} for r in roles])
+	u.save(ignore_permissions=True)
 
 
 class TestSalesGuard(IntegrationTestCase):
@@ -153,3 +180,267 @@ class TestSalesGuard(IntegrationTestCase):
 			create_sales_invoice(
 				{"customer": CUSTOMER, "items": [{"item_code": ETC_ITEM, "qty": 1, "rate": 1000}]}
 			)
+
+
+class TestCustomerAPI(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		if not frappe.db.exists("Company", CUST_COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": CUST_COMPANY,
+					"abbr": CUST_ABBR,
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Item", CUST_ITEM):
+			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": CUST_ITEM,
+					"item_name": "TCA OTC Vitamin C",
+					"item_group": ig,
+					"stock_uom": "Viên",
+					"is_stock_item": 0,
+					"pharma_is_prescription_drug": 0,
+				}
+			).insert(ignore_permissions=True)
+
+		_ensure_cust_user(CUST_STOREKEEPER, "TCA Storekeeper", ["Stock User", "Purchase User"])
+		_ensure_cust_user(CUST_PHARMACIST, "TCA Pharmacist", ["Sales User", "Pharma Pharmacist"])
+		_ensure_cust_user(
+			CUST_MANAGER,
+			"TCA Manager",
+			["Stock Manager", "Purchase Manager", "Sales Manager", "Accounts Manager"],
+		)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def test_pharmacist_can_create_customer_with_name_and_phone(self):
+		frappe.set_user(CUST_PHARMACIST)
+		tag = frappe.generate_hash(length=5).upper()
+		created = create_customer(
+			{
+				"customer_name": f"  Nguyễn   Văn  {tag} ",
+				"mobile_no": "0901 234 567",
+				"email_id": f"khach.{tag.lower()}@example.com",
+				"tax_id": f"010-{tag}",
+			}
+		)
+
+		self.assertEqual(created["customer_name"], f"Nguyễn Văn {tag}")
+		self.assertEqual(created["mobile_no"], "0901234567")
+		self.assertEqual(created["tax_id"], f"010{tag}")
+		self.assertTrue(created["customer_primary_contact"])
+
+		fetched = get_customer(created["name"])
+		self.assertEqual(fetched["customer"]["name"], created["name"])
+		self.assertEqual(fetched["customer"]["mobile_no"], "0901234567")
+		self.assertEqual(fetched["invoices"], [])
+		self.assertEqual(fetched["summary"]["total_invoices"], 0)
+
+	def test_create_customer_requires_name(self):
+		frappe.set_user(CUST_PHARMACIST)
+		with self.assertRaises(frappe.ValidationError):
+			create_customer({"customer_name": "   ", "mobile_no": "0902333444"})
+
+	def test_duplicate_mobile_tax_id_and_name_rejected(self):
+		frappe.set_user(CUST_PHARMACIST)
+		tag = frappe.generate_hash(length=5).upper()
+		first = create_customer(
+			{
+				"customer_name": f"Trần Thị Trùng {tag}",
+				"mobile_no": "0903 111 222",
+				"tax_id": f"MST-{tag}",
+			}
+		)
+		self.assertEqual(first["mobile_no"], "0903111222")
+
+		with self.assertRaises(frappe.ValidationError):
+			create_customer(
+				{
+					"customer_name": f"Khách Khác A {tag}",
+					"mobile_no": "+84903111222",
+				}
+			)
+
+		with self.assertRaises(frappe.ValidationError):
+			create_customer(
+				{
+					"customer_name": f"Khách Khác B {tag}",
+					"mobile_no": "0903-111-222",
+				}
+			)
+
+		with self.assertRaises(frappe.ValidationError):
+			create_customer(
+				{
+					"customer_name": f"Khách Khác C {tag}",
+					"mobile_no": "0903444555",
+					"tax_id": f"mst {tag.lower()}",
+				}
+			)
+
+		with self.assertRaises(frappe.ValidationError):
+			create_customer(
+				{
+					"customer_name": f"  trần thị trùng   {tag.lower()} ",
+					"mobile_no": "0903666777",
+				}
+			)
+
+		second = create_customer(
+			{
+				"customer_name": f"Trần Thị Trùng {tag}",
+				"mobile_no": "0903666777",
+				"allow_duplicate_name": 1,
+			}
+		)
+		self.assertNotEqual(second["name"], first["name"])
+		self.assertEqual(second["mobile_no"], "0903666777")
+
+	def test_weak_role_cannot_create_or_update_customer(self):
+		frappe.set_user(CUST_PHARMACIST)
+		tag = frappe.generate_hash(length=5).upper()
+		cust = create_customer(
+			{
+				"customer_name": f"Khách Quyền {tag}",
+				"mobile_no": "0904555666",
+			}
+		)
+
+		frappe.set_user(CUST_STOREKEEPER)
+		with self.assertRaises(frappe.PermissionError):
+			create_customer(
+				{
+					"customer_name": f"Thủ Kho Tạo {tag}",
+					"mobile_no": "0904777888",
+				}
+			)
+
+		with self.assertRaises(frappe.PermissionError):
+			update_customer(cust["name"], {"customer_name": "Thủ kho sửa"})
+
+		frappe.set_user(CUST_PHARMACIST)
+		with self.assertRaises(frappe.PermissionError):
+			update_customer(cust["name"], {"disabled": 1})
+
+	def test_manager_can_update_and_disable_customer_with_audit_trail(self):
+		frappe.set_user(CUST_PHARMACIST)
+		tag = frappe.generate_hash(length=5).upper()
+		cust = create_customer(
+			{
+				"customer_name": f"Lê Văn Cũ {tag}",
+				"mobile_no": "0905111222",
+				"email_id": f"old.{tag.lower()}@example.com",
+			}
+		)
+
+		frappe.set_user(CUST_MANAGER)
+		updated = update_customer(
+			cust["name"],
+			{
+				"customer_name": f"Lê Văn Mới {tag}",
+				"mobile_no": "+84 905 999 888",
+				"email_id": f"new.{tag.lower()}@example.com",
+				"tax_id": f"030-{tag}",
+				"disabled": 1,
+			},
+		)
+
+		self.assertEqual(updated["customer_name"], f"Lê Văn Mới {tag}")
+		self.assertEqual(updated["mobile_no"], "0905999888")
+		self.assertEqual(updated["email_id"], f"new.{tag.lower()}@example.com")
+		self.assertEqual(updated["tax_id"], f"030{tag}")
+		self.assertEqual(updated["disabled"], 1)
+
+		reloaded_cust = frappe.get_doc("Customer", cust["name"])
+		self.assertEqual(reloaded_cust.mobile_no, "0905999888")
+		self.assertEqual(reloaded_cust.email_id, f"new.{tag.lower()}@example.com")
+
+		contact_doc = frappe.get_doc("Contact", reloaded_cust.customer_primary_contact)
+		self.assertEqual(contact_doc.mobile_no, "0905999888")
+		self.assertEqual(contact_doc.email_id, f"new.{tag.lower()}@example.com")
+
+		res_default = search_customers(query=tag)
+		self.assertFalse(any(r["name"] == cust["name"] for r in res_default["items"]))
+		res_with_disabled = search_customers(query=tag, include_disabled=1)
+		self.assertTrue(any(r["name"] == cust["name"] for r in res_with_disabled["items"]))
+
+		self.assertTrue(frappe.db.exists("Version", {"ref_doctype": "Customer", "docname": cust["name"]}))
+
+	def test_search_customers_pagination_and_get_customer_history(self):
+		frappe.set_user(CUST_PHARMACIST)
+		tag = frappe.generate_hash(length=5).upper()
+		created_list = []
+		base_digits = str(abs(hash(tag)))[:6].ljust(6, "0")
+		for idx in range(5):
+			created_list.append(
+				create_customer(
+					{
+						"customer_name": f"Phân Trang {tag} #{idx}",
+						"mobile_no": f"091{idx}{base_digits}",
+					}
+				)
+			)
+
+		target = created_list[0]
+		target_phone = f"0988{base_digits}"
+		update_customer(target["name"], {"mobile_no": target_phone})
+
+		page1 = search_customers(query=tag, limit=2, offset=0)
+		self.assertEqual(page1["total"], 5)
+		self.assertEqual(len(page1["items"]), 2)
+		self.assertTrue(page1["has_more"])
+
+		page3 = search_customers(query=tag, limit=2, offset=4)
+		self.assertEqual(page3["total"], 5)
+		self.assertEqual(len(page3["items"]), 1)
+		self.assertFalse(page3["has_more"])
+
+		by_phone = search_customers(query=f"{target_phone[:4]} {target_phone[4:]}")
+		self.assertTrue(any(r["name"] == target["name"] for r in by_phone["items"]))
+
+		frappe.set_user(CUST_MANAGER)
+		inv = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": CUST_COMPANY,
+				"customer": target["name"],
+				"currency": "VND",
+				"conversion_rate": 1,
+				"selling_price_list": "Standard Selling",
+				"price_list_currency": "VND",
+				"plc_conversion_rate": 1,
+				"posting_date": today(),
+				"due_date": today(),
+				"update_stock": 0,
+				"items": [
+					{
+						"item_code": CUST_ITEM,
+						"qty": 2,
+						"rate": 15000,
+					}
+				],
+			}
+		)
+		inv.insert()
+		inv.submit()
+
+		frappe.set_user(CUST_PHARMACIST)
+		details = get_customer(target["name"])
+		self.assertEqual(details["summary"]["total_invoices"], 1)
+		self.assertEqual(flt(details["summary"]["total_spent"]), flt(inv.grand_total))
+		self.assertEqual(len(details["invoices"]), 1)
+		self.assertEqual(details["invoices"][0]["name"], inv.name)
