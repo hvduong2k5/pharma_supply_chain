@@ -269,7 +269,7 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 		inv_res = create_sales_invoice_from_scan(scan.name)
 		self.assertTrue(inv_res.get("sales_invoice"))
 		scan.reload()
-		self.assertEqual(scan.scan_status, "Invoiced")
+		self.assertEqual(scan.scan_status, "Invoice Draft")
 		self.assertEqual(frappe.db.get_value("Sales Invoice", inv_res["sales_invoice"], "docstatus"), 0)
 
 	def test_near_expiry_report_and_alerts(self):

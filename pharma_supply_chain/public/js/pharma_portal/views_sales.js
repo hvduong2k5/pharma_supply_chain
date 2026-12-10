@@ -204,6 +204,8 @@
 				PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
 				PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
 				PP.list("pharma_supply_chain.api.portal.list_prescriptions", {
+					status: "Verified",
+					available_only: 1,
 					limit: 100,
 				}).catch(() => []),
 			]);
@@ -430,6 +432,9 @@
 								<select id="sinv-rx" class="pp-select">
 									<option value="">-- Không đính kèm đơn thuốc --</option>
 									${allPrescriptions
+										.filter(
+											(rx) => rx.status === "Verified" && !rx.sales_invoice
+										)
 										.map(
 											(rx) =>
 												`<option value="${PP.escape(rx.name)}" ${
@@ -438,7 +443,7 @@
 														: ""
 												}>${PP.escape(rx.name)} — ${PP.escape(
 													rx.patient_name
-												)} [${PP.escape(rx.status)}]</option>`
+												)} [Đã xác minh]</option>`
 										)
 										.join("")}
 								</select>

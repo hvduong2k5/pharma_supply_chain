@@ -455,6 +455,6 @@ def create_sales_invoice_from_scan(docname: str):
 	assert_prescription_allowed(inv.items, scan_doc.prescription)
 	inv.insert()
 	scan_doc.sales_invoice = inv.name
-	scan_doc.scan_status = "Invoiced"
+	scan_doc.scan_status = "Invoiced" if inv.docstatus == 1 else "Invoice Draft"
 	scan_doc.save()
 	return {"sales_invoice": inv.name, "prescription": scan_doc.prescription}

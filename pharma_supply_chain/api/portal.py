@@ -884,12 +884,14 @@ def create_drug_recall(reason: str, batches: str | list):
 
 
 @frappe.whitelist()
-def list_prescriptions(status: str = "", limit: int = 20, start: int = 0):
+def list_prescriptions(status: str = "", available_only: int = 0, limit: int = 20, start: int = 0):
 	_require_authenticated()
 	frappe.has_permission("Prescription", "read", throw=True)
 	filters = {}
 	if status:
 		filters["status"] = status
+	if cint(available_only):
+		filters["sales_invoice"] = ["is", "not set"]
 	page = _paginate(
 		"Prescription",
 		filters=filters,

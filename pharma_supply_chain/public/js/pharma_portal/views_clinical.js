@@ -1004,7 +1004,8 @@
 											${
 												caps.can_verify_rx &&
 												activeDoc.verified_by_pharmacist &&
-												activeDoc.scan_status !== "Invoiced"
+												activeDoc.scan_status !== "Invoiced" &&
+												activeDoc.scan_status !== "Invoice Draft"
 													? `<button type="button" class="pp-btn" id="scan-unverify-btn">↺ Bỏ xác minh</button>`
 													: ""
 											}

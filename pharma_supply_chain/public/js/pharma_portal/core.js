@@ -163,6 +163,7 @@
 			Rejected: ["Đã từ chối", "pp-pill-recalled"],
 			Pending: ["Chờ quét", "pp-pill-draft"],
 			Scanned: ["Đã quét AI", "pp-pill-verified"],
+			"Invoice Draft": ["Hóa đơn nháp", "pp-pill-quarantine"],
 			Invoiced: ["Đã lập hóa đơn", "pp-pill-released"],
 			Draft: ["Bản nháp", "pp-pill-draft"],
 			Submitted: ["Đã xác nhận", "pp-pill-released"],

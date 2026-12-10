@@ -33,6 +33,14 @@ frappe.ui.form.on("Prescription Scan", {
 					"orange"
 				);
 			}
+		} else if (status === "Invoice Draft") {
+			frm.set_intro(
+				__(
+					"Đã tạo Hóa đơn nháp {0}. Vui lòng kiểm tra và Submit hóa đơn để hoàn tất (Invoiced).",
+					[frappe.utils.escape_html(frm.doc.sales_invoice || "")]
+				),
+				"blue"
+			);
 		} else if (status === "Invoiced") {
 			frm.set_intro(
 				__("Đã hoàn tất lập Hóa đơn bán {0} từ kết quả quét AI.", [
@@ -42,7 +50,7 @@ frappe.ui.form.on("Prescription Scan", {
 			);
 		}
 
-		if (frm.doc.scan_status !== "Invoiced") {
+		if (frm.doc.scan_status !== "Invoiced" && frm.doc.scan_status !== "Invoice Draft") {
 			const scan_btn = frm.add_custom_button(__("Quét đơn AI"), () => {
 				frappe.call({
 					method: "pharma_supply_chain.api.prescription_ai.scan_prescription",

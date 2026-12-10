@@ -24,10 +24,17 @@ after_migrate = "pharma_supply_chain.setup.install_custom_fields"
 scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
 doc_events = {
 	"Sales Invoice": {
-		"validate": "pharma_supply_chain.quality.invoice",
-		"before_submit": "pharma_supply_chain.quality.invoice",
+		"validate": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+		],
+		"before_submit": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+		],
 		"on_submit": "pharma_supply_chain.dispensing.dispense",
 		"on_cancel": "pharma_supply_chain.dispensing.undo_dispense",
+		"on_trash": "pharma_supply_chain.dispensing.unlink_draft_invoice",
 	},
 	"POS Invoice": {
 		"validate": "pharma_supply_chain.quality.invoice",
