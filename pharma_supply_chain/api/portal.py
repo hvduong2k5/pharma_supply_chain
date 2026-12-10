@@ -450,9 +450,18 @@ def create_purchase_receipt(payload: str | dict):
 	settings = _get_settings_dict()
 	company = data.get("company") or _get_default_company(settings)
 	currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
-	default_wh = data.get("warehouse") or settings.get("quarantine_warehouse")
+	quarantine_wh = settings.get("quarantine_warehouse")
+	requested_wh = (data.get("warehouse") or "").strip()
+	if quarantine_wh and requested_wh and requested_wh != quarantine_wh:
+		frappe.throw(
+			_(
+				"Nhập kho mới bắt buộc đưa vào Kho Cách Ly '{0}' để chờ kiểm định QC (không được nhập trực tiếp vào '{1}')."
+			).format(quarantine_wh, requested_wh),
+			title=_("Quarantine Receipt Violation"),
+		)
+	default_wh = quarantine_wh or requested_wh
 	if not default_wh:
-		frappe.throw(_("Vui lòng chọn kho nhập hoặc cấu hình Kho Cách Ly trong Pharmacy Settings."))
+		frappe.throw(_("Vui lòng cấu hình Kho Cách Ly trong Pharmacy Settings trước khi nhập kho."))
 
 	supplier = data.get("supplier") or frappe.db.get_value("Supplier", {"disabled": 0}, "name")
 	if not supplier:

@@ -735,23 +735,11 @@
 								</select>
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Kho tiếp nhận mặc định <span class="pp-req">*</span></label>
-								<select id="pr-warehouse" class="pp-select">
-									${(parties.warehouses || [])
-										.map(
-											(w) =>
-												`<option value="${PP.escape(w.name)}" ${
-													w.name === settings.quarantine_warehouse
-														? "selected"
-														: ""
-												}>${PP.escape(w.name)} ${
-													w.pharma_is_restricted_for_sale
-														? "(Kho cách ly/hạn chế)"
-														: ""
-												}</option>`
-										)
-										.join("")}
-								</select>
+								<label class="pp-label">Kho tiếp nhận (Bắt buộc — Chuẩn GSP) <span class="pp-req">*</span></label>
+								<input type="text" id="pr-warehouse" class="pp-input pp-mono" value="${PP.escape(
+									settings.quarantine_warehouse || ""
+								)}" readonly />
+								<div class="pp-help">Mọi phiếu nhập mới đều phải đi qua Kho Cách Ly trước khi Quản lý duyệt nhả sang Kho Bán Hàng.</div>
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Ngày nhập kho</label>
