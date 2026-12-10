@@ -484,9 +484,14 @@ def _mark_scan_failed(doc, exc):
 	frappe.log_error(message=str(exc), title="Gemini Prescription Scan Failed")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def scan_prescription(docname: str):
 	"""Start an AI prescription scan (AI-08).
+
+	POST-only: the scan mutates state (sets ``Processing`` and enqueues a
+	background job), which must not be reachable via GET — GET requests
+	skip CSRF checks and their DB changes are rolled back, but the
+	enqueued job would escape that rollback.
 
 	Returns immediately (<1s). When live Gemini is needed (API key + image),
 	the scan runs in a background job and the doc is left in ``Processing``
