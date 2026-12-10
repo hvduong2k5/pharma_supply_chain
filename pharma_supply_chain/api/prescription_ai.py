@@ -401,9 +401,11 @@ def create_sales_invoice_from_scan(docname: str):
 
 	company = frappe.db.get_value("Warehouse", sales_warehouse, "company")
 	company_currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
-	customer = scan_doc.customer or frappe.db.get_value("Customer", {"disabled": 0}, "name")
+	customer = (scan_doc.customer or "").strip()
 	if not customer:
-		frappe.throw(_("Please select a Customer on the Prescription Scan."))
+		frappe.throw(_("Vui lòng chọn Khách hàng."))
+	if not frappe.db.exists("Customer", {"name": customer, "disabled": 0}):
+		frappe.throw(_("Khách hàng {0} không tồn tại hoặc đã bị vô hiệu hóa.").format(customer))
 
 	selling_pl = frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling"
 	if not frappe.db.exists("Price List", selling_pl):

@@ -1,6 +1,6 @@
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import flt, today
+from frappe.utils import add_days, flt, today
 
 from pharma_supply_chain.api.customers import (
 	create_customer,
@@ -8,7 +8,13 @@ from pharma_supply_chain.api.customers import (
 	search_customers,
 	update_customer,
 )
-from pharma_supply_chain.api.portal import create_sales_invoice, pos_checkout
+from pharma_supply_chain.api.portal import (
+	create_batch_release,
+	create_purchase_receipt,
+	create_sales_invoice,
+	pos_checkout,
+)
+from pharma_supply_chain.api.prescription_ai import create_sales_invoice_from_scan
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 
@@ -444,3 +450,272 @@ class TestCustomerAPI(IntegrationTestCase):
 		self.assertEqual(flt(details["summary"]["total_spent"]), flt(inv.grand_total))
 		self.assertEqual(len(details["invoices"]), 1)
 		self.assertEqual(details["invoices"][0]["name"], inv.name)
+
+
+SCR_COMPANY = "Test Sales Customer Req Co"
+SCR_ABBR = "SCR"
+SCR_Q_WH = f"Quarantine - {SCR_ABBR}"
+SCR_S_WH = f"Sales - {SCR_ABBR}"
+SCR_R_WH = f"Return - {SCR_ABBR}"
+SCR_SUPPLIER = "SCR Pharma Supplier"
+SCR_OTC_ITEM = "SCR-PARA-500"
+SCR_ETC_ITEM = "SCR-AMOX-500"
+SCR_PHARMACIST = "scr_pharmacist@example.com"
+SCR_MANAGER = "scr_manager@example.com"
+
+
+class TestSalesCustomerRequirements(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		if not frappe.db.exists("Company", SCR_COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": SCR_COMPANY,
+					"abbr": SCR_ABBR,
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+
+		parent_wh = f"All Warehouses - {SCR_ABBR}"
+		for full_name, short_name, restricted in (
+			(SCR_Q_WH, "Quarantine", 1),
+			(SCR_S_WH, "Sales", 0),
+			(SCR_R_WH, "Return", 1),
+		):
+			if not frappe.db.exists("Warehouse", full_name):
+				frappe.get_doc(
+					{
+						"doctype": "Warehouse",
+						"warehouse_name": short_name,
+						"company": SCR_COMPANY,
+						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
+						"pharma_is_restricted_for_sale": restricted,
+					}
+				).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Supplier", SCR_SUPPLIER):
+			sg = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name") or "All Supplier Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Supplier",
+					"supplier_name": SCR_SUPPLIER,
+					"supplier_group": sg,
+					"supplier_type": "Company",
+				}
+			).insert(ignore_permissions=True)
+
+		ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+		for code, name, is_etc in (
+			(SCR_OTC_ITEM, "SCR Paracetamol 500mg", 0),
+			(SCR_ETC_ITEM, "SCR Amoxicillin 500mg", 1),
+		):
+			if not frappe.db.exists("Item", code):
+				frappe.get_doc(
+					{
+						"doctype": "Item",
+						"item_code": code,
+						"item_name": name,
+						"item_group": ig,
+						"stock_uom": "Viên",
+						"is_stock_item": 1,
+						"has_batch_no": 1,
+						"create_new_batch": 1,
+						"has_expiry_date": 1,
+						"shelf_life_in_days": 730,
+						"pharma_is_prescription_drug": is_etc,
+					}
+				).insert(ignore_permissions=True)
+
+		_ensure_cust_user(SCR_PHARMACIST, "SCR Pharmacist", ["Sales User", "Pharma Pharmacist"])
+		_ensure_cust_user(
+			SCR_MANAGER,
+			"SCR Manager",
+			["Stock Manager", "Purchase Manager", "Sales Manager", "Accounts Manager"],
+		)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.quarantine_warehouse = SCR_Q_WH
+		settings.sales_warehouse = SCR_S_WH
+		settings.return_warehouse = SCR_R_WH
+		settings.save(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def test_pos_checkout_rejects_missing_customer(self):
+		frappe.set_user(SCR_PHARMACIST)
+		with self.assertRaises(frappe.ValidationError):
+			pos_checkout(customer="", warehouse=SCR_S_WH, items=[{"item_code": SCR_OTC_ITEM, "qty": 1, "rate": 1500}])
+
+	def test_create_sales_invoice_rejects_missing_customer(self):
+		frappe.set_user(SCR_PHARMACIST)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice(
+				{
+					"company": SCR_COMPANY,
+					"warehouse": SCR_S_WH,
+					"customer": "",
+					"items": [{"item_code": SCR_OTC_ITEM, "qty": 1, "rate": 1500}],
+				}
+			)
+
+	def test_create_sales_invoice_from_scan_rejects_missing_customer(self):
+		frappe.set_user("Administrator")
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "SCR Patient No Customer",
+				"customer": None,
+				"verified_by_pharmacist": 1,
+				"scan_status": "Scanned",
+				"items": [
+					{
+						"extracted_drug_name": "SCR Paracetamol 500mg",
+						"matched_item": SCR_OTC_ITEM,
+						"qty": 2,
+						"uom": "Viên",
+						"is_prescription_drug": 0,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user(SCR_PHARMACIST)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice_from_scan(scan.name)
+
+	def test_new_customer_checkout_and_invoice_preserve_customer_and_receipt_info(self):
+		tag = frappe.generate_hash(length=5).upper()
+		otc_batch = f"SCR-OTC-{tag}"
+		etc_batch = f"SCR-ETC-{tag}"
+
+		frappe.set_user(SCR_MANAGER)
+		create_purchase_receipt(
+			{
+				"company": SCR_COMPANY,
+				"supplier": SCR_SUPPLIER,
+				"warehouse": SCR_Q_WH,
+				"items": [
+					{
+						"item_code": SCR_OTC_ITEM,
+						"qty": 30,
+						"rate": 800,
+						"batch_no": otc_batch,
+						"expiry_date": add_days(today(), 120),
+					},
+					{
+						"item_code": SCR_ETC_ITEM,
+						"qty": 30,
+						"rate": 1200,
+						"batch_no": etc_batch,
+						"expiry_date": add_days(today(), 150),
+					},
+				],
+			}
+		)
+		create_batch_release(batch_no=otc_batch, qty=30, inspection_notes="SCR OTC OK")
+		create_batch_release(batch_no=etc_batch, qty=30, inspection_notes="SCR ETC OK")
+
+		frappe.set_user(SCR_PHARMACIST)
+		new_cust = create_customer(
+			{
+				"customer_name": f"Khách Quầy Mới {tag}",
+				"mobile_no": f"0976{str(abs(hash(tag)))[:6].ljust(6, '0')}",
+			}
+		)
+
+		# OTC POS checkout returns customer_name and empty prescription
+		otc_receipt = pos_checkout(
+			customer=new_cust["name"],
+			warehouse=SCR_S_WH,
+			items=[{"item_code": SCR_OTC_ITEM, "qty": 2, "rate": 1500}],
+		)
+		self.assertEqual(otc_receipt["customer"], new_cust["name"])
+		self.assertEqual(otc_receipt["customer_name"], new_cust["customer_name"])
+		self.assertEqual(otc_receipt["prescription"], "")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", otc_receipt["name"], "customer"), new_cust["name"])
+
+		# ETC POS checkout with Verified prescription returns customer_name and prescription ID
+		rx = frappe.get_doc(
+			{
+				"doctype": "Prescription",
+				"naming_series": "RX-.YYYY-.#####",
+				"prescription_date": today(),
+				"patient_name": new_cust["customer_name"],
+				"status": "Verified",
+				"items": [
+					{
+						"item_code": SCR_ETC_ITEM,
+						"prescribed_qty": 2,
+						"uom": "Viên",
+						"instructions": "Uống sau ăn",
+					}
+				],
+			}
+		).insert()
+
+		etc_receipt = pos_checkout(
+			customer=new_cust["name"],
+			warehouse=SCR_S_WH,
+			prescription=rx.name,
+			items=[{"item_code": SCR_ETC_ITEM, "qty": 2, "rate": 3000}],
+		)
+		self.assertEqual(etc_receipt["customer"], new_cust["name"])
+		self.assertEqual(etc_receipt["customer_name"], new_cust["customer_name"])
+		self.assertEqual(etc_receipt["prescription"], rx.name)
+
+		# Sales Invoice form API preserves the selected customer
+		inv_res = create_sales_invoice(
+			{
+				"company": SCR_COMPANY,
+				"warehouse": SCR_S_WH,
+				"customer": new_cust["name"],
+				"items": [{"item_code": SCR_OTC_ITEM, "qty": 3, "rate": 1500}],
+			}
+		)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", inv_res["name"], "customer"), new_cust["name"])
+
+	def test_search_customers_handles_over_50_customers(self):
+		tag = frappe.generate_hash(length=5).upper()
+		cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+		terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+
+		frappe.set_user("Administrator")
+		for idx in range(54):
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": f"Over50 {tag} {idx:02d}",
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		frappe.set_user(SCR_PHARMACIST)
+		phone_55 = f"0977{str(abs(hash(tag)))[:6].ljust(6, '0')}"
+		cust_55 = create_customer(
+			{
+				"customer_name": f"Over50 {tag} 55th",
+				"mobile_no": phone_55,
+			}
+		)
+
+		res = search_customers(query=tag, limit=20, offset=0)
+		self.assertEqual(res["total"], 55)
+		self.assertEqual(len(res["items"]), 20)
+		self.assertTrue(res["has_more"])
+
+		found_by_phone = search_customers(query=phone_55, limit=20, offset=0)
+		self.assertTrue(any(r["name"] == cust_55["name"] for r in found_by_phone["items"]))

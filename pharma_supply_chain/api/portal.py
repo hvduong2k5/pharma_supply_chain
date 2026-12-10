@@ -1047,9 +1047,11 @@ def create_sales_invoice(payload: str | dict):
 	company = data.get("company") or _get_default_company(settings)
 	currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
 	default_wh = data.get("warehouse") or settings.get("sales_warehouse")
-	customer = data.get("customer") or frappe.db.get_value("Customer", {"disabled": 0}, "name")
+	customer = (data.get("customer") or "").strip()
 	if not customer:
-		frappe.throw(_("Vui lòng chọn Khách hàng (Customer)."))
+		frappe.throw(_("Vui lòng chọn Khách hàng."))
+	if not frappe.db.exists("Customer", {"name": customer, "disabled": 0}):
+		frappe.throw(_("Khách hàng {0} không tồn tại hoặc đã bị vô hiệu hóa.").format(customer))
 
 	rows = _parse_json(data.get("items"), [])
 	if not rows:
@@ -1229,10 +1231,11 @@ def get_pos_catalog():
 	customers = frappe.get_all(
 		"Customer",
 		filters={"disabled": 0},
-		fields=["name", "customer_name"],
-		order_by="name asc",
-		limit=50,
+		fields=["name", "customer_name", "mobile_no"],
+		order_by="modified desc, customer_name asc",
+		limit=20,
 	)
+	customers_total = frappe.db.count("Customer", {"disabled": 0})
 	verified_prescriptions = frappe.get_all(
 		"Prescription",
 		filters={"status": "Verified"},
@@ -1249,6 +1252,7 @@ def get_pos_catalog():
 		"pos_profile": pos_profile_name,
 		"items": catalog,
 		"customers": customers,
+		"customers_total": customers_total,
 		"verified_prescriptions": verified_prescriptions,
 	}
 
@@ -1274,7 +1278,11 @@ def pos_checkout(
 
 	company = _get_default_company(settings)
 	currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
-	cust = customer or frappe.db.get_value("Customer", {"disabled": 0}, "name")
+	cust = (customer or "").strip()
+	if not cust:
+		frappe.throw(_("Vui lòng chọn Khách hàng."))
+	if not frappe.db.exists("Customer", {"name": cust, "disabled": 0}):
+		frappe.throw(_("Khách hàng {0} không tồn tại hoặc đã bị vô hiệu hóa.").format(cust))
 	selling_pl = frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling"
 
 	inv = frappe.new_doc("Sales Invoice")
@@ -1380,6 +1388,9 @@ def pos_checkout(
 
 	return {
 		"name": inv.name,
+		"customer": inv.customer,
+		"customer_name": inv.customer_name or inv.customer,
+		"prescription": inv.pharma_prescription or "",
 		"grand_total": inv.grand_total,
 		"mode_of_payment": mode_of_payment or "Cash",
 		"deducted_items": deducted,
