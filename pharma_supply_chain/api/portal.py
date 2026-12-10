@@ -1535,10 +1535,9 @@ def create_sales_return(source_invoice: str, warehouse: str, return_qty_map: str
 
 	# When Pharma Pharmacist is explicitly enabled via Pharmacy Settings, allow return submission
 	# even if their ERPNext role lacks direct Sales Invoice submit permission.
-	bypass_si_perm = not frappe.has_permission("Sales Invoice", "submit")
-	if bypass_si_perm:
+	if not frappe.has_permission("Sales Invoice", "submit"):
 		ret.flags.ignore_permissions = True
-	ret.insert(ignore_permissions=bypass_si_perm)
+	ret.insert(ignore_permissions=bool(ret.flags.ignore_permissions))
 	ret.submit()
 	return {
 		"name": ret.name,
