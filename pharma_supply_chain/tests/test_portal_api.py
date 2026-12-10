@@ -262,3 +262,60 @@ class TestPortalAPI(IntegrationTestCase):
 			expiry_alert_days=60,
 		)
 		self.assertEqual(saved["expiry_alert_days"], 60)
+
+	def test_pharmacy_settings_syncs_warehouse_restricted_flags(self):
+		parent_wh = f"All Warehouses - {ABBR}"
+		new_q = f"Alt Quarantine - {ABBR}"
+		new_r = f"Alt Recall - {ABBR}"
+		new_s = f"Alt Sales - {ABBR}"
+
+		frappe.set_user("Administrator")
+		for full_name, short_name, initial_flag in (
+			(new_q, "Alt Quarantine", 0),
+			(new_r, "Alt Recall", 0),
+			(new_s, "Alt Sales", 1),
+		):
+			if not frappe.db.exists("Warehouse", full_name):
+				frappe.get_doc(
+					{
+						"doctype": "Warehouse",
+						"warehouse_name": short_name,
+						"company": COMPANY,
+						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
+						"pharma_is_restricted_for_sale": initial_flag,
+					}
+				).insert(ignore_permissions=True)
+			else:
+				frappe.db.set_value("Warehouse", full_name, "pharma_is_restricted_for_sale", initial_flag)
+
+		frappe.db.set_value("Warehouse", Q_WH, "pharma_is_restricted_for_sale", 1)
+		frappe.db.set_value("Warehouse", R_WH, "pharma_is_restricted_for_sale", 1)
+
+		# Stock Manager saves new warehouse assignments via portal API
+		frappe.set_user(MANAGER)
+		save_pharmacy_settings(
+			quarantine_warehouse=new_q,
+			sales_warehouse=new_s,
+			return_warehouse=new_r,
+			expiry_alert_days=90,
+		)
+
+		self.assertEqual(frappe.db.get_value("Warehouse", new_q, "pharma_is_restricted_for_sale"), 1)
+		self.assertEqual(frappe.db.get_value("Warehouse", new_r, "pharma_is_restricted_for_sale"), 1)
+		self.assertEqual(frappe.db.get_value("Warehouse", new_s, "pharma_is_restricted_for_sale"), 0)
+		# Replaced quarantine/recall warehouses keep restricted=1 for GSP safety
+		self.assertEqual(frappe.db.get_value("Warehouse", Q_WH, "pharma_is_restricted_for_sale"), 1)
+		self.assertEqual(frappe.db.get_value("Warehouse", R_WH, "pharma_is_restricted_for_sale"), 1)
+
+		# Restore original test warehouses via Desk-style save (verifies PharmacySettings.on_update directly)
+		settings_doc = frappe.get_single("Pharmacy Settings")
+		settings_doc.quarantine_warehouse = Q_WH
+		settings_doc.sales_warehouse = S_WH
+		settings_doc.return_warehouse = R_WH
+		settings_doc.save()
+
+		self.assertEqual(frappe.db.get_value("Warehouse", Q_WH, "pharma_is_restricted_for_sale"), 1)
+		self.assertEqual(frappe.db.get_value("Warehouse", R_WH, "pharma_is_restricted_for_sale"), 1)
+		self.assertEqual(frappe.db.get_value("Warehouse", S_WH, "pharma_is_restricted_for_sale"), 0)
+		self.assertEqual(frappe.db.get_value("Warehouse", new_q, "pharma_is_restricted_for_sale"), 1)
+		self.assertEqual(frappe.db.get_value("Warehouse", new_r, "pharma_is_restricted_for_sale"), 1)
