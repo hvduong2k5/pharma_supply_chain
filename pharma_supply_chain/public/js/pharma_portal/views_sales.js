@@ -178,29 +178,35 @@
 		let returnFilter = "";
 		let showCreate = false;
 
-		const [
-			initialInvoices,
-			parties,
-			customerSearchInit,
-			catalogItems,
-			allBatches,
-			allPrescriptions,
-		] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_sales_invoices", {
-				is_return: returnFilter,
-			}),
-			PP.ensureParties(),
-			PP.call("pharma_supply_chain.api.customers.search_customers", {
-				query: "",
-				limit: 20,
-				offset: 0,
-			}),
-			PP.call("pharma_supply_chain.api.portal.list_items"),
-			PP.call("pharma_supply_chain.api.portal.list_batches"),
-			PP.call("pharma_supply_chain.api.portal.list_prescriptions").catch(() => []),
-		]);
+		const invPage = PP.pageState();
+		let invoices = [];
 
-		let invoices = initialInvoices || [];
+		async function loadInvoices(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.portal.list_sales_invoices", {
+				is_return: returnFilter,
+				limit: 20,
+				start: append ? invPage.start : 0,
+			});
+			if (!append) invPage.rows = [];
+			PP.applyPage(invPage, res, append);
+			invoices = invPage.rows;
+		}
+
+		const [, parties, customerSearchInit, catalogItems, allBatches, allPrescriptions] =
+			await Promise.all([
+				loadInvoices(),
+				PP.ensureParties(),
+				PP.call("pharma_supply_chain.api.customers.search_customers", {
+					query: "",
+					limit: 20,
+					offset: 0,
+				}),
+				PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
+				PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
+				PP.list("pharma_supply_chain.api.portal.list_prescriptions", {
+					limit: 100,
+				}).catch(() => []),
+			]);
 		const itemMap = {};
 		catalogItems.forEach((it) => {
 			itemMap[it.item_code] = it;
@@ -320,10 +326,7 @@
 							PP.closeModal();
 							PP.toast(`Đã lập phiếu trả hàng ${res.name} về ${res.warehouse}.`);
 							await PP.refreshBootstrap();
-							invoices = await PP.call(
-								"pharma_supply_chain.api.portal.list_sales_invoices",
-								{ is_return: returnFilter }
-							);
+							await loadInvoices(false);
 							render();
 						} catch (err) {
 							btn.disabled = false;
@@ -643,6 +646,7 @@
 							</tbody>
 						</table>
 					</div>
+					${PP.moreButtonHtml(invPage, "sinv-more")}
 				</div>
 			`;
 
@@ -654,13 +658,18 @@
 			container.querySelectorAll(".pp-tab[data-rf]").forEach((tab) => {
 				tab.onclick = async () => {
 					returnFilter = tab.getAttribute("data-rf");
-					invoices = await PP.call(
-						"pharma_supply_chain.api.portal.list_sales_invoices",
-						{ is_return: returnFilter }
-					);
+					await loadInvoices(false);
 					render();
 				};
 			});
+
+			const invMoreBtn = document.getElementById("sinv-more");
+			if (invMoreBtn)
+				invMoreBtn.onclick = async () => {
+					invMoreBtn.disabled = true;
+					await loadInvoices(true);
+					render();
+				};
 
 			container.querySelectorAll(".sinv-submit-row").forEach((btn) => {
 				btn.onclick = async () => {
@@ -673,10 +682,7 @@
 						});
 						PP.toast(`Đã xác nhận (Submit) và trừ tồn kho hóa đơn ${name}.`);
 						await PP.refreshBootstrap();
-						invoices = await PP.call(
-							"pharma_supply_chain.api.portal.list_sales_invoices",
-							{ is_return: returnFilter }
-						);
+						await loadInvoices(false);
 						render();
 					} catch (err) {
 						btn.disabled = false;
@@ -791,10 +797,7 @@
 						);
 						showCreate = false;
 						await PP.refreshBootstrap();
-						invoices = await PP.call(
-							"pharma_supply_chain.api.portal.list_sales_invoices",
-							{ is_return: returnFilter }
-						);
+						await loadInvoices(false);
 						render();
 					} catch (err) {
 						btn.disabled = false;

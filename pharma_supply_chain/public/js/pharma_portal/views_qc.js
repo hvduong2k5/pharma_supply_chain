@@ -137,10 +137,20 @@
 
 		let currentStatus = "";
 		let currentSearch = param || "";
-		let rows = await PP.call("pharma_supply_chain.api.portal.list_batches", {
-			status: currentStatus,
-			search: currentSearch,
-		});
+		const batchPage = PP.pageState();
+		let rows = [];
+
+		async function loadBatches(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.portal.list_batches", {
+				status: currentStatus,
+				search: currentSearch,
+				limit: 20,
+				start: append ? batchPage.start : 0,
+			});
+			if (!append) batchPage.rows = [];
+			PP.applyPage(batchPage, res, append);
+			rows = batchPage.rows;
+		}
 
 		function renderBatchList() {
 			const statuses = ["", "Quarantine", "Released", "Hold", "Recalled"];
@@ -232,6 +242,7 @@
 							</tbody>
 						</table>
 					</div>
+					${PP.moreButtonHtml(batchPage, "bat-more")}
 				</div>
 			`;
 
@@ -239,22 +250,24 @@
 				tab.onclick = async () => {
 					currentStatus = tab.getAttribute("data-st");
 					currentSearch = document.getElementById("bat-search").value.trim();
-					rows = await PP.call("pharma_supply_chain.api.portal.list_batches", {
-						status: currentStatus,
-						search: currentSearch,
-					});
+					await loadBatches(false);
 					renderBatchList();
 				};
 			});
 
 			document.getElementById("bat-search-btn").onclick = async () => {
 				currentSearch = document.getElementById("bat-search").value.trim();
-				rows = await PP.call("pharma_supply_chain.api.portal.list_batches", {
-					status: currentStatus,
-					search: currentSearch,
-				});
+				await loadBatches(false);
 				renderBatchList();
 			};
+
+			const batMore = document.getElementById("bat-more");
+			if (batMore)
+				batMore.onclick = async () => {
+					batMore.disabled = true;
+					await loadBatches(true);
+					renderBatchList();
+				};
 
 			container.querySelectorAll("tr[data-batch]").forEach((tr) => {
 				tr.onclick = () => PP.navigate("batches", tr.getAttribute("data-batch"));
@@ -444,14 +457,15 @@
 					PP.openHoldDialog(b.name, () => PP.views.batches(container, b.name));
 		}
 
+		await loadBatches();
 		renderBatchList();
 	};
 
 	/* 5. SCR-PBR-001: Phiếu duyệt nhả lô (Pharma Batch Release) */
 	PP.views["batch-releases"] = async function (container) {
 		const [releases, batches] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_batch_releases"),
-			PP.call("pharma_supply_chain.api.portal.list_batches"),
+			PP.list("pharma_supply_chain.api.portal.list_batch_releases", { limit: 100 }),
+			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
 		]);
 		const eligibleBatches = batches.filter((b) => b.pharma_quality_status !== "Recalled");
 
@@ -600,8 +614,8 @@
 	/* 6. SCR-REC-001: Phiếu thu hồi lô thuốc (Drug Recall) */
 	PP.views["drug-recalls"] = async function (container) {
 		const [recalls, batches] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_drug_recalls"),
-			PP.call("pharma_supply_chain.api.portal.list_batches"),
+			PP.list("pharma_supply_chain.api.portal.list_drug_recalls", { limit: 100 }),
+			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
 		]);
 		const recallable = batches.filter((b) => b.pharma_quality_status !== "Recalled");
 

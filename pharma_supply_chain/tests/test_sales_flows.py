@@ -15,6 +15,10 @@ from pharma_supply_chain.api.portal import (
 	create_purchase_receipt,
 	create_sales_invoice,
 	get_prescription_cart,
+	list_batches,
+	list_items,
+	list_prescriptions,
+	list_sales_invoices,
 	pos_checkout,
 	reject_prescription,
 	reopen_prescription,
@@ -270,6 +274,34 @@ class TestSalesGuard(IntegrationTestCase):
 			pos_checkout(customer=CUSTOMER, items=[{"item_code": "", "qty": 1}])
 		with self.assertRaises(frappe.ValidationError):
 			pos_checkout(customer=CUSTOMER, items=[{"item_code": ETC_ITEM, "qty": 0}])
+
+	def test_list_items_paginates_and_searches_server_side(self):
+		first = list_items(limit=1, start=0)
+		self.assertEqual(len(first["items"]), 1)
+		self.assertGreaterEqual(first["total"], 2)
+		self.assertTrue(first["has_next"])
+
+		found = list_items(search=ETC_ITEM, limit=5)
+		self.assertIn(ETC_ITEM, [row.item_code for row in found["items"]])
+
+	def test_list_prescriptions_paginates_with_prefetched_items(self):
+		first = list_prescriptions(limit=1, start=0)
+		self.assertEqual(len(first["items"]), 1)
+		self.assertTrue(first["has_next"])
+		self.assertTrue(first["items"][0]["items"])
+		second = list_prescriptions(limit=1, start=1)
+		self.assertNotEqual(first["items"][0]["name"], second["items"][0]["name"])
+
+	def test_list_sales_invoices_returns_page_shape(self):
+		res = list_sales_invoices(limit=5)
+		self.assertIn("items", res)
+		self.assertIn("total", res)
+		self.assertIn("has_next", res)
+
+	def test_list_batches_returns_page_shape(self):
+		res = list_batches(limit=5)
+		self.assertIn("items", res)
+		self.assertIn("total", res)
 
 
 class TestCustomerAPI(IntegrationTestCase):

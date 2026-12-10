@@ -247,6 +247,32 @@
 		return data ? data.message : null;
 	};
 
+	// Normalizes paginated list responses ({items,total,has_next}) and legacy arrays.
+	PP.list = async function (method, args = {}) {
+		const res = await PP.call(method, args);
+		return Array.isArray(res) ? res : (res && res.items) || [];
+	};
+
+	PP.pageState = function (extra = {}) {
+		return Object.assign({ rows: [], start: 0, limit: 20, total: 0, hasNext: false }, extra);
+	};
+
+	PP.applyPage = function (state, res, append = true) {
+		const items = res.items || [];
+		state.rows = append ? state.rows.concat(items) : items;
+		state.start = (res.start || 0) + (res.limit || items.length);
+		state.total = res.total || state.rows.length;
+		state.hasNext = !!res.has_next;
+		return state.rows;
+	};
+
+	PP.moreButtonHtml = function (state, id, label = "Tải thêm") {
+		if (!state.hasNext) return "";
+		return `<div style="display:flex;justify-content:center;padding:10px;">
+			<button type="button" class="pp-btn pp-btn-sm" id="${id}">${label} (${state.rows.length}/${state.total})</button>
+		</div>`;
+	};
+
 	PP.uploadPrivateFile = async function (file, doctype, docname) {
 		const csrf = (window.PHARMA_BOOT && window.PHARMA_BOOT.csrf_token) || "";
 		const fd = new FormData();

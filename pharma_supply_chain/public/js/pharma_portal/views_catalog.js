@@ -227,12 +227,23 @@
 	/* 2. Master Data: Danh mục thuốc & vật tư (Item) */
 	PP.views.items = async function (container, initialSearch = "") {
 		const caps = PP.state.boot.capabilities || {};
-		const [items, parties] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_items", { search: initialSearch }),
-			PP.ensureParties(),
-		]);
+		let searchVal = initialSearch || "";
+		let groupVal = "";
+		const page = PP.pageState();
+		let parties = { item_groups: [] };
 
-		function renderList(rows, searchVal = "", groupVal = "") {
+		async function load(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.portal.list_items", {
+				search: searchVal,
+				item_group: groupVal,
+				limit: 20,
+				start: append ? page.start : 0,
+			});
+			if (!append) page.rows = [];
+			PP.applyPage(page, res, append);
+		}
+
+		function renderList() {
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
@@ -289,8 +300,8 @@
 							</thead>
 							<tbody>
 								${
-									rows.length
-										? rows
+									page.rows.length
+										? page.rows
 												.map((it, idx) => {
 													const badges = [];
 													if (it.pharma_is_prescription_drug)
@@ -334,24 +345,31 @@
 							</tbody>
 						</table>
 					</div>
+					${PP.moreButtonHtml(page, "pp-item-more")}
 				</div>
 			`;
 
 			document.getElementById("pp-item-filter-btn").onclick = async () => {
-				const s = document.getElementById("pp-item-search").value.trim();
-				const g = document.getElementById("pp-item-group-filter").value;
-				const filtered = await PP.call("pharma_supply_chain.api.portal.list_items", {
-					search: s,
-					item_group: g,
-				});
-				renderList(filtered, s, g);
+				searchVal = document.getElementById("pp-item-search").value.trim();
+				groupVal = document.getElementById("pp-item-group-filter").value;
+				await load(false);
+				renderList();
 			};
+
+			const moreBtn = document.getElementById("pp-item-more");
+			if (moreBtn)
+				moreBtn.onclick = async () => {
+					moreBtn.disabled = true;
+					await load(true);
+					renderList();
+				};
 
 			const newBtn = document.getElementById("pp-new-item-btn");
 			if (newBtn) newBtn.onclick = () => openItemModal(null);
 
 			container.querySelectorAll("tr[data-item-idx]").forEach((tr) => {
-				tr.onclick = () => openItemModal(rows[Number(tr.getAttribute("data-item-idx"))]);
+				tr.onclick = () =>
+					openItemModal(page.rows[Number(tr.getAttribute("data-item-idx"))]);
 			});
 		}
 
@@ -590,16 +608,18 @@
 			});
 		}
 
-		renderList(items, initialSearch, "");
+		parties = (await PP.ensureParties()) || parties;
+		await load(false);
+		renderList();
 	};
 
 	/* 3. Buying / Stock: Phiếu nhập kho (Purchase Receipt -> Kho Cách Ly) */
 	PP.views["purchase-receipts"] = async function (container) {
 		const settings = PP.state.boot.settings || {};
 		const [prs, parties, items] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_purchase_receipts"),
+			PP.list("pharma_supply_chain.api.portal.list_purchase_receipts"),
 			PP.ensureParties(),
-			PP.call("pharma_supply_chain.api.portal.list_items"),
+			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
 		]);
 
 		let showForm = false;

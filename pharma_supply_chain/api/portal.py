@@ -68,6 +68,37 @@ def _get_default_company(settings=None):
 	return frappe.db.get_value("Company", {}, "name")
 
 
+def _paginate(
+	doctype,
+	*,
+	filters=None,
+	fields=None,
+	order_by=None,
+	limit=20,
+	start=0,
+	max_limit=100,
+):
+	"""Return a standard page: {items, total, has_next, limit, start}."""
+	limit = min(max(cint(limit) or 20, 1), max_limit)
+	start = max(cint(start), 0)
+	total = frappe.db.count(doctype, filters or {})
+	items = frappe.get_all(
+		doctype,
+		filters=filters,
+		fields=fields,
+		order_by=order_by,
+		limit_start=start,
+		limit_page_length=limit,
+	)
+	return {
+		"items": items,
+		"total": total,
+		"has_next": start + limit < total,
+		"limit": limit,
+		"start": start,
+	}
+
+
 def _compute_capabilities(roles):
 	role_set = set(roles or [])
 	is_admin = "System Manager" in role_set
@@ -234,16 +265,44 @@ def list_warehouses():
 
 
 @frappe.whitelist()
-def list_items(search: str = "", item_group: str = ""):
+def list_items(search: str = "", item_group: str = "", limit: int = 20, start: int = 0):
 	_require_authenticated()
 	settings = _get_settings_dict()
 	filters = {"is_stock_item": 1}
 	if item_group:
 		filters["item_group"] = item_group
 
+	kw = (search or "").strip()
+	or_filters = None
+	if kw:
+		like = f"%{kw}%"
+		or_filters = [
+			["item_code", "like", like],
+			["item_name", "like", like],
+			["pharma_active_ingredient", "like", like],
+			["pharma_registration_number", "like", like],
+		]
+
+	limit = min(max(cint(limit) or 20, 1), 100)
+	start = max(cint(start), 0)
+
+	if or_filters:
+		total = frappe.db.sql(
+			"""select count(*) from `tabItem`
+			   where is_stock_item = 1
+			     and (%(item_group)s = '' or item_group = %(item_group)s)
+			     and (item_code like %(like)s or item_name like %(like)s
+			          or pharma_active_ingredient like %(like)s
+			          or pharma_registration_number like %(like)s)""",
+			{"item_group": item_group or "", "like": f"%{kw}%"},
+		)[0][0]
+	else:
+		total = frappe.db.count("Item", filters)
+
 	items = frappe.get_all(
 		"Item",
 		filters=filters,
+		or_filters=or_filters,
 		fields=[
 			"name as item_code",
 			"item_name",
@@ -263,19 +322,9 @@ def list_items(search: str = "", item_group: str = ""):
 			"pharma_is_prescription_drug",
 		],
 		order_by="modified desc",
-		limit=200,
+		limit_start=start,
+		limit_page_length=limit,
 	)
-
-	if search:
-		kw = search.strip().lower()
-		items = [
-			it
-			for it in items
-			if kw in (it.item_code or "").lower()
-			or kw in (it.item_name or "").lower()
-			or kw in (it.pharma_active_ingredient or "").lower()
-			or kw in (it.pharma_registration_number or "").lower()
-		]
 
 	codes = [it.item_code for it in items]
 	prices = {}
@@ -292,28 +341,47 @@ def list_items(search: str = "", item_group: str = ""):
 
 	sales_wh = settings.get("sales_warehouse")
 	quar_wh = settings.get("quarantine_warehouse")
+
+	bin_qty = {}
+	warehouses = [w for w in (sales_wh, quar_wh) if w]
+	if codes and warehouses:
+		for row in frappe.db.sql(
+			"""select item_code, warehouse, sum(actual_qty) as qty
+			   from `tabBin`
+			   where item_code in %(codes)s and warehouse in %(warehouses)s
+			   group by item_code, warehouse""",
+			{"codes": codes, "warehouses": warehouses},
+			as_dict=True,
+		):
+			bin_qty[(row.item_code, row.warehouse)] = flt(row.qty)
+
+	uoms = {}
+	if codes:
+		for row in frappe.get_all(
+			"UOM Conversion Detail",
+			filters={"parent": ["in", codes], "parenttype": "Item"},
+			fields=["parent", "uom", "conversion_factor"],
+			order_by="conversion_factor asc",
+		):
+			uoms.setdefault(row.parent, []).append(
+				{"uom": row.uom, "conversion_factor": row.conversion_factor}
+			)
+
 	for it in items:
 		p = prices.get(it.item_code) or {}
 		it["buy_rate"] = p.get("Standard Buying", 0.0)
 		it["sell_rate"] = p.get("Standard Selling", 0.0)
-		it["sales_qty"] = (
-			flt(frappe.db.get_value("Bin", {"item_code": it.item_code, "warehouse": sales_wh}, "actual_qty"))
-			if sales_wh
-			else 0.0
-		)
-		it["quarantine_qty"] = (
-			flt(frappe.db.get_value("Bin", {"item_code": it.item_code, "warehouse": quar_wh}, "actual_qty"))
-			if quar_wh
-			else 0.0
-		)
-		uoms = frappe.get_all(
-			"UOM Conversion Detail",
-			filters={"parent": it.item_code, "parenttype": "Item"},
-			fields=["uom", "conversion_factor"],
-			order_by="conversion_factor asc",
-		)
-		it["uoms"] = uoms
-	return items
+		it["sales_qty"] = bin_qty.get((it.item_code, sales_wh), 0.0)
+		it["quarantine_qty"] = bin_qty.get((it.item_code, quar_wh), 0.0)
+		it["uoms"] = uoms.get(it.item_code, [])
+
+	return {
+		"items": items,
+		"total": total,
+		"has_next": start + limit < total,
+		"limit": limit,
+		"start": start,
+	}
 
 
 @frappe.whitelist()
@@ -402,10 +470,10 @@ def save_item(payload: str | dict):
 
 
 @frappe.whitelist()
-def list_purchase_receipts():
+def list_purchase_receipts(limit: int = 20, start: int = 0):
 	_require_authenticated()
 	frappe.has_permission("Purchase Receipt", "read", throw=True)
-	prs = frappe.get_all(
+	page = _paginate(
 		"Purchase Receipt",
 		fields=[
 			"name",
@@ -419,13 +487,17 @@ def list_purchase_receipts():
 			"docstatus",
 		],
 		order_by="creation desc",
-		limit=40,
+		limit=limit,
+		start=start,
 	)
-	for pr in prs:
-		pr["items"] = frappe.get_all(
+	names = [pr.name for pr in page["items"]]
+	items_map = {}
+	if names:
+		for row in frappe.get_all(
 			"Purchase Receipt Item",
-			filters={"parent": pr.name},
+			filters={"parent": ["in", names]},
 			fields=[
+				"parent",
 				"item_code",
 				"item_name",
 				"qty",
@@ -437,8 +509,11 @@ def list_purchase_receipts():
 				"serial_no",
 			],
 			order_by="idx asc",
-		)
-	return prs
+		):
+			items_map.setdefault(row.pop("parent"), []).append(row)
+	for pr in page["items"]:
+		pr["items"] = items_map.get(pr.name, [])
+	return page
 
 
 @frappe.whitelist()
@@ -532,16 +607,35 @@ def create_purchase_receipt(payload: str | dict):
 
 
 @frappe.whitelist()
-def list_batches(status: str = "", search: str = ""):
+def list_batches(status: str = "", search: str = "", limit: int = 20, start: int = 0):
 	_require_authenticated()
 	settings = _get_settings_dict()
 	filters = {}
 	if status:
 		filters["pharma_quality_status"] = status
 
+	kw = (search or "").strip()
+	or_filters = None
+	if kw:
+		like = f"%{kw}%"
+		or_filters = [["name", "like", like], ["item", "like", like], ["item_name", "like", like]]
+
+	limit = min(max(cint(limit) or 20, 1), 100)
+	start = max(cint(start), 0)
+	if or_filters:
+		total = frappe.db.sql(
+			"""select count(*) from `tabBatch`
+			   where (%(status)s = '' or pharma_quality_status = %(status)s)
+			     and (name like %(like)s or item like %(like)s or item_name like %(like)s)""",
+			{"status": status or "", "like": f"%{kw}%"},
+		)[0][0]
+	else:
+		total = frappe.db.count("Batch", filters)
+
 	batches = frappe.get_all(
 		"Batch",
 		filters=filters,
+		or_filters=or_filters,
 		fields=[
 			"name",
 			"batch_id",
@@ -556,18 +650,9 @@ def list_batches(status: str = "", search: str = ""):
 			"pharma_hold_reason",
 		],
 		order_by="modified desc",
-		limit=200,
+		limit_start=start,
+		limit_page_length=limit,
 	)
-
-	if search:
-		kw = search.strip().lower()
-		batches = [
-			b
-			for b in batches
-			if kw in (b.name or "").lower()
-			or kw in (b.item or "").lower()
-			or kw in (b.item_name or "").lower()
-		]
 
 	today_date = getdate()
 	q_wh = settings.get("quarantine_warehouse")
@@ -615,7 +700,13 @@ def list_batches(status: str = "", search: str = ""):
 			if r_wh
 			else 0.0
 		)
-	return batches
+	return {
+		"items": batches,
+		"total": total,
+		"has_next": start + limit < total,
+		"limit": limit,
+		"start": start,
+	}
 
 
 @frappe.whitelist()
@@ -705,23 +796,31 @@ def get_batch_detail(batch_no: str):
 
 
 @frappe.whitelist()
-def list_batch_releases():
+def list_batch_releases(limit: int = 20, start: int = 0):
 	_require_authenticated()
-	rows = frappe.get_all(
+	page = _paginate(
 		"Pharma Batch Release",
 		fields=["name", "batch_no", "qty", "inspection_notes", "transfer", "docstatus", "owner", "creation"],
 		order_by="creation desc",
-		limit=50,
+		limit=limit,
+		start=start,
 	)
-	for r in rows:
-		b_info = frappe.db.get_value(
-			"Batch", r.batch_no, ["item", "item_name", "stock_uom", "expiry_date"], as_dict=True
-		)
-		r["item"] = b_info.item if b_info else ""
-		r["item_name"] = b_info.item_name if b_info else ""
-		r["uom"] = b_info.stock_uom if b_info else ""
-		r["expiry_date"] = b_info.expiry_date if b_info else None
-	return rows
+	batch_names = [r.batch_no for r in page["items"] if r.batch_no]
+	info = {}
+	if batch_names:
+		for row in frappe.get_all(
+			"Batch",
+			filters={"name": ["in", batch_names]},
+			fields=["name", "item", "item_name", "stock_uom", "expiry_date"],
+		):
+			info[row.name] = row
+	for r in page["items"]:
+		b = info.get(r.batch_no) or frappe._dict()
+		r["item"] = b.get("item") or ""
+		r["item_name"] = b.get("item_name") or ""
+		r["uom"] = b.get("stock_uom") or ""
+		r["expiry_date"] = b.get("expiry_date")
+	return page
 
 
 @frappe.whitelist()
@@ -731,22 +830,28 @@ def create_batch_release(batch_no: str, qty: float, inspection_notes: str = ""):
 
 
 @frappe.whitelist()
-def list_drug_recalls():
+def list_drug_recalls(limit: int = 20, start: int = 0):
 	_require_authenticated()
-	recalls = frappe.get_all(
+	page = _paginate(
 		"Drug Recall",
 		fields=["name", "reason", "approved_by", "docstatus", "owner", "creation"],
 		order_by="creation desc",
-		limit=50,
+		limit=limit,
+		start=start,
 	)
-	for rec in recalls:
-		rec["batches"] = frappe.get_all(
+	names = [rec.name for rec in page["items"]]
+	batches_map = {}
+	if names:
+		for row in frappe.get_all(
 			"Drug Recall Batch",
-			filters={"parent": rec.name},
-			fields=["item_code", "batch_no"],
+			filters={"parent": ["in", names]},
+			fields=["parent", "item_code", "batch_no"],
 			order_by="idx asc",
-		)
-	return recalls
+		):
+			batches_map.setdefault(row.pop("parent"), []).append(row)
+	for rec in page["items"]:
+		rec["batches"] = batches_map.get(rec.name, [])
+	return page
 
 
 @frappe.whitelist()
@@ -779,19 +884,20 @@ def create_drug_recall(reason: str, batches: str | list):
 
 
 @frappe.whitelist()
-def list_prescriptions(status: str = ""):
+def list_prescriptions(status: str = "", limit: int = 20, start: int = 0):
 	_require_authenticated()
 	frappe.has_permission("Prescription", "read", throw=True)
 	filters = {}
 	if status:
 		filters["status"] = status
-	rows = frappe.get_all(
+	page = _paginate(
 		"Prescription",
 		filters=filters,
 		fields=[
 			"name",
 			"prescription_date",
 			"patient_name",
+			"customer",
 			"prescriber_name",
 			"attachment",
 			"status",
@@ -801,16 +907,22 @@ def list_prescriptions(status: str = ""):
 			"creation",
 		],
 		order_by="creation desc",
-		limit=50,
+		limit=limit,
+		start=start,
 	)
-	for rx in rows:
-		rx["items"] = frappe.get_all(
+	names = [rx.name for rx in page["items"]]
+	items_map = {}
+	if names:
+		for row in frappe.get_all(
 			"Prescription Item",
-			filters={"parent": rx.name},
-			fields=["item_code", "prescribed_qty", "uom", "instructions"],
+			filters={"parent": ["in", names]},
+			fields=["parent", "item_code", "prescribed_qty", "uom", "instructions"],
 			order_by="idx asc",
-		)
-	return rows
+		):
+			items_map.setdefault(row.pop("parent"), []).append(row)
+	for rx in page["items"]:
+		rx["items"] = items_map.get(rx.name, [])
+	return page
 
 
 @frappe.whitelist()
@@ -885,10 +997,10 @@ def verify_prescription(name: str):
 
 
 @frappe.whitelist()
-def list_prescription_scans():
+def list_prescription_scans(limit: int = 20, start: int = 0):
 	_require_authenticated()
 	frappe.has_permission("Prescription Scan", "read", throw=True)
-	rows = frappe.get_all(
+	return _paginate(
 		"Prescription Scan",
 		fields=[
 			"name",
@@ -905,9 +1017,9 @@ def list_prescription_scans():
 			"creation",
 		],
 		order_by="creation desc",
-		limit=40,
+		limit=limit,
+		start=start,
 	)
-	return rows
 
 
 @frappe.whitelist()
@@ -999,14 +1111,14 @@ def verify_prescription_scan(name: str, verified: int = 1):
 
 
 @frappe.whitelist()
-def list_sales_invoices(is_return: int | str | None = None):
+def list_sales_invoices(is_return: int | str | None = None, limit: int = 20, start: int = 0):
 	_require_authenticated()
 	frappe.has_permission("Sales Invoice", "read", throw=True)
 	filters = {}
 	if is_return is not None and is_return != "":
 		filters["is_return"] = cint(is_return)
 
-	rows = frappe.get_all(
+	page = _paginate(
 		"Sales Invoice",
 		filters=filters,
 		fields=[
@@ -1027,13 +1139,17 @@ def list_sales_invoices(is_return: int | str | None = None):
 			"creation",
 		],
 		order_by="creation desc",
-		limit=50,
+		limit=limit,
+		start=start,
 	)
-	for inv in rows:
-		items = frappe.get_all(
+	names = [inv.name for inv in page["items"]]
+	items_map = {}
+	if names:
+		item_rows = frappe.get_all(
 			"Sales Invoice Item",
-			filters={"parent": inv.name},
+			filters={"parent": ["in", names]},
 			fields=[
+				"parent",
 				"item_code",
 				"item_name",
 				"qty",
@@ -1047,18 +1163,29 @@ def list_sales_invoices(is_return: int | str | None = None):
 			],
 			order_by="idx asc",
 		)
-		for it in items:
-			if not it.batch_no and it.serial_and_batch_bundle:
-				bundle_batches = frappe.get_all(
-					"Serial and Batch Entry",
-					filters={"parent": it.serial_and_batch_bundle},
-					pluck="batch_no",
-				)
-				it["resolved_batches"] = [b for b in bundle_batches if b]
+		bundle_names = [
+			row.serial_and_batch_bundle
+			for row in item_rows
+			if row.serial_and_batch_bundle and not row.batch_no
+		]
+		bundle_batches = {}
+		if bundle_names:
+			for row in frappe.get_all(
+				"Serial and Batch Entry",
+				filters={"parent": ["in", bundle_names]},
+				fields=["parent", "batch_no"],
+			):
+				if row.batch_no:
+					bundle_batches.setdefault(row.parent, []).append(row.batch_no)
+		for row in item_rows:
+			if not row.batch_no and row.serial_and_batch_bundle:
+				row["resolved_batches"] = bundle_batches.get(row.serial_and_batch_bundle, [])
 			else:
-				it["resolved_batches"] = [it.batch_no] if it.batch_no else []
-		inv["items"] = items
-	return rows
+				row["resolved_batches"] = [row.batch_no] if row.batch_no else []
+			items_map.setdefault(row.pop("parent"), []).append(row)
+	for inv in page["items"]:
+		inv["items"] = items_map.get(inv.name, [])
+	return page
 
 
 @frappe.whitelist()
@@ -1200,7 +1327,7 @@ def get_pos_catalog():
 	_require_authenticated()
 	settings = _get_settings_dict()
 	sales_wh = settings.get("sales_warehouse")
-	items = list_items()
+	items = list_items(limit=100)["items"]
 
 	catalog = []
 	for it in items:

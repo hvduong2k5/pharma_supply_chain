@@ -15,13 +15,24 @@
 		let showCreate = false;
 		let uploadedAttachment = "";
 
-		const [initialRows, catalogItems] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
+		const page = PP.pageState();
+		let rows = [];
+
+		async function loadPrescriptions(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
 				status: currentStatus,
-			}),
-			PP.call("pharma_supply_chain.api.portal.list_items"),
+				limit: 20,
+				start: append ? page.start : 0,
+			});
+			if (!append) page.rows = [];
+			PP.applyPage(page, res, append);
+			rows = page.rows;
+		}
+
+		const [, catalogItems] = await Promise.all([
+			loadPrescriptions(),
+			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
 		]);
-		let rows = initialRows || [];
 
 		let draftLines = [
 			{
@@ -268,6 +279,7 @@
 							</tbody>
 						</table>
 					</div>
+					${PP.moreButtonHtml(page, "rx-more")}
 				</div>
 			`;
 
@@ -279,12 +291,18 @@
 			container.querySelectorAll(".pp-tab[data-st]").forEach((btn) => {
 				btn.onclick = async () => {
 					currentStatus = btn.getAttribute("data-st") || "";
-					rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
-						status: currentStatus,
-					});
+					await loadPrescriptions(false);
 					render();
 				};
 			});
+
+			const rxMoreBtn = document.getElementById("rx-more");
+			if (rxMoreBtn)
+				rxMoreBtn.onclick = async () => {
+					rxMoreBtn.disabled = true;
+					await loadPrescriptions(true);
+					render();
+				};
 
 			container.querySelectorAll(".rx-view-btn").forEach((btn) => {
 				btn.onclick = () => PP.navigate("prescriptions", btn.getAttribute("data-rx"));
@@ -376,9 +394,7 @@
 						showCreate = false;
 						uploadedAttachment = "";
 						await PP.refreshBootstrap();
-						rows = await PP.call("pharma_supply_chain.api.portal.list_prescriptions", {
-							status: currentStatus,
-						});
+						await loadPrescriptions(false);
 						render();
 					} catch (err) {
 						saveBtn.disabled = false;
@@ -620,8 +636,8 @@
 	PP.views["ai-scan"] = async function (container, param = "") {
 		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
 		const [scansList, catalogItems, parties] = await Promise.all([
-			PP.call("pharma_supply_chain.api.portal.list_prescription_scans"),
-			PP.call("pharma_supply_chain.api.portal.list_items"),
+			PP.list("pharma_supply_chain.api.portal.list_prescription_scans", { limit: 100 }),
+			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
 			PP.ensureParties(),
 		]);
 
@@ -706,7 +722,7 @@
 							PP.toast(
 								`Đã tạo phiên quét ${created.name}. Nhấn "Quét đơn AI" để phân tích.`
 							);
-							scans = await PP.call(
+							scans = await PP.list(
 								"pharma_supply_chain.api.portal.list_prescription_scans"
 							);
 							activeName = created.name;
@@ -1093,7 +1109,7 @@
 					PP.toast(
 						`Quét AI hoàn tất (${res.ai_mode}): nhận diện ${res.items_count} thuốc.`
 					);
-					scans = await PP.call(
+					scans = await PP.list(
 						"pharma_supply_chain.api.portal.list_prescription_scans"
 					);
 					activeDoc = await PP.call(
@@ -1121,7 +1137,7 @@
 						items: editedItems.length ? editedItems : undefined,
 					}
 				);
-				scans = await PP.call("pharma_supply_chain.api.portal.list_prescription_scans");
+				scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
 			}
 
 			document.getElementById("scan-save-btn").onclick = async () => {
