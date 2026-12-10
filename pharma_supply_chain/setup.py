@@ -111,7 +111,6 @@ def after_install():
 	for doctype in ("Item", "Warehouse", "Batch", "Sales Invoice", "POS Invoice"):
 		if frappe.db.exists("DocType", doctype):
 			frappe.db.updatedb(doctype)
-	frappe.db.commit()
 
 	from pharma_supply_chain.catalog_import import import_drug_catalog
 

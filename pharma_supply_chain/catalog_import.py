@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import frappe
+from frappe import _
 from frappe.utils import cstr, now
 
 CATALOG_FILE = Path(__file__).resolve().parent / "data" / "ds-thuoc.xlsx"
@@ -80,7 +81,7 @@ def _load_workbook(file_path=None):
 	try:
 		import openpyxl
 	except ImportError:
-		frappe.throw("Cần cài openpyxl để import ds-thuoc.xlsx")
+		frappe.throw(_("Cần cài openpyxl để import ds-thuoc.xlsx"))
 
 	path = Path(file_path) if file_path else CATALOG_FILE
 	if not path.exists():
@@ -249,7 +250,9 @@ def import_drug_catalog(file_path=None, limit=None, batch_size=1000, commit=True
 			return
 		frappe.db.bulk_insert("Item", fields=ITEM_FIELDS, values=buffer, ignore_duplicates=True)
 		if commit:
-			frappe.db.commit()
+			# Import danh mục chạy lâu (54k dòng): commit theo batch để tránh
+			# transaction quá lớn và có thể chạy tiếp nếu bị ngắt giữa chừng.
+			frappe.db.commit()  # nosemgrep
 		inserted += len(buffer)
 		buffer.clear()
 
