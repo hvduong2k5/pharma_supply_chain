@@ -12,6 +12,8 @@ from frappe import _
 from frappe.utils import flt, getdate, today
 from erpnext.stock.doctype.batch.batch import get_batch_qty
 
+from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
+
 
 def _get_item_catalog():
 	return frappe.get_all(
@@ -432,6 +434,7 @@ def create_sales_invoice_from_scan(docname):
 			item_entry["use_serial_batch_fields"] = 1
 		inv.append("items", item_entry)
 
+	assert_prescription_allowed(inv.items, scan_doc.prescription)
 	inv.insert()
 	scan_doc.sales_invoice = inv.name
 	scan_doc.scan_status = "Invoiced"

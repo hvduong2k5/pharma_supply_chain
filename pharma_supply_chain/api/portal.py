@@ -15,6 +15,7 @@ from erpnext.stock.doctype.batch.batch import get_batch_qty
 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
 from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
+from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.batch_actions import release_batch_from_form
 from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_batch_balance import (
 	execute as run_balance_report,
@@ -1061,6 +1062,7 @@ def create_sales_invoice(payload):
 			entry["use_serial_batch_fields"] = 1
 		inv.append("items", entry)
 
+	assert_prescription_allowed(inv.items, data.get("pharma_prescription"))
 	inv.insert()
 	if cint(data.get("submit", 1)):
 		inv.submit()
@@ -1283,6 +1285,8 @@ def pos_checkout(customer="", items=None, mode_of_payment="Cash", prescription="
 				entry["serial_no"] = serials
 				entry["use_serial_batch_fields"] = 1
 		inv.append("items", entry)
+
+	assert_prescription_allowed(inv.items, prescription)
 
 	inv.set_missing_values()
 	inv.calculate_taxes_and_totals()
