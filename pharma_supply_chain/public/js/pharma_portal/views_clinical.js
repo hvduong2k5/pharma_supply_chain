@@ -980,7 +980,8 @@
 										</div>
 										<div style="display:flex;gap:8px;flex-wrap:wrap;">
 											${
-												caps.can_verify_rx && !activeDoc.verified_by_pharmacist
+												caps.can_verify_rx &&
+												!activeDoc.verified_by_pharmacist
 													? `<button type="button" class="pp-btn pp-btn-primary" id="scan-verify-btn">✓ Xác minh phiên quét</button>`
 													: ""
 											}
@@ -1027,7 +1028,7 @@
 															(activeDoc.items || []).length
 																? ""
 																: "disabled"
-													  }>▤ Tạo Hóa đơn bán →</button>`
+														}>▤ Tạo Hóa đơn bán →</button>`
 													: `<span class="pp-help">Chỉ Dược sĩ mới được lập Đơn thuốc / Hóa đơn từ phiên quét AI.</span>`
 											}
 										</div>

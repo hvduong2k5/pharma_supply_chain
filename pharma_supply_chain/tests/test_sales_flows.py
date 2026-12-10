@@ -973,7 +973,9 @@ class TestPrescriptionScanVerificationRBAC(IntegrationTestCase):
 
 		inv_res = create_sales_invoice_from_scan(scan.name)
 		self.assertTrue(inv_res["sales_invoice"])
-		self.assertEqual(frappe.db.get_value("Sales Invoice", inv_res["sales_invoice"], "customer"), SCAN_CUSTOMER)
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", inv_res["sales_invoice"], "customer"), SCAN_CUSTOMER
+		)
 
 	def test_system_manager_can_verify_and_unverify_scan(self):
 		scan = self._create_scanned_doc()
