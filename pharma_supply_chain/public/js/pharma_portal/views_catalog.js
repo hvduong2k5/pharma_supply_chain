@@ -633,11 +633,12 @@
 		}
 
 		function buildAutoBatchCode(itemCode, dateStr) {
-			const clean = String(itemCode || "ITEM")
-				.toUpperCase()
-				.replace(/[^A-Z0-9-]+/g, "-")
-				.replace(/^-+|-+$/g, "")
-				.slice(0, 20) || "ITEM";
+			const clean =
+				String(itemCode || "ITEM")
+					.toUpperCase()
+					.replace(/[^A-Z0-9-]+/g, "-")
+					.replace(/^-+|-+$/g, "")
+					.slice(0, 20) || "ITEM";
 			const ymd = String(dateStr || new Date().toISOString().slice(0, 10)).replace(/-/g, "");
 			const prefix = `LOT-${clean}-${ymd}`;
 			const used = new Set([
@@ -1042,10 +1043,7 @@
 						(document.getElementById("pr-date") &&
 							document.getElementById("pr-date").value) ||
 						"";
-					rowsDraft[idx].batch_no = buildAutoBatchCode(
-						rowsDraft[idx].item_code,
-						prDate
-					);
+					rowsDraft[idx].batch_no = buildAutoBatchCode(rowsDraft[idx].item_code, prDate);
 					if (!rowsDraft[idx].expiry_date) {
 						const found = items.find(
 							(it) => it.item_code === rowsDraft[idx].item_code

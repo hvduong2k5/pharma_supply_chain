@@ -679,7 +679,10 @@
 			const found = (scanCustomerState.items || []).find((c) => c.name === cust);
 			if (found) {
 				scanCustomerState.selectedObj = found;
-			} else if (!scanCustomerState.selectedObj || scanCustomerState.selectedObj.name !== cust) {
+			} else if (
+				!scanCustomerState.selectedObj ||
+				scanCustomerState.selectedObj.name !== cust
+			) {
 				scanCustomerState.selectedObj = { name: cust, customer_name: cust };
 			}
 		}

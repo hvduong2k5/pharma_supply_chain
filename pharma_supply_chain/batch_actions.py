@@ -251,9 +251,9 @@ def release_non_batch_item(
 		frappe.throw(_("Mặt hàng '{0}' không phải hàng tồn kho đang hoạt động.").format(code))
 	if cint(meta.has_batch_no):
 		frappe.throw(
-			_("Mặt hàng '{0}' quản lý theo Lô (Batch); vui lòng dùng Phiếu duyệt nhả lô (Pharma Batch Release).").format(
-				code
-			)
+			_(
+				"Mặt hàng '{0}' quản lý theo Lô (Batch); vui lòng dùng Phiếu duyệt nhả lô (Pharma Batch Release)."
+			).format(code)
 		)
 
 	notes = (inspection_notes or "").strip()
@@ -274,9 +274,7 @@ def release_non_batch_item(
 	if qty_val <= 0:
 		frappe.throw(_("Số lượng duyệt nhả phải lớn hơn 0."))
 
-	avail_qty = flt(
-		frappe.db.get_value("Bin", {"item_code": code, "warehouse": quarantine_wh}, "actual_qty")
-	)
+	avail_qty = flt(frappe.db.get_value("Bin", {"item_code": code, "warehouse": quarantine_wh}, "actual_qty"))
 	if qty_val > avail_qty:
 		frappe.throw(
 			_("Tồn khả dụng của '{0}' tại Kho Cách Ly ({1}) không đủ để nhả {2}.").format(
@@ -391,9 +389,9 @@ def dispose_restricted_stock(
 	wh = (warehouse or "").strip()
 	if not wh or wh not in allowed_warehouses:
 		frappe.throw(
-			_("Chỉ cho phép xuất hủy hàng từ Kho Cách Ly hoặc Kho Thu Hồi / Chờ Hủy (không hợp lệ: '{0}').").format(
-				wh or ""
-			)
+			_(
+				"Chỉ cho phép xuất hủy hàng từ Kho Cách Ly hoặc Kho Thu Hồi / Chờ Hủy (không hợp lệ: '{0}')."
+			).format(wh or "")
 		)
 
 	code = (item_code or "").strip()
@@ -453,7 +451,12 @@ def dispose_restricted_stock(
 		active_serials = set(
 			frappe.get_all(
 				"Serial No",
-				filters={"name": ["in", clean_serials], "item_code": code, "warehouse": wh, "status": "Active"},
+				filters={
+					"name": ["in", clean_serials],
+					"item_code": code,
+					"warehouse": wh,
+					"status": "Active",
+				},
 				pluck="name",
 			)
 			or []

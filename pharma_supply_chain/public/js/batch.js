@@ -131,11 +131,13 @@ frappe.ui.form.on("Batch", {
 							freeze: true,
 							callback(r) {
 								d.hide();
-								const msg = r.message && r.message.transfer
-									? __("Lô đã chuyển sang Tạm giữ (Hold) và chuyển tồn về Kho Cách Ly ({0}).", [
-											r.message.transfer,
-									  ])
-									: __("Lô đã chuyển sang trạng thái Tạm giữ (Hold).");
+								const msg =
+									r.message && r.message.transfer
+										? __(
+												"Lô đã chuyển sang Tạm giữ (Hold) và chuyển tồn về Kho Cách Ly ({0}).",
+												[r.message.transfer]
+										  )
+										: __("Lô đã chuyển sang trạng thái Tạm giữ (Hold).");
 								frappe.show_alert({
 									message: msg,
 									indicator: "orange",

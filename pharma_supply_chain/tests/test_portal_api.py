@@ -718,9 +718,7 @@ class TestPortalAPI(IntegrationTestCase):
 
 		res_mask = release_non_batch_item(mask_code, 20, "QC passed medical mask")
 		self.assertTrue(res_mask["transfer"])
-		res_dev = release_non_batch_item(
-			serial_code, 2, "QC passed Omron calibration", serial_nos=[sn1, sn2]
-		)
+		res_dev = release_non_batch_item(serial_code, 2, "QC passed Omron calibration", serial_nos=[sn1, sn2])
 		self.assertTrue(res_dev["transfer"])
 		self.assertEqual(frappe.db.get_value("Serial No", sn1, "warehouse"), S_WH)
 		self.assertEqual(frappe.db.get_value("Serial No", sn2, "warehouse"), S_WH)

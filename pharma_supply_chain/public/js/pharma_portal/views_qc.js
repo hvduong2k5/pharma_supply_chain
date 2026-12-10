@@ -103,10 +103,16 @@
 							reason: document.getElementById("dlg-hold-reason").value.trim(),
 						});
 						PP.closeModal();
-						const transferNote = res && res.transfer
-							? ` và đã tự động chuyển ${PP.fmtNum(res.transferred_qty)} về Kho Cách Ly (${res.transfer})`
-							: "";
-						PP.toast(`Lô ${batchNo} đã chuyển sang Tạm giữ (Hold)${transferNote}.`, "warning");
+						const transferNote =
+							res && res.transfer
+								? ` và đã tự động chuyển ${PP.fmtNum(
+										res.transferred_qty
+								  )} về Kho Cách Ly (${res.transfer})`
+								: "";
+						PP.toast(
+							`Lô ${batchNo} đã chuyển sang Tạm giữ (Hold)${transferNote}.`,
+							"warning"
+						);
 						await PP.refreshBootstrap();
 						if (typeof onDone === "function") onDone(res);
 					} catch (err) {
@@ -146,7 +152,9 @@
 					<div style="font-size:13px;">
 						Mặt hàng: <strong>${PP.escape(itemName || itemCode)}</strong> (<span class="pp-mono">${PP.escape(
 				itemCode
-			)}</span>)${batchNo ? ` · Lô: <strong class="pp-mono">${PP.escape(batchNo)}</strong>` : ""}
+			)}</span>)${
+				batchNo ? ` · Lô: <strong class="pp-mono">${PP.escape(batchNo)}</strong>` : ""
+			}
 					</div>
 					<div class="pp-field">
 						<label class="pp-label">Kho xuất hủy (Chỉ Kho Cách Ly / Kho Thu Hồi) <span class="pp-req">*</span></label>
@@ -154,20 +162,26 @@
 							${validBalances
 								.map(
 									(w) =>
-										`<option value="${PP.escape(w.warehouse)}" data-max="${Number(
-											w.qty || 0
-										)}">${PP.escape(w.warehouse)} — Tồn: ${PP.fmtNum(
-											w.qty
-										)} ${PP.escape(stockUom)}</option>`
+										`<option value="${PP.escape(
+											w.warehouse
+										)}" data-max="${Number(w.qty || 0)}">${PP.escape(
+											w.warehouse
+										)} — Tồn: ${PP.fmtNum(w.qty)} ${PP.escape(
+											stockUom
+										)}</option>`
 								)
 								.join("")}
 						</select>
 					</div>
 					<div class="pp-field">
-						<label class="pp-label">Số lượng xuất hủy (${PP.escape(stockUom || "ĐVT tồn kho")}) <span class="pp-req">*</span></label>
+						<label class="pp-label">Số lượng xuất hủy (${PP.escape(
+							stockUom || "ĐVT tồn kho"
+						)}) <span class="pp-req">*</span></label>
 						<input type="number" step="any" min="0.01" max="${Number(
 							firstBal.qty || 0
-						)}" id="dlg-disp-qty" class="pp-input" value="${Number(firstBal.qty || 0)}" />
+						)}" id="dlg-disp-qty" class="pp-input" value="${Number(
+				firstBal.qty || 0
+			)}" />
 					</div>
 					<div class="pp-field">
 						<label class="pp-label">Lý do / Số biên bản xuất hủy <span class="pp-req">*</span></label>
@@ -206,7 +220,9 @@
 						);
 						PP.closeModal();
 						PP.toast(
-							`Đã xuất hủy ${PP.fmtNum(res.qty)} ${res.uom} tại ${res.warehouse} (${res.stock_entry}).`,
+							`Đã xuất hủy ${PP.fmtNum(res.qty)} ${res.uom} tại ${res.warehouse} (${
+								res.stock_entry
+							}).`,
 							"warning"
 						);
 						await PP.refreshBootstrap();
@@ -383,7 +399,9 @@
 			const canRelease = caps.can_manage_qc && ["Quarantine", "Hold"].includes(st);
 			const canHold = caps.can_manage_qc && ["Quarantine", "Released"].includes(st);
 			const restrictedBalances = (detail.balances || []).filter(
-				(w) => (w.role_tag === "Quarantine" || w.role_tag === "Return") && Number(w.qty || 0) > 0
+				(w) =>
+					(w.role_tag === "Quarantine" || w.role_tag === "Return") &&
+					Number(w.qty || 0) > 0
 			);
 			const canDispose = caps.can_manage_qc && restrictedBalances.length > 0;
 
@@ -592,10 +610,12 @@
 		const [releases, batches, nonBatchData] = await Promise.all([
 			PP.list("pharma_supply_chain.api.portal.list_batch_releases", { limit: 100 }),
 			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
-			PP.call("pharma_supply_chain.api.portal.list_quarantine_non_batch_items").catch(() => ({
-				items: [],
-				history: [],
-			})),
+			PP.call("pharma_supply_chain.api.portal.list_quarantine_non_batch_items").catch(
+				() => ({
+					items: [],
+					history: [],
+				})
+			),
 		]);
 		const eligibleBatches = batches.filter((b) => b.pharma_quality_status !== "Recalled");
 		const nonBatchItems = (nonBatchData && nonBatchData.items) || [];
@@ -738,7 +758,8 @@
 					<div class="pp-panel-body">
 						<div class="pp-alert pp-alert-info">
 							Dành cho vật tư y tế và thiết bị theo số Serial (<code>has_batch_no = 0</code>) đang nằm tại <strong>${PP.escape(
-								(nonBatchData && nonBatchData.quarantine_warehouse) || "Kho Cách Ly"
+								(nonBatchData && nonBatchData.quarantine_warehouse) ||
+									"Kho Cách Ly"
 							)}</strong>. Hệ thống tự động tạo <strong>Stock Entry (Material Transfer)</strong> sang <strong>${PP.escape(
 				(nonBatchData && nonBatchData.sales_warehouse) || "Kho Bán Hàng"
 			)}</strong> kèm dấu vết kiểm nhận QC.
@@ -822,9 +843,7 @@
 															)} ${PP.escape(it.uom || "")}${
 																it.serial_no
 																	? ` <span class="pp-pill pp-pill-info pp-mono">SN: ${PP.escape(
-																			String(
-																				it.serial_no
-																			)
+																			String(it.serial_no)
 																				.split("\n")
 																				.join(", ")
 																	  )}</span>`
@@ -856,9 +875,12 @@
 				if (!batchSel.value) return;
 				const avail =
 					Number(
-						await PP.call("pharma_supply_chain.batch_actions.get_quarantine_batch_qty", {
-							batch_no: batchSel.value,
-						})
+						await PP.call(
+							"pharma_supply_chain.batch_actions.get_quarantine_batch_qty",
+							{
+								batch_no: batchSel.value,
+							}
+						)
 					) || 0;
 				const found = eligibleBatches.find((b) => b.name === batchSel.value);
 				banner.className =
@@ -940,9 +962,8 @@
 					`;
 					serialBox.querySelectorAll(".nb-serial-chk").forEach((chk) => {
 						chk.onchange = () => {
-							qtyInput.value = serialBox.querySelectorAll(
-								".nb-serial-chk:checked"
-							).length;
+							qtyInput.value =
+								serialBox.querySelectorAll(".nb-serial-chk:checked").length;
 						};
 					});
 				} else {
@@ -979,7 +1000,9 @@
 						}
 					);
 					PP.toast(
-						`Đã duyệt nhả ${PP.fmtNum(res.qty)} ${res.uom} ${res.item_code} sang Kho Bán Hàng (${res.transfer}).`
+						`Đã duyệt nhả ${PP.fmtNum(res.qty)} ${res.uom} ${
+							res.item_code
+						} sang Kho Bán Hàng (${res.transfer}).`
 					);
 					await PP.refreshBootstrap();
 					PP.views["batch-releases"](container, "non-batch");
@@ -1091,17 +1114,15 @@
 											.map(
 												(b) => `
 										<tr>
-											<td class="pp-mono"><a href="#batches/${encodeURIComponent(
-												b.name
-											)}"><strong>${PP.escape(b.name)}</strong></a></td>
+											<td class="pp-mono"><a href="#batches/${encodeURIComponent(b.name)}"><strong>${PP.escape(
+													b.name
+												)}</strong></a></td>
 											<td>${PP.escape(b.item_name || b.item)}</td>
 											<td>${PP.statusPill(b.pharma_quality_status)} ${PP.expiryBadge(b.days_to_expiry)}</td>
 											<td class="pp-num"><strong>${PP.fmtNum(b.return_qty || 0)}</strong> ${PP.escape(
 													b.stock_uom || ""
 												)}</td>
-											<td class="pp-num">${PP.fmtNum(b.quarantine_qty || 0)} ${PP.escape(
-													b.stock_uom || ""
-												)}</td>
+											<td class="pp-num">${PP.fmtNum(b.quarantine_qty || 0)} ${PP.escape(b.stock_uom || "")}</td>
 											<td><button type="button" class="pp-btn pp-btn-danger pp-btn-sm rec-dispose-btn" data-batch="${PP.escape(
 												b.name
 											)}">🗑 Xuất hủy</button></td>

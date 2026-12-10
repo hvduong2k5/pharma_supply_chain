@@ -35,7 +35,10 @@ class DrugRecall(Document):
 				and candidate not in source_warehouses
 				and frappe.db.exists("Warehouse", candidate)
 			):
-				if not target_company or frappe.db.get_value("Warehouse", candidate, "company") == target_company:
+				if (
+					not target_company
+					or frappe.db.get_value("Warehouse", candidate, "company") == target_company
+				):
 					source_warehouses.append(candidate)
 
 		if not source_warehouses:

@@ -570,9 +570,7 @@
 		if (addBtn && selectEl) {
 			addBtn.onclick = () => {
 				const defaultName =
-					typeof getDefaultName === "function"
-						? getDefaultName()
-						: getDefaultName || "";
+					typeof getDefaultName === "function" ? getDefaultName() : getDefaultName || "";
 				PP.openQuickCreateCustomerModal(
 					(created) => {
 						state.items = [

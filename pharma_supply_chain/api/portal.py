@@ -19,9 +19,17 @@ from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
 from pharma_supply_chain.batch_actions import (
 	dispose_restricted_stock as _dispose_restricted_stock,
+)
+from pharma_supply_chain.batch_actions import (
 	list_disposal_entries as _list_disposal_entries,
+)
+from pharma_supply_chain.batch_actions import (
 	list_quarantine_non_batch_items as _list_quarantine_non_batch_items,
+)
+from pharma_supply_chain.batch_actions import (
 	release_batch_from_form,
+)
+from pharma_supply_chain.batch_actions import (
 	release_non_batch_item as _release_non_batch_item,
 )
 from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_batch_balance import (
@@ -569,9 +577,7 @@ def _generate_batch_id(item_code: str, posting_date=None, reserved: set | None =
 	clean_code = re.sub(r"[^A-Z0-9-]+", "-", (item_code or "ITEM").upper()).strip("-")[:20] or "ITEM"
 	date_str = getdate(posting_date or today()).strftime("%Y%m%d")
 	prefix = f"LOT-{clean_code}-{date_str}"
-	existing = set(
-		frappe.get_all("Batch", filters={"name": ["like", f"{prefix}-%"]}, pluck="name") or []
-	)
+	existing = set(frappe.get_all("Batch", filters={"name": ["like", f"{prefix}-%"]}, pluck="name") or [])
 	if reserved:
 		existing.update(reserved)
 	seq = 1
@@ -689,7 +695,11 @@ def create_purchase_receipt(payload: str | dict):
 						)
 					)
 			else:
-				raw_exp = (r.get("expiry_date") or "").strip() if isinstance(r.get("expiry_date"), str) else r.get("expiry_date")
+				raw_exp = (
+					(r.get("expiry_date") or "").strip()
+					if isinstance(r.get("expiry_date"), str)
+					else r.get("expiry_date")
+				)
 				if raw_exp:
 					exp_date = getdate(raw_exp)
 				elif cint(item_meta.shelf_life_in_days) > 0:

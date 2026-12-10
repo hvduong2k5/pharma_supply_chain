@@ -709,9 +709,7 @@
 			const usedBase = usedBaseQtyForItem(item.item_code);
 			if (usedBase + 1 > available) {
 				PP.toast(
-					`Chỉ còn ${PP.fmtNum(available)} ${item.stock_uom} cho ${
-						item.item_name
-					}.`,
+					`Chỉ còn ${PP.fmtNum(available)} ${item.stock_uom} cho ${item.item_name}.`,
 					"error"
 				);
 				return;
@@ -864,7 +862,10 @@
 											<div class="pp-help pp-mono">${PP.escape(d.item_code)}</div>
 										</td>
 										<td class="pp-num">${PP.fmtNum(d.qty)} ${PP.escape(d.uom || "")}${
-											d.stock_qty && d.uom && d.stock_uom && d.uom !== d.stock_uom
+											d.stock_qty &&
+											d.uom &&
+											d.stock_uom &&
+											d.uom !== d.stock_uom
 												? ` <span class="pp-help">(= ${PP.fmtNum(
 														d.stock_qty
 												  )} ${PP.escape(d.stock_uom)})</span>`
@@ -1260,7 +1261,9 @@
 														cf > 1 && c.stock_uom
 															? ` • Quy đổi: <strong>${PP.fmtNum(
 																	Number(c.qty) * cf
-															  )} ${PP.escape(c.stock_uom)}</strong>`
+															  )} ${PP.escape(
+																	c.stock_uom
+															  )}</strong>`
 															: ""
 													}${
 														c.fefo_batch
