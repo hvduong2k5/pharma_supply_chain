@@ -124,9 +124,9 @@ def _ensure_item_groups(names):
 		root = frappe.db.get_value("Item Group", {"is_group": 1}, "name")
 	if not root:
 		root = ITEM_GROUP_ROOT
-		frappe.get_doc(
-			{"doctype": "Item Group", "item_group_name": root, "is_group": 1}
-		).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Item Group", "item_group_name": root, "is_group": 1}).insert(
+			ignore_permissions=True
+		)
 	for name in sorted(n for n in names if n):
 		if name == root or frappe.db.exists("Item Group", name):
 			continue
@@ -142,7 +142,7 @@ def _ensure_item_groups(names):
 
 def _description(row):
 	parts = []
-	for label, value in zip(COLUMN_LABELS, row):
+	for label, value in zip(COLUMN_LABELS, row, strict=False):
 		value = cstr(value).strip()
 		if value:
 			parts.append(f"{label}: {value}")
@@ -247,9 +247,7 @@ def import_drug_catalog(file_path=None, limit=None, batch_size=1000, commit=True
 		nonlocal inserted
 		if not buffer:
 			return
-		frappe.db.bulk_insert(
-			"Item", fields=ITEM_FIELDS, values=buffer, ignore_duplicates=True
-		)
+		frappe.db.bulk_insert("Item", fields=ITEM_FIELDS, values=buffer, ignore_duplicates=True)
 		if commit:
 			frappe.db.commit()
 		inserted += len(buffer)
