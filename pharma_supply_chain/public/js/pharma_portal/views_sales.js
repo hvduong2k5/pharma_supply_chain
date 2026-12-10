@@ -1,173 +1,6 @@
-/* Pharma Supply Chain Portal — Views 9-10: Sales Invoices & Returns (SCR-SALE-001) and Retail POS (SCR-POS-001) */
+/* Pharma Supply Chain Portal — Views 9-10: Sales Invoices (SCR-SALE-001) and Retail POS (SCR-POS-001) */
 (function () {
 	const PP = window.PharmaPortal;
-
-	function renderCustomerOptionsHtml(customers, selectedObj, selectedValue) {
-		const rows = [...(customers || [])];
-		if (selectedValue && selectedObj && !rows.some((c) => c.name === selectedValue)) {
-			rows.unshift(selectedObj);
-		}
-		return (
-			`<option value="">-- Chọn khách hàng --</option>` +
-			rows
-				.map((c) => {
-					const label = `${c.customer_name || c.name}${
-						c.mobile_no ? " — " + c.mobile_no : ""
-					}`;
-					return `<option value="${PP.escape(c.name)}" ${
-						c.name === selectedValue ? "selected" : ""
-					}>${PP.escape(label)}</option>`;
-				})
-				.join("")
-		);
-	}
-
-	function customerPickerHintText(state) {
-		const shown = (state.items || []).length;
-		const total = Number(state.total || shown);
-		return `Hiển thị ${shown}/${total} khách hàng — nhập tên, SĐT hoặc MST để tìm kiếm`;
-	}
-
-	function openQuickCreateCustomerModal(onCreated) {
-		PP.openModal({
-			title: "Thêm khách hàng mới",
-			bodyHtml: `
-				<div id="qc-cust-err"></div>
-				<div style="display:flex;flex-direction:column;gap:12px;">
-					<div class="pp-field">
-						<label class="pp-label">Tên khách hàng <span class="pp-req">*</span></label>
-						<input type="text" id="qc-cust-name" class="pp-input" placeholder="VD: Nguyễn Văn A" />
-					</div>
-					<div class="pp-field">
-						<label class="pp-label">Số điện thoại</label>
-						<input type="text" id="qc-cust-phone" class="pp-input" placeholder="VD: 0901 234 567" />
-					</div>
-					<div class="pp-form-grid">
-						<div class="pp-field">
-							<label class="pp-label">Email</label>
-							<input type="email" id="qc-cust-email" class="pp-input" placeholder="email@example.com" />
-						</div>
-						<div class="pp-field">
-							<label class="pp-label">Mã số thuế</label>
-							<input type="text" id="qc-cust-tax" class="pp-input" placeholder="Tùy chọn" />
-						</div>
-					</div>
-				</div>
-			`,
-			footerHtml: `
-				<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
-				<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; Chọn khách</button>
-			`,
-			onMount() {
-				const nameEl = document.getElementById("qc-cust-name");
-				if (nameEl) nameEl.focus();
-				document.getElementById("qc-cust-save").onclick = async () => {
-					const btn = document.getElementById("qc-cust-save");
-					const errBox = document.getElementById("qc-cust-err");
-					errBox.innerHTML = "";
-					btn.disabled = true;
-					try {
-						const created = await PP.call(
-							"pharma_supply_chain.api.customers.create_customer",
-							{
-								payload: {
-									customer_name: document
-										.getElementById("qc-cust-name")
-										.value.trim(),
-									mobile_no: document
-										.getElementById("qc-cust-phone")
-										.value.trim(),
-									email_id: document
-										.getElementById("qc-cust-email")
-										.value.trim(),
-									tax_id: document.getElementById("qc-cust-tax").value.trim(),
-								},
-							}
-						);
-						PP.closeModal();
-						PP.toast(`Đã tạo khách hàng ${created.customer_name}.`);
-						if (typeof onCreated === "function") onCreated(created);
-					} catch (err) {
-						btn.disabled = false;
-						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
-							err.message
-						)}</div>`;
-					}
-				};
-			},
-		});
-	}
-
-	function bindCustomerPicker({ searchInputId, selectId, addBtnId, hintId, state, onSelect }) {
-		const searchEl = document.getElementById(searchInputId);
-		const selectEl = document.getElementById(selectId);
-		const addBtn = document.getElementById(addBtnId);
-		const hintEl = document.getElementById(hintId);
-
-		let debounceTimer = null;
-		if (searchEl && selectEl) {
-			searchEl.oninput = () => {
-				state.query = searchEl.value;
-				clearTimeout(debounceTimer);
-				debounceTimer = setTimeout(async () => {
-					try {
-						const res = await PP.call(
-							"pharma_supply_chain.api.customers.search_customers",
-							{
-								query: state.query.trim(),
-								limit: 20,
-								offset: 0,
-							}
-						);
-						state.items = (res && res.items) || [];
-						state.total = Number((res && res.total) || state.items.length);
-						selectEl.innerHTML = renderCustomerOptionsHtml(
-							state.items,
-							state.selectedObj,
-							state.selected
-						);
-						if (hintEl) hintEl.textContent = customerPickerHintText(state);
-					} catch (err) {
-						PP.toast(err.message, "error");
-					}
-				}, 250);
-			};
-		}
-
-		if (selectEl) {
-			selectEl.onchange = () => {
-				state.selected = selectEl.value;
-				state.selectedObj =
-					(state.items || []).find((c) => c.name === state.selected) ||
-					(state.selectedObj && state.selectedObj.name === state.selected
-						? state.selectedObj
-						: null);
-				if (typeof onSelect === "function") onSelect(state.selected, state.selectedObj);
-			};
-		}
-
-		if (addBtn && selectEl) {
-			addBtn.onclick = () => {
-				openQuickCreateCustomerModal((created) => {
-					state.items = [
-						created,
-						...(state.items || []).filter((c) => c.name !== created.name),
-					];
-					state.total = Number(state.total || 0) + 1;
-					state.selected = created.name;
-					state.selectedObj = created;
-					selectEl.innerHTML = renderCustomerOptionsHtml(
-						state.items,
-						state.selectedObj,
-						state.selected
-					);
-					selectEl.value = created.name;
-					if (hintEl) hintEl.textContent = customerPickerHintText(state);
-					if (typeof onSelect === "function") onSelect(created.name, created);
-				});
-			};
-		}
-	}
 
 	/* 9. SCR-SALE-001: Hóa đơn bán hàng (Sales Invoice) */
 	PP.views["sales-invoices"] = async function (container, param = "") {
@@ -351,14 +184,14 @@
 									sinvCustomerState.query
 								)}" />
 								<select id="sinv-customer" class="pp-select">
-									${renderCustomerOptionsHtml(
+									${PP.renderCustomerOptionsHtml(
 										sinvCustomerState.items,
 										sinvCustomerState.selectedObj,
 										sinvCustomerState.selected
 									)}
 								</select>
 								<div class="pp-help" id="sinv-cust-hint">${PP.escape(
-									customerPickerHintText(sinvCustomerState)
+									PP.customerPickerHintText(sinvCustomerState)
 								)}</div>
 							</div>
 							<div class="pp-field">
@@ -631,7 +464,7 @@
 			});
 
 			if (showCreate) {
-				bindCustomerPicker({
+				PP.bindCustomerPicker({
 					searchInputId: "sinv-cust-search",
 					selectId: "sinv-customer",
 					addBtnId: "sinv-add-cust",
@@ -1165,14 +998,14 @@
 									posCustomerState.query
 								)}" />
 								<select id="pos-customer" class="pp-select">
-									${renderCustomerOptionsHtml(
+									${PP.renderCustomerOptionsHtml(
 										posCustomerState.items,
 										posCustomerState.selectedObj,
 										posCustomerState.selected
 									)}
 								</select>
 								<div class="pp-help" id="pos-cust-hint">${PP.escape(
-									customerPickerHintText(posCustomerState)
+									PP.customerPickerHintText(posCustomerState)
 								)}</div>
 							</div>
 
@@ -1336,7 +1169,7 @@
 				};
 			});
 
-			bindCustomerPicker({
+			PP.bindCustomerPicker({
 				searchInputId: "pos-cust-search",
 				selectId: "pos-customer",
 				addBtnId: "pos-add-cust",

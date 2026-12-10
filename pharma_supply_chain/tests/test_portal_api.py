@@ -2,11 +2,13 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
+from pharma_supply_chain.api.customers import create_customer
 from pharma_supply_chain.api.portal import (
 	cancel_prescription,
 	cancel_sales_invoice,
 	create_batch_release,
 	create_prescription,
+	create_prescription_scan,
 	create_purchase_receipt,
 	create_sales_invoice,
 	create_sales_return,
@@ -22,8 +24,11 @@ from pharma_supply_chain.api.portal import (
 	pos_checkout,
 	reject_prescription,
 	save_pharmacy_settings,
+	update_prescription_scan,
 	verify_prescription,
+	verify_prescription_scan,
 )
+from pharma_supply_chain.api.prescription_ai import create_sales_invoice_from_scan, scan_prescription
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 
 COMPANY = "Test Portal API Co"
@@ -575,3 +580,46 @@ class TestPortalAPI(IntegrationTestCase):
 					],
 				}
 			)
+
+	def test_ai_scan_quick_create_customer_and_create_invoice(self):
+		batch_id = f"TPA-SCAN-{frappe.generate_hash(length=5).upper()}"
+		frappe.set_user(MANAGER)
+		create_purchase_receipt(
+			{
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"warehouse": Q_WH,
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": 30,
+						"rate": 1000,
+						"batch_no": batch_id,
+						"expiry_date": add_days(today(), 180),
+					}
+				],
+			}
+		)
+		create_batch_release(batch_no=batch_id, qty=30, inspection_notes="Release for AI scan picker test")
+
+		frappe.set_user(PHARMACIST)
+		patient = f"Bệnh nhân AI {frappe.generate_hash(length=4).upper()}"
+		scan_doc = create_prescription_scan(patient_name=patient, customer="")
+		scan_prescription(scan_doc["name"])
+
+		# Quick-create customer prefilled with patient_name, attach to scan, verify, and invoice
+		phone = f"098{int(frappe.generate_hash(length=7), 16) % 10_000_000:07d}"
+		cust = create_customer({"customer_name": patient, "mobile_no": phone})
+		update_prescription_scan(
+			name=scan_doc["name"],
+			customer=cust["name"],
+			items=[{"extracted_drug_name": "Paracetamol 500mg", "matched_item": ITEM, "qty": 4}],
+		)
+		verify_prescription_scan(name=scan_doc["name"], verified=1)
+
+		inv_res = create_sales_invoice_from_scan(scan_doc["name"])
+		self.assertTrue(inv_res.get("sales_invoice"))
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", inv_res["sales_invoice"], "customer"),
+			cust["name"],
+		)
