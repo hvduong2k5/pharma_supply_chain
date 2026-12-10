@@ -18,6 +18,8 @@ from pharma_supply_chain.alerts import get_near_expiry_card_count
 from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
 from pharma_supply_chain.batch_actions import (
+	dispose_restricted_stock as _dispose_restricted_stock,
+	list_disposal_entries as _list_disposal_entries,
 	list_quarantine_non_batch_items as _list_quarantine_non_batch_items,
 	release_batch_from_form,
 	release_non_batch_item as _release_non_batch_item,
@@ -891,7 +893,38 @@ def create_drug_recall(reason: str, batches: str | list):
 	)
 	doc.insert()
 	doc.submit()
-	return {"name": doc.name, "approved_by": doc.approved_by, "batches_count": len(clean_rows)}
+	return {
+		"name": doc.name,
+		"approved_by": doc.approved_by,
+		"batches_count": len(clean_rows),
+		"transfer": doc.flags.get("recall_transfer"),
+	}
+
+
+@frappe.whitelist()
+def list_disposal_entries():
+	_require_authenticated()
+	return _list_disposal_entries()
+
+
+@frappe.whitelist()
+def dispose_restricted_stock(
+	warehouse: str,
+	item_code: str,
+	qty: float,
+	reason: str,
+	batch_no: str | None = None,
+	serial_nos: str | list | None = None,
+):
+	_require_authenticated()
+	return _dispose_restricted_stock(
+		warehouse=warehouse,
+		item_code=item_code,
+		qty=qty,
+		reason=reason,
+		batch_no=batch_no,
+		serial_nos=serial_nos,
+	)
 
 
 @frappe.whitelist()

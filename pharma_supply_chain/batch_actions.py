@@ -344,3 +344,154 @@ def release_non_batch_item(
 		"approved_by": frappe.session.user,
 		"approved_on": now_datetime(),
 	}
+
+
+@frappe.whitelist()
+def list_disposal_entries():
+	frappe.only_for(["Stock Manager", "System Manager"])
+	entries = frappe.get_all(
+		"Stock Entry",
+		filters={
+			"docstatus": 1,
+			"stock_entry_type": "Material Issue",
+			"remarks": ["like", "PHARMA-DISPOSAL%"],
+		},
+		fields=["name", "posting_date", "owner", "creation", "remarks"],
+		order_by="creation desc",
+		limit=30,
+	)
+	for se in entries:
+		se["items"] = frappe.get_all(
+			"Stock Entry Detail",
+			filters={"parent": se.name},
+			fields=["item_code", "item_name", "qty", "uom", "batch_no", "serial_no", "s_warehouse"],
+			order_by="idx asc",
+		)
+	return entries
+
+
+@frappe.whitelist()
+def dispose_restricted_stock(
+	warehouse: str,
+	item_code: str,
+	qty: float,
+	reason: str,
+	batch_no: str | None = None,
+	serial_nos: str | list | None = None,
+):
+	frappe.only_for(["Stock Manager", "System Manager"])
+	reason_text = (reason or "").strip()
+	if not reason_text:
+		frappe.throw(_("Vui lòng nhập lý do / số biên bản xuất hủy hàng."))
+
+	if not frappe.db.exists("DocType", "Pharmacy Settings"):
+		frappe.throw(_("Configure Pharmacy Settings first."))
+	settings = frappe.get_single("Pharmacy Settings")
+	allowed_warehouses = {w for w in (settings.quarantine_warehouse, settings.return_warehouse) if w}
+	wh = (warehouse or "").strip()
+	if not wh or wh not in allowed_warehouses:
+		frappe.throw(
+			_("Chỉ cho phép xuất hủy hàng từ Kho Cách Ly hoặc Kho Thu Hồi / Chờ Hủy (không hợp lệ: '{0}').").format(
+				wh or ""
+			)
+		)
+
+	code = (item_code or "").strip()
+	if not code or not frappe.db.exists("Item", code):
+		frappe.throw(_("Mặt hàng '{0}' không tồn tại.").format(code))
+
+	meta = frappe.db.get_value(
+		"Item",
+		code,
+		["item_name", "is_stock_item", "has_batch_no", "has_serial_no", "stock_uom"],
+		as_dict=True,
+	)
+	if not cint(meta.is_stock_item):
+		frappe.throw(_("Mặt hàng '{0}' không phải hàng tồn kho.").format(code))
+
+	qty_val = flt(qty)
+	if qty_val <= 0:
+		frappe.throw(_("Số lượng xuất hủy phải lớn hơn 0."))
+
+	clean_batch = (batch_no or "").strip()
+	clean_serials = _parse_serial_list(serial_nos)
+	row_data = {
+		"item_code": code,
+		"qty": qty_val,
+		"s_warehouse": wh,
+	}
+
+	if cint(meta.has_batch_no):
+		if not clean_batch or not frappe.db.exists("Batch", clean_batch):
+			frappe.throw(_("Vui lòng chọn mã lô (Batch) hợp lệ để xuất hủy."))
+		if frappe.db.get_value("Batch", clean_batch, "item") != code:
+			frappe.throw(_("Mã lô '{0}' không thuộc mặt hàng '{1}'.").format(clean_batch, code))
+		avail_qty = flt(
+			get_batch_qty(
+				batch_no=clean_batch,
+				item_code=code,
+				warehouse=wh,
+				for_stock_levels=True,
+				ignore_reserved_stock=True,
+			)
+		)
+		if qty_val > avail_qty:
+			frappe.throw(
+				_("Tồn khả dụng của lô '{0}' tại '{1}' ({2}) không đủ để xuất hủy {3}.").format(
+					clean_batch, wh, avail_qty, qty_val
+				)
+			)
+		row_data["batch_no"] = clean_batch
+		row_data["use_serial_batch_fields"] = 1
+	elif cint(meta.has_serial_no):
+		if qty_val != int(qty_val) or len(clean_serials) != int(qty_val):
+			frappe.throw(
+				_("Thiết bị theo Serial yêu cầu chọn chính xác {0} mã Serial tại '{1}'.").format(
+					int(qty_val), wh
+				)
+			)
+		active_serials = set(
+			frappe.get_all(
+				"Serial No",
+				filters={"name": ["in", clean_serials], "item_code": code, "warehouse": wh, "status": "Active"},
+				pluck="name",
+			)
+			or []
+		)
+		invalid = [s for s in clean_serials if s not in active_serials]
+		if invalid:
+			frappe.throw(_("Các mã Serial không khả dụng tại '{0}': {1}").format(wh, ", ".join(invalid)))
+		row_data["serial_no"] = "\n".join(clean_serials)
+		row_data["use_serial_batch_fields"] = 1
+	else:
+		avail_qty = flt(frappe.db.get_value("Bin", {"item_code": code, "warehouse": wh}, "actual_qty"))
+		if qty_val > avail_qty:
+			frappe.throw(
+				_("Tồn khả dụng của '{0}' tại '{1}' ({2}) không đủ để xuất hủy {3}.").format(
+					code, wh, avail_qty, qty_val
+				)
+			)
+
+	company = frappe.db.get_value("Warehouse", wh, "company")
+	se = frappe.new_doc("Stock Entry")
+	se.stock_entry_type = "Material Issue"
+	se.company = company
+	se.remarks = f"PHARMA-DISPOSAL | Approver: {frappe.session.user} | Reason: {reason_text}"
+	se.append("items", row_data)
+	se.flags.pharma_disposal = True
+	se.insert()
+	se.submit()
+
+	return {
+		"stock_entry": se.name,
+		"warehouse": wh,
+		"item_code": code,
+		"item_name": meta.item_name,
+		"batch_no": clean_batch or None,
+		"serial_nos": clean_serials,
+		"qty": qty_val,
+		"uom": meta.stock_uom,
+		"reason": reason_text,
+		"approved_by": frappe.session.user,
+		"approved_on": now_datetime(),
+	}

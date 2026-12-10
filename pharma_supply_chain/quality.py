@@ -40,8 +40,16 @@ def protect_transfer(doc, method=None):
 	if not restricted_sources:
 		return
 	if any(row.s_warehouse in restricted_sources for row in doc.items):
-		if not doc.flags.pharma_release:
-			frappe.throw(_("Use Pharma Batch Release to move stock out of quarantine."))
+		if doc.flags.pharma_release:
+			return
+		if (
+			doc.flags.pharma_disposal
+			and doc.get("stock_entry_type") == "Material Issue"
+			and all(not row.get("t_warehouse") for row in doc.items)
+			and {"Stock Manager", "System Manager"}.intersection(frappe.get_roles())
+		):
+			return
+		frappe.throw(_("Use Pharma Batch Release to move stock out of quarantine."))
 
 
 def validate_purchase_receipt(doc, method=None):

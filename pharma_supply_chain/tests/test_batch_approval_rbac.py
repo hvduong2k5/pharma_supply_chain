@@ -8,7 +8,12 @@ from pharma_supply_chain.api.prescription_ai import (
 	create_sales_invoice_from_scan,
 	scan_prescription,
 )
-from pharma_supply_chain.batch_actions import hold_batch, release_batch_from_form
+from pharma_supply_chain.batch_actions import (
+	dispose_restricted_stock,
+	hold_batch,
+	list_disposal_entries,
+	release_batch_from_form,
+)
 from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_batch_balance import (
 	execute as run_balance_report,
 )
@@ -231,6 +236,9 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 
 		self.assertEqual(recall.approved_by, STOCK_MGR)
 		self.assertEqual(frappe.db.get_value("Batch", batch_id, "pharma_quality_status"), "Recalled")
+		# Recall automatically transfers recalled stock from Sales WH to Recall / Disposal WH
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=S_WH), 0)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=R_WH), 10)
 
 		frappe.set_user("Administrator")
 		si = frappe.get_doc(
@@ -259,6 +267,79 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 			}
 		)
 		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si.insert)
+
+	def test_dispose_restricted_stock_rbac_and_guards(self):
+		recalled_batch = self._seed_quarantine_batch("TPR-LOT-DISP-R", 90, 10)
+		quarantine_batch = self._seed_quarantine_batch("TPR-LOT-DISP-Q", 30, 5)
+
+		frappe.set_user(STOCK_MGR)
+		release_batch_from_form(recalled_batch, 10, "Release before recall & disposal")
+		recall = frappe.get_doc(
+			{
+				"doctype": "Drug Recall",
+				"reason": "Recall for disposal test",
+				"batches": [{"item_code": ITEM, "batch_no": recalled_batch}],
+			}
+		)
+		recall.insert()
+		recall.submit()
+		self.assertEqual(get_batch_qty(batch_no=recalled_batch, item_code=ITEM, warehouse=S_WH), 0)
+		self.assertEqual(get_batch_qty(batch_no=recalled_batch, item_code=ITEM, warehouse=R_WH), 10)
+
+		# Stock User cannot dispose restricted stock
+		frappe.set_user(STOCK_USER)
+		with self.assertRaises(frappe.PermissionError):
+			dispose_restricted_stock(R_WH, ITEM, 5, "Unauthorized attempt", batch_no=recalled_batch)
+
+		frappe.set_user(STOCK_MGR)
+		# Disposal from Sales WH is blocked
+		with self.assertRaises(frappe.ValidationError):
+			dispose_restricted_stock(S_WH, ITEM, 1, "Invalid WH", batch_no=recalled_batch)
+
+		# Blank reason is blocked
+		with self.assertRaises(frappe.ValidationError):
+			dispose_restricted_stock(R_WH, ITEM, 1, "   ", batch_no=recalled_batch)
+
+		# Direct Material Transfer out of Return WH to Sales WH remains blocked even with pharma_disposal flag
+		sneaky_se = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Transfer",
+				"company": COMPANY,
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": 2,
+						"batch_no": recalled_batch,
+						"use_serial_batch_fields": 1,
+						"s_warehouse": R_WH,
+						"t_warehouse": S_WH,
+					}
+				],
+			}
+		)
+		sneaky_se.flags.pharma_disposal = True
+		sneaky_se.insert()
+		with self.assertRaises(frappe.ValidationError):
+			sneaky_se.submit()
+
+		# Valid Material Issue disposals from Return WH and Quarantine WH succeed
+		disp_r = dispose_restricted_stock(
+			R_WH, ITEM, 10, "BBH-2026-01: Tiêu hủy lô thu hồi", batch_no=recalled_batch
+		)
+		self.assertTrue(disp_r["stock_entry"])
+		self.assertEqual(get_batch_qty(batch_no=recalled_batch, item_code=ITEM, warehouse=R_WH), 0)
+
+		disp_q = dispose_restricted_stock(
+			Q_WH, ITEM, 5, "BBH-2026-02: Tiêu hủy hàng hư hỏng cách ly", batch_no=quarantine_batch
+		)
+		self.assertTrue(disp_q["stock_entry"])
+		self.assertEqual(get_batch_qty(batch_no=quarantine_batch, item_code=ITEM, warehouse=Q_WH), 0)
+
+		entries = list_disposal_entries()
+		entry_names = {e["name"] for e in entries}
+		self.assertIn(disp_r["stock_entry"], entry_names)
+		self.assertIn(disp_q["stock_entry"], entry_names)
 
 	def test_prescription_scan_mock_mode_and_verify_gate(self):
 		batch_id = self._seed_quarantine_batch("TPR-LOT-AI", 25, 30)

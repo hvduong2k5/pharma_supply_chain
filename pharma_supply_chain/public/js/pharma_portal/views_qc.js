@@ -122,6 +122,106 @@
 		});
 	};
 
+	PP.openDisposeDialog = function (
+		{ itemCode, itemName, stockUom = "", batchNo = "", restrictedBalances = [] },
+		onDone
+	) {
+		const validBalances = (restrictedBalances || []).filter((w) => Number(w.qty || 0) > 0);
+		if (!validBalances.length) {
+			PP.toast(
+				"Không có tồn khả dụng tại Kho Cách Ly hoặc Kho Thu Hồi / Chờ Hủy để xuất hủy.",
+				"warning"
+			);
+			return;
+		}
+		const firstBal = validBalances[0];
+		PP.openModal({
+			title: `Xuất hủy hàng (Material Issue) — ${batchNo || itemCode}`,
+			bodyHtml: `
+				<div id="pp-disp-err"></div>
+				<div class="pp-alert pp-alert-error">
+					<strong>Hành động xuất hủy kho không thể hoàn tác trên tồn khả dụng:</strong> Hệ thống sẽ lập &amp; Submit phiếu <strong>Stock Entry (Material Issue)</strong> trừ tồn vĩnh viễn tại kho hạn chế kèm biên bản lý do.
+				</div>
+				<div style="display:flex;flex-direction:column;gap:12px;">
+					<div style="font-size:13px;">
+						Mặt hàng: <strong>${PP.escape(itemName || itemCode)}</strong> (<span class="pp-mono">${PP.escape(
+				itemCode
+			)}</span>)${batchNo ? ` · Lô: <strong class="pp-mono">${PP.escape(batchNo)}</strong>` : ""}
+					</div>
+					<div class="pp-field">
+						<label class="pp-label">Kho xuất hủy (Chỉ Kho Cách Ly / Kho Thu Hồi) <span class="pp-req">*</span></label>
+						<select id="dlg-disp-wh" class="pp-select">
+							${validBalances
+								.map(
+									(w) =>
+										`<option value="${PP.escape(w.warehouse)}" data-max="${Number(
+											w.qty || 0
+										)}">${PP.escape(w.warehouse)} — Tồn: ${PP.fmtNum(
+											w.qty
+										)} ${PP.escape(stockUom)}</option>`
+								)
+								.join("")}
+						</select>
+					</div>
+					<div class="pp-field">
+						<label class="pp-label">Số lượng xuất hủy (${PP.escape(stockUom || "ĐVT tồn kho")}) <span class="pp-req">*</span></label>
+						<input type="number" step="any" min="0.01" max="${Number(
+							firstBal.qty || 0
+						)}" id="dlg-disp-qty" class="pp-input" value="${Number(firstBal.qty || 0)}" />
+					</div>
+					<div class="pp-field">
+						<label class="pp-label">Lý do / Số biên bản xuất hủy <span class="pp-req">*</span></label>
+						<textarea id="dlg-disp-reason" class="pp-textarea" placeholder="VD: Biên bản hủy số BBH-2026-01 — Lô quá hạn sử dụng / bị thu hồi theo công văn..."></textarea>
+					</div>
+				</div>
+			`,
+			footerHtml: `
+				<button class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+				<button class="pp-btn pp-btn-danger" id="dlg-disp-confirm">🗑 Xác nhận xuất hủy</button>
+			`,
+			onMount() {
+				const whSel = document.getElementById("dlg-disp-wh");
+				const qtyEl = document.getElementById("dlg-disp-qty");
+				whSel.onchange = () => {
+					const opt = whSel.options[whSel.selectedIndex];
+					const maxQ = Number((opt && opt.getAttribute("data-max")) || 0);
+					qtyEl.max = String(maxQ);
+					qtyEl.value = String(maxQ);
+				};
+				document.getElementById("dlg-disp-confirm").onclick = async () => {
+					const btn = document.getElementById("dlg-disp-confirm");
+					const errBox = document.getElementById("pp-disp-err");
+					errBox.innerHTML = "";
+					btn.disabled = true;
+					try {
+						const res = await PP.call(
+							"pharma_supply_chain.api.portal.dispose_restricted_stock",
+							{
+								warehouse: whSel.value,
+								item_code: itemCode,
+								batch_no: batchNo || null,
+								qty: Number(qtyEl.value || 0),
+								reason: document.getElementById("dlg-disp-reason").value.trim(),
+							}
+						);
+						PP.closeModal();
+						PP.toast(
+							`Đã xuất hủy ${PP.fmtNum(res.qty)} ${res.uom} tại ${res.warehouse} (${res.stock_entry}).`,
+							"warning"
+						);
+						await PP.refreshBootstrap();
+						if (typeof onDone === "function") onDone(res);
+					} catch (err) {
+						btn.disabled = false;
+						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
+					}
+				};
+			},
+		});
+	};
+
 	/* 4. SCR-BAT-001: Lô thuốc & Chi tiết lô */
 	PP.views.batches = async function (container, param = "") {
 		const caps = PP.state.boot.capabilities || {};
@@ -269,6 +369,10 @@
 			const st = b.pharma_quality_status;
 			const canRelease = caps.can_manage_qc && ["Quarantine", "Hold"].includes(st);
 			const canHold = caps.can_manage_qc && ["Quarantine", "Released"].includes(st);
+			const restrictedBalances = (detail.balances || []).filter(
+				(w) => (w.role_tag === "Quarantine" || w.role_tag === "Return") && Number(w.qty || 0) > 0
+			);
+			const canDispose = caps.can_manage_qc && restrictedBalances.length > 0;
 
 			let bannerHtml = "";
 			if (st === "Quarantine") {
@@ -305,6 +409,11 @@
 						${
 							canHold
 								? `<button class="pp-btn pp-btn-warning" id="bat-btn-hold">⏸ Giữ lô (Hold)</button>`
+								: ""
+						}
+						${
+							canDispose
+								? `<button class="pp-btn pp-btn-danger" id="bat-btn-dispose">🗑 Xuất hủy hàng</button>`
 								: ""
 						}
 					</div>
@@ -445,6 +554,20 @@
 			if (holdBtn)
 				holdBtn.onclick = () =>
 					PP.openHoldDialog(b.name, () => PP.views.batches(container, b.name));
+
+			const disposeBtn = document.getElementById("bat-btn-dispose");
+			if (disposeBtn)
+				disposeBtn.onclick = () =>
+					PP.openDisposeDialog(
+						{
+							itemCode: b.item,
+							itemName: b.item_name,
+							stockUom: b.stock_uom,
+							batchNo: b.name,
+							restrictedBalances,
+						},
+						() => PP.views.batches(container, b.name)
+					);
 		}
 
 		renderBatchList();
@@ -858,20 +981,32 @@
 		render();
 	};
 
-	/* 6. SCR-REC-001: Phiếu thu hồi lô thuốc (Drug Recall) */
+	/* 6. SCR-REC-001: Phiếu thu hồi lô thuốc (Drug Recall) & Xuất hủy hàng */
 	PP.views["drug-recalls"] = async function (container) {
-		const [recalls, batches] = await Promise.all([
+		const settings = (PP.state.boot && PP.state.boot.settings) || {};
+		const [recalls, batches, disposals] = await Promise.all([
 			PP.call("pharma_supply_chain.api.portal.list_drug_recalls"),
 			PP.call("pharma_supply_chain.api.portal.list_batches"),
+			PP.call("pharma_supply_chain.api.portal.list_disposal_entries").catch(() => []),
 		]);
 		const recallable = batches.filter((b) => b.pharma_quality_status !== "Recalled");
+		const disposableBatches = batches.filter(
+			(b) =>
+				Number(b.return_qty || 0) > 0 ||
+				(Number(b.quarantine_qty || 0) > 0 &&
+					(b.pharma_quality_status === "Recalled" ||
+						b.pharma_quality_status === "Hold" ||
+						(b.days_to_expiry !== null &&
+							b.days_to_expiry !== undefined &&
+							Number(b.days_to_expiry) <= 0)))
+		);
 
 		container.innerHTML = `
 			<div class="pp-page-header">
 				<div>
-					<div class="pp-page-crumb">Thu hồi &amp; Báo cáo › Phiếu thu hồi lô thuốc (Drug Recall)</div>
-					<h1 class="pp-page-title">Phiếu thu hồi lô thuốc</h1>
-					<div class="pp-page-subtitle">Phát lệnh thu hồi và khóa xuất bán vĩnh viễn (Recalled) đối với các lô vi phạm chất lượng</div>
+					<div class="pp-page-crumb">Thu hồi &amp; Báo cáo › Thu hồi lô &amp; Xuất hủy hàng</div>
+					<h1 class="pp-page-title">Thu hồi lô thuốc &amp; Xuất hủy hàng</h1>
+					<div class="pp-page-subtitle">Phát lệnh thu hồi (tự động chuyển tồn về Kho Thu Hồi / Chờ Hủy) và lập phiếu xuất hủy (Material Issue) cho hàng thu hồi / hết hạn</div>
 				</div>
 			</div>
 
@@ -879,6 +1014,11 @@
 			<div class="pp-panel">
 				<div class="pp-panel-header"><h2 class="pp-panel-title">Phát lệnh Thu hồi lô mới</h2></div>
 				<div class="pp-panel-body">
+					<div class="pp-alert pp-alert-warning">
+						Khi xác nhận thu hồi, các lô được chọn sẽ chuyển sang <strong>Recalled</strong> (khóa bán vĩnh viễn) và toàn bộ tồn kho dương tại <strong>Kho Bán Hàng / Kho Cách Ly</strong> sẽ tự động chuyển về <strong>${PP.escape(
+							settings.return_warehouse || "Kho Thu Hồi / Chờ Hủy"
+						)}</strong>.
+					</div>
 					<div class="pp-field" style="margin-bottom:14px;">
 						<label class="pp-label">Lý do &amp; nguồn thông báo thu hồi <span class="pp-req">*</span></label>
 						<textarea id="rec-reason" class="pp-textarea" placeholder="VD: Công văn thu hồi từ Cục Quản lý Dược / Nhà sản xuất do không đạt chỉ tiêu độ hòa tan..."></textarea>
@@ -908,6 +1048,56 @@
 					<div style="margin-top:14px;display:flex;justify-content:flex-end;">
 						<button class="pp-btn pp-btn-danger" id="rec-open-confirm">⚠ Xác nhận &amp; Gửi lệnh Thu hồi</button>
 					</div>
+				</div>
+			</div>
+
+			<div class="pp-panel">
+				<div class="pp-panel-header">
+					<h2 class="pp-panel-title">Lô chờ xử lý / Xuất hủy tại Kho Thu Hồi &amp; Kho Cách Ly (${
+						disposableBatches.length
+					})</h2>
+					<span class="pp-pill pp-pill-recalled">Material Issue</span>
+				</div>
+				<div class="pp-table-wrap">
+					<table class="pp-table">
+						<thead>
+							<tr>
+								<th>Mã lô</th>
+								<th>Thuốc</th>
+								<th>Trạng thái QC / HSD</th>
+								<th class="pp-num">Tồn Kho Thu Hồi</th>
+								<th class="pp-num">Tồn Kho Cách Ly</th>
+								<th>Thao tác</th>
+							</tr>
+						</thead>
+						<tbody>
+							${
+								disposableBatches.length
+									? disposableBatches
+											.map(
+												(b) => `
+										<tr>
+											<td class="pp-mono"><a href="#batches/${encodeURIComponent(
+												b.name
+											)}"><strong>${PP.escape(b.name)}</strong></a></td>
+											<td>${PP.escape(b.item_name || b.item)}</td>
+											<td>${PP.statusPill(b.pharma_quality_status)} ${PP.expiryBadge(b.days_to_expiry)}</td>
+											<td class="pp-num"><strong>${PP.fmtNum(b.return_qty || 0)}</strong> ${PP.escape(
+													b.stock_uom || ""
+												)}</td>
+											<td class="pp-num">${PP.fmtNum(b.quarantine_qty || 0)} ${PP.escape(
+													b.stock_uom || ""
+												)}</td>
+											<td><button type="button" class="pp-btn pp-btn-danger pp-btn-sm rec-dispose-btn" data-batch="${PP.escape(
+												b.name
+											)}">🗑 Xuất hủy</button></td>
+										</tr>`
+											)
+											.join("")
+									: `<tr><td colspan="6" class="pp-empty">Hiện không có lô thu hồi hoặc hết hạn nào còn tồn tại kho hạn chế.</td></tr>`
+							}
+						</tbody>
+					</table>
 				</div>
 			</div>
 
@@ -956,7 +1146,93 @@
 					</table>
 				</div>
 			</div>
+
+			<div class="pp-panel">
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử Phiếu Xuất hủy hàng (${
+					disposals.length
+				})</h2></div>
+				<div class="pp-table-wrap">
+					<table class="pp-table">
+						<thead>
+							<tr>
+								<th>Mã phiếu kho</th>
+								<th>Chi tiết hàng &amp; Lô / Kho xuất hủy</th>
+								<th>Lý do / Biên bản hủy</th>
+								<th>Người duyệt</th>
+								<th>Thời gian</th>
+							</tr>
+						</thead>
+						<tbody>
+							${
+								disposals.length
+									? disposals
+											.map(
+												(d) => `
+										<tr>
+											<td class="pp-mono"><strong>${PP.escape(d.name)}</strong></td>
+											<td>${(d.items || [])
+												.map(
+													(it) =>
+														`<div><strong>${PP.escape(
+															it.item_code
+														)}</strong> × ${PP.fmtNum(
+															it.qty
+														)} ${PP.escape(it.uom || "")}${
+															it.batch_no
+																? ` · Lô <span class="pp-mono">${PP.escape(
+																		it.batch_no
+																  )}</span>`
+																: ""
+														} <span class="pp-help">(${PP.escape(
+															it.s_warehouse || ""
+														)})</span></div>`
+												)
+												.join("")}</td>
+											<td>${PP.escape(d.remarks || "—")}</td>
+											<td>${PP.escape(d.owner || "—")}</td>
+											<td>${PP.fmtDateTime(d.creation)}</td>
+										</tr>`
+											)
+											.join("")
+									: `<tr><td colspan="5" class="pp-empty">Chưa có phiếu xuất hủy nào.</td></tr>`
+							}
+						</tbody>
+					</table>
+				</div>
+			</div>
 		`;
+
+		container.querySelectorAll(".rec-dispose-btn").forEach((btn) => {
+			btn.onclick = () => {
+				const b = disposableBatches.find((x) => x.name === btn.getAttribute("data-batch"));
+				if (!b) return;
+				const restrictedBalances = [];
+				if (Number(b.return_qty || 0) > 0 && settings.return_warehouse) {
+					restrictedBalances.push({
+						warehouse: settings.return_warehouse,
+						role_tag: "Return",
+						qty: Number(b.return_qty),
+					});
+				}
+				if (Number(b.quarantine_qty || 0) > 0 && settings.quarantine_warehouse) {
+					restrictedBalances.push({
+						warehouse: settings.quarantine_warehouse,
+						role_tag: "Quarantine",
+						qty: Number(b.quarantine_qty),
+					});
+				}
+				PP.openDisposeDialog(
+					{
+						itemCode: b.item,
+						itemName: b.item_name,
+						stockUom: b.stock_uom,
+						batchNo: b.name,
+						restrictedBalances,
+					},
+					() => PP.views["drug-recalls"](container)
+				);
+			};
+		});
 
 		document.getElementById("rec-open-confirm").onclick = () => {
 			const reason = document.getElementById("rec-reason").value.trim();
@@ -980,7 +1256,9 @@
 					.map((s) => PP.escape(s.batch_no))
 					.join(
 						", "
-					)}) sẽ chuyển sang <strong>Recalled</strong> và bị chặn xuất bán vĩnh viễn.
+					)}) sẽ chuyển sang <strong>Recalled</strong>, khóa xuất bán vĩnh viễn và tự động chuyển tồn hiện có sang <strong>${PP.escape(
+					settings.return_warehouse || "Kho Thu Hồi / Chờ Hủy"
+				)}</strong>.
 					</div>
 					<div><strong>Lý do:</strong> ${PP.escape(reason)}</div>
 				`,
@@ -1001,8 +1279,11 @@
 								}
 							);
 							PP.closeModal();
+							const trNote = res.transfer
+								? ` và tự động chuyển tồn về Kho Thu Hồi (${res.transfer})`
+								: "";
 							PP.toast(
-								`Đã ban hành lệnh thu hồi ${res.name} cho ${res.batches_count} lô.`,
+								`Đã ban hành lệnh thu hồi ${res.name} cho ${res.batches_count} lô${trNote}.`,
 								"warning"
 							);
 							await PP.refreshBootstrap();
