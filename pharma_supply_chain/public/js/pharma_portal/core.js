@@ -320,6 +320,32 @@
 		if (root) root.innerHTML = "";
 	};
 
+	PP.getItemUoms = function (itemObj) {
+		const baseUom = (itemObj && itemObj.stock_uom) || "";
+		const raw = (itemObj && itemObj.uoms) || [];
+		const list = [];
+		const seen = new Set();
+		raw.forEach((u) => {
+			const name = (u && u.uom ? String(u.uom) : "").trim();
+			const cf = Number((u && u.conversion_factor) || 1) || 1;
+			if (name && !seen.has(name)) {
+				seen.add(name);
+				list.push({ uom: name, conversion_factor: cf });
+			}
+		});
+		if (baseUom && !seen.has(baseUom)) {
+			list.unshift({ uom: baseUom, conversion_factor: 1 });
+		}
+		list.sort((a, b) => a.conversion_factor - b.conversion_factor);
+		return list;
+	};
+
+	PP.getConversionFactor = function (itemObj, uom) {
+		const list = PP.getItemUoms(itemObj);
+		const found = list.find((u) => u.uom === uom);
+		return found ? Number(found.conversion_factor || 1) : 1;
+	};
+
 	PP.renderCustomerOptionsHtml = function (customers, selectedObj, selectedValue) {
 		const rows = [...(customers || [])];
 		if (selectedValue && selectedObj && !rows.some((c) => c.name === selectedValue)) {

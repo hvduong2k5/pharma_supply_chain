@@ -1,4 +1,5 @@
 import frappe
+from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
@@ -733,3 +734,103 @@ class TestPortalAPI(IntegrationTestCase):
 			],
 		)
 		self.assertTrue(receipt["name"])
+
+	def test_multi_uom_purchase_pos_and_sales_invoice(self):
+		uom_item = "TPA-UOM-PARA"
+		frappe.set_user("Administrator")
+		for uom_name in ("Viên", "Vỉ", "Hộp"):
+			if not frappe.db.exists("UOM", uom_name):
+				frappe.get_doc({"doctype": "UOM", "uom_name": uom_name}).insert(ignore_permissions=True)
+
+		if not frappe.db.exists("Item", uom_item):
+			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": uom_item,
+					"item_name": "TPA Multi-UOM Paracetamol 500mg",
+					"item_group": ig,
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+					"has_batch_no": 1,
+					"create_new_batch": 1,
+					"has_expiry_date": 1,
+					"shelf_life_in_days": 730,
+					"uoms": [
+						{"uom": "Viên", "conversion_factor": 1},
+						{"uom": "Vỉ", "conversion_factor": 10},
+						{"uom": "Hộp", "conversion_factor": 100},
+					],
+				}
+			).insert(ignore_permissions=True)
+
+		batch_id = f"TPA-UOM-{frappe.generate_hash(length=5).upper()}"
+
+		# 1. Storekeeper receives 1 Hộp (= 100 Viên) into Quarantine
+		frappe.set_user(STOREKEEPER)
+		pr_res = create_purchase_receipt(
+			{
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"warehouse": Q_WH,
+				"items": [
+					{
+						"item_code": uom_item,
+						"qty": 1,
+						"uom": "Hộp",
+						"rate": 80000,
+						"batch_no": batch_id,
+						"expiry_date": add_days(today(), 365),
+					}
+				],
+			}
+		)
+		self.assertEqual(pr_res["docstatus"], 1)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=uom_item, warehouse=Q_WH), 100)
+
+		# 2. Manager releases all 100 Viên to Sales WH
+		frappe.set_user(MANAGER)
+		create_batch_release(batch_no=batch_id, qty=100, inspection_notes="QC passed multi-UOM batch")
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=uom_item, warehouse=S_WH), 100)
+
+		# 3. Pharmacist sees uoms in POS catalog and sells 2 Vỉ (= 20 Viên) on POS
+		frappe.set_user(PHARMACIST)
+		catalog = get_pos_catalog()
+		cat_item = next((i for i in catalog["items"] if i["item_code"] == uom_item), None)
+		self.assertIsNotNone(cat_item)
+		uom_map = {u["uom"]: u["conversion_factor"] for u in cat_item["uoms"]}
+		self.assertEqual(uom_map.get("Viên"), 1)
+		self.assertEqual(uom_map.get("Vỉ"), 10)
+		self.assertEqual(uom_map.get("Hộp"), 100)
+
+		pos_res = pos_checkout(
+			customer=CUSTOMER,
+			warehouse=S_WH,
+			items=[{"item_code": uom_item, "qty": 2, "uom": "Vỉ", "rate": 25000}],
+		)
+		self.assertEqual(pos_res["grand_total"], 50000)
+		self.assertEqual(pos_res["deducted_items"][0]["uom"], "Vỉ")
+		self.assertEqual(pos_res["deducted_items"][0]["stock_qty"], 20)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=uom_item, warehouse=S_WH), 80)
+
+		# 4. Pharmacist sells 1 Vỉ (= 10 Viên) via Sales Invoice -> 70 Viên remaining
+		sinv_res = create_sales_invoice(
+			{
+				"company": COMPANY,
+				"customer": CUSTOMER,
+				"warehouse": S_WH,
+				"submit": 1,
+				"items": [
+					{
+						"item_code": uom_item,
+						"qty": 1,
+						"uom": "Vỉ",
+						"rate": 25000,
+						"batch_no": batch_id,
+					}
+				],
+			}
+		)
+		self.assertEqual(sinv_res["docstatus"], 1)
+		self.assertEqual(sinv_res["grand_total"], 25000)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=uom_item, warehouse=S_WH), 70)

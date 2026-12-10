@@ -631,12 +631,18 @@
 			return `${prefix}-${String(seq).padStart(2, "0")}`;
 		}
 
-		const firstItem = items[0] || { item_code: "PARA-500", buy_rate: 800, has_batch_no: 1 };
+		const firstItem = items[0] || {
+			item_code: "PARA-500",
+			stock_uom: "Viên",
+			buy_rate: 800,
+			has_batch_no: 1,
+		};
 		let showForm = false;
 		let rowsDraft = [
 			{
 				item_code: firstItem.item_code || "PARA-500",
 				qty: 50,
+				uom: firstItem.stock_uom || "Viên",
 				rate: firstItem.buy_rate || 800,
 				batch_no: "",
 				expiry_date: suggestExpiryForItem(firstItem),
@@ -788,12 +794,13 @@
 								<thead>
 									<tr>
 										<th>Mặt hàng *</th>
-										<th style="width:105px;">Số lượng *</th>
-										<th style="width:130px;">Đơn giá (VND)</th>
-										<th style="width:165px;">Số Lô (Batch ID)</th>
-										<th style="width:145px;">Hạn dùng lô mới</th>
-										<th style="width:160px;">Serial No (nếu có)</th>
-										<th style="width:50px;"></th>
+										<th style="width:95px;">Số lượng *</th>
+										<th style="width:120px;">ĐVT</th>
+										<th style="width:125px;">Đơn giá (VND)</th>
+										<th style="width:170px;">Số Lô (Batch ID)</th>
+										<th style="width:140px;">Hạn dùng lô mới</th>
+										<th style="width:145px;">Serial No (nếu có)</th>
+										<th style="width:46px;"></th>
 									</tr>
 								</thead>
 								<tbody>
@@ -803,6 +810,11 @@
 												(it) => it.item_code === r.item_code
 											);
 											const needsBatch = !itemObj || !!itemObj.has_batch_no;
+											const uoms = PP.getItemUoms(itemObj);
+											const activeUom =
+												r.uom || (itemObj && itemObj.stock_uom) || "";
+											const cf = PP.getConversionFactor(itemObj, activeUom);
+											const baseUom = (itemObj && itemObj.stock_uom) || "";
 											const matchingBatches = (existingBatches || []).filter(
 												(b) =>
 													b.item === r.item_code &&
@@ -833,9 +845,49 @@
 														.join("")}
 												</select>
 											</td>
-											<td><input type="number" min="1" class="pp-input pr-qty" data-idx="${idx}" value="${Number(
+											<td>
+												<input type="number" min="1" class="pp-input pr-qty" data-idx="${idx}" value="${Number(
 												r.qty || 1
-											)}" /></td>
+											)}" />
+												${
+													cf > 1 && baseUom
+														? `<div class="pp-help">= ${PP.fmtNum(
+																Number(r.qty || 0) * cf
+														  )} ${PP.escape(baseUom)}</div>`
+														: ""
+												}
+											</td>
+											<td>
+												<select class="pp-select pr-uom" data-idx="${idx}">
+													${
+														uoms.length
+															? uoms
+																	.map(
+																		(u) =>
+																			`<option value="${PP.escape(
+																				u.uom
+																			)}" ${
+																				u.uom === activeUom
+																					? "selected"
+																					: ""
+																			}>${PP.escape(u.uom)}${
+																				u.conversion_factor >
+																				1
+																					? ` (×${PP.fmtNum(
+																							u.conversion_factor
+																					  )})`
+																					: ""
+																			}</option>`
+																	)
+																	.join("")
+															: `<option value="${PP.escape(
+																	activeUom
+															  )}">${PP.escape(
+																	activeUom || "—"
+															  )}</option>`
+													}
+												</select>
+											</td>
 											<td><input type="number" min="0" class="pp-input pr-rate" data-idx="${idx}" value="${Number(
 												r.rate || 0
 											)}" /></td>
@@ -902,9 +954,11 @@
 		function syncRowsFromDom() {
 			container.querySelectorAll("tr[data-pr-idx]").forEach((tr) => {
 				const i = Number(tr.getAttribute("data-pr-idx"));
+				const uomEl = tr.querySelector(".pr-uom");
 				rowsDraft[i] = {
 					item_code: tr.querySelector(".pr-item-sel").value,
 					qty: Number(tr.querySelector(".pr-qty").value || 0),
+					uom: uomEl ? uomEl.value : "",
 					rate: Number(tr.querySelector(".pr-rate").value || 0),
 					batch_no: tr.querySelector(".pr-batch").value.trim(),
 					expiry_date: tr.querySelector(".pr-exp").value,
@@ -920,9 +974,25 @@
 					const idx = Number(sel.getAttribute("data-idx"));
 					const found = items.find((it) => it.item_code === sel.value);
 					if (found) {
+						rowsDraft[idx].uom = found.stock_uom || "";
 						rowsDraft[idx].rate = found.buy_rate || 0;
 						rowsDraft[idx].batch_no = "";
 						rowsDraft[idx].expiry_date = suggestExpiryForItem(found);
+					}
+					render();
+				};
+			});
+
+			container.querySelectorAll(".pr-uom").forEach((sel) => {
+				sel.onchange = () => {
+					syncRowsFromDom();
+					const idx = Number(sel.getAttribute("data-idx"));
+					const found = items.find((it) => it.item_code === rowsDraft[idx].item_code);
+					const cf = PP.getConversionFactor(found, sel.value);
+					rowsDraft[idx].uom = sel.value;
+					if (found) {
+						rowsDraft[idx].rate =
+							Math.round(Number(found.buy_rate || 0) * cf * 100) / 100;
 					}
 					render();
 				};
@@ -968,10 +1038,15 @@
 
 			document.getElementById("pr-add-row").onclick = () => {
 				syncRowsFromDom();
-				const defItem = items[0] || { item_code: "PARA-500", buy_rate: 800 };
+				const defItem = items[0] || {
+					item_code: "PARA-500",
+					stock_uom: "Viên",
+					buy_rate: 800,
+				};
 				rowsDraft.push({
 					item_code: defItem.item_code || "PARA-500",
 					qty: 10,
+					uom: defItem.stock_uom || "Viên",
 					rate: defItem.buy_rate || 800,
 					batch_no: "",
 					expiry_date: suggestExpiryForItem(defItem),

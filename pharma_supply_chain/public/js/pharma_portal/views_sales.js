@@ -57,6 +57,7 @@
 			{
 				item_code: firstOtc.item_code || "",
 				qty: 10,
+				uom: firstOtc.stock_uom || "Viên",
 				rate: firstOtc.sell_rate || 0,
 				batch_no: "",
 				serial_no: "",
@@ -241,18 +242,25 @@
 							<table class="pp-table">
 								<thead>
 									<tr>
-										<th style="width:30%;">Mặt hàng</th>
-										<th style="width:11%;">Số lượng</th>
-										<th style="width:16%;">Đơn giá (VND)</th>
+										<th style="width:27%;">Mặt hàng</th>
+										<th style="width:10%;">Số lượng</th>
+										<th style="width:13%;">ĐVT</th>
+										<th style="width:14%;">Đơn giá (VND)</th>
 										<th>Lô xuất (Để trống = Tự động FEFO)</th>
-										<th style="width:14%;">Serial (nếu có)</th>
-										<th style="width:50px;"></th>
+										<th style="width:13%;">Serial (nếu có)</th>
+										<th style="width:46px;"></th>
 									</tr>
 								</thead>
 								<tbody>
 									${formLines
-										.map(
-											(ln, idx) => `
+										.map((ln, idx) => {
+											const itemObj = itemMap[ln.item_code];
+											const uoms = PP.getItemUoms(itemObj);
+											const activeUom =
+												ln.uom || (itemObj && itemObj.stock_uom) || "";
+											const cf = PP.getConversionFactor(itemObj, activeUom);
+											const baseUom = (itemObj && itemObj.stock_uom) || "";
+											return `
 										<tr>
 											<td>
 												<select class="pp-select sinv-ln-item" data-idx="${idx}">
@@ -277,9 +285,49 @@
 														.join("")}
 												</select>
 											</td>
-											<td><input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(
+											<td>
+												<input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(
 												ln.qty
-											)}" /></td>
+											)}" />
+												${
+													cf > 1 && baseUom
+														? `<div class="pp-help">= ${PP.fmtNum(
+																Number(ln.qty || 0) * cf
+														  )} ${PP.escape(baseUom)}</div>`
+														: ""
+												}
+											</td>
+											<td>
+												<select class="pp-select sinv-ln-uom" data-idx="${idx}">
+													${
+														uoms.length
+															? uoms
+																	.map(
+																		(u) =>
+																			`<option value="${PP.escape(
+																				u.uom
+																			)}" ${
+																				u.uom === activeUom
+																					? "selected"
+																					: ""
+																			}>${PP.escape(u.uom)}${
+																				u.conversion_factor >
+																				1
+																					? ` (×${PP.fmtNum(
+																							u.conversion_factor
+																					  )})`
+																					: ""
+																			}</option>`
+																	)
+																	.join("")
+															: `<option value="${PP.escape(
+																	activeUom
+															  )}">${PP.escape(
+																	activeUom || "—"
+															  )}</option>`
+													}
+												</select>
+											</td>
 											<td><input type="number" min="0" step="any" class="pp-input sinv-ln-rate" data-idx="${idx}" value="${PP.escape(
 												ln.rate
 											)}" /></td>
@@ -298,8 +346,8 @@
 														: ""
 												}
 											</td>
-										</tr>`
-										)
+										</tr>`;
+										})
 										.join("")}
 								</tbody>
 							</table>
@@ -487,6 +535,9 @@
 					container.querySelectorAll(".sinv-ln-qty").forEach((el) => {
 						formLines[Number(el.getAttribute("data-idx"))].qty = Number(el.value || 1);
 					});
+					container.querySelectorAll(".sinv-ln-uom").forEach((el) => {
+						formLines[Number(el.getAttribute("data-idx"))].uom = el.value;
+					});
 					container.querySelectorAll(".sinv-ln-rate").forEach((el) => {
 						formLines[Number(el.getAttribute("data-idx"))].rate = Number(
 							el.value || 0
@@ -505,8 +556,24 @@
 						syncFormState();
 						const idx = Number(sel.getAttribute("data-idx"));
 						const chosen = itemMap[sel.value];
+						formLines[idx].uom = chosen ? chosen.stock_uom || "" : "";
 						formLines[idx].rate = chosen ? chosen.sell_rate || 0 : 0;
 						formLines[idx].batch_no = "";
+						render();
+					};
+				});
+
+				container.querySelectorAll(".sinv-ln-uom").forEach((sel) => {
+					sel.onchange = () => {
+						syncFormState();
+						const idx = Number(sel.getAttribute("data-idx"));
+						const chosen = itemMap[formLines[idx].item_code];
+						const cf = PP.getConversionFactor(chosen, sel.value);
+						formLines[idx].uom = sel.value;
+						if (chosen) {
+							formLines[idx].rate =
+								Math.round(Number(chosen.sell_rate || 0) * cf * 100) / 100;
+						}
 						render();
 					};
 				});
@@ -516,6 +583,7 @@
 					formLines.push({
 						item_code: "",
 						qty: 1,
+						uom: "",
 						rate: 0,
 						batch_no: "",
 						serial_no: "",
@@ -598,6 +666,13 @@
 		let paymentMode = "Cash";
 		let posErrorMsg = "";
 
+		function usedBaseQtyForItem(itemCode, excludeIdx = -1) {
+			return cart.reduce((sum, c, i) => {
+				if (i === excludeIdx || c.item_code !== itemCode) return sum;
+				return sum + Number(c.qty || 0) * Number(c.conversion_factor || 1);
+			}, 0);
+		}
+
 		function addToCart(item) {
 			posErrorMsg = "";
 			const available = Number(item.available_qty || 0);
@@ -605,24 +680,32 @@
 				PP.toast(`${item.item_name || item.item_code} đã hết tồn khả dụng.`, "error");
 				return;
 			}
-			const existing = cart.find((c) => c.item_code === item.item_code);
+			const existing = cart.find(
+				(c) => c.item_code === item.item_code && c.uom === item.stock_uom
+			);
+			const usedBase = usedBaseQtyForItem(item.item_code);
+			if (usedBase + 1 > available) {
+				PP.toast(
+					`Chỉ còn ${PP.fmtNum(available)} ${item.stock_uom} cho ${
+						item.item_name
+					}.`,
+					"error"
+				);
+				return;
+			}
 			if (existing) {
-				if (existing.qty + 1 > Number(existing.available_qty || 0)) {
-					PP.toast(
-						`Chỉ còn ${PP.fmtNum(existing.available_qty)} ${existing.uom} cho ${
-							existing.item_name
-						}.`,
-						"error"
-					);
-					return;
-				}
 				existing.qty += 1;
 			} else {
+				const uoms = PP.getItemUoms(item);
 				cart.push({
 					item_code: item.item_code,
 					item_name: item.item_name,
+					stock_uom: item.stock_uom,
 					uom: item.stock_uom,
-					rate: item.sell_rate || 0,
+					conversion_factor: 1,
+					uoms,
+					base_rate: Number(item.sell_rate || 0),
+					rate: Number(item.sell_rate || 0),
 					qty: 1,
 					is_etc: item.is_etc,
 					fefo_batch: item.fefo_batch,
@@ -642,6 +725,16 @@
 						PP.toast(`${it.item_name || it.item_code} đã hết tồn khả dụng.`, "error");
 						return;
 					}
+					const catalogRef = (posData.items || []).find(
+						(p) => p.item_code === it.item_code
+					);
+					const uoms = PP.getItemUoms(it.uoms ? it : catalogRef || it);
+					const cf =
+						Number(it.conversion_factor || 0) ||
+						PP.getConversionFactor({ stock_uom: it.stock_uom, uoms }, it.uom);
+					const baseRate =
+						Number(it.base_rate || 0) ||
+						Number((catalogRef && catalogRef.sell_rate) || it.rate || 0);
 					const existing = cart.find(
 						(c) => c.item_code === it.item_code && c.uom === it.uom
 					);
@@ -651,8 +744,12 @@
 						cart.push({
 							item_code: it.item_code,
 							item_name: it.item_name,
+							stock_uom: it.stock_uom || it.uom,
 							uom: it.uom,
-							rate: it.rate || 0,
+							conversion_factor: cf,
+							uoms,
+							base_rate: baseRate,
+							rate: Number(it.rate || baseRate * cf || 0),
 							qty: Number(it.qty || 0),
 							is_etc: it.is_etc,
 							fefo_batch: it.fefo_batch,
@@ -743,7 +840,13 @@
 											<div style="font-weight:600;">${PP.escape(d.item_name || d.item_code)}</div>
 											<div class="pp-help pp-mono">${PP.escape(d.item_code)}</div>
 										</td>
-										<td class="pp-num">${PP.fmtNum(d.qty)}</td>
+										<td class="pp-num">${PP.fmtNum(d.qty)} ${PP.escape(d.uom || "")}${
+											d.stock_qty && d.uom && d.stock_uom && d.uom !== d.stock_uom
+												? ` <span class="pp-help">(= ${PP.fmtNum(
+														d.stock_qty
+												  )} ${PP.escape(d.stock_uom)})</span>`
+												: ""
+										}</td>
 										<td class="pp-mono">
 											${
 												(d.batches || []).length
@@ -781,7 +884,13 @@
 					(c) => `
 				<tr>
 					<td>${PP.escape(c.item_name)}</td>
-					<td class="pp-num">${PP.fmtNum(c.qty)} ${PP.escape(c.uom)}</td>
+					<td class="pp-num">${PP.fmtNum(c.qty)} ${PP.escape(c.uom)}${
+						Number(c.conversion_factor || 1) > 1
+							? ` <span class="pp-help">(= ${PP.fmtNum(
+									Number(c.qty) * Number(c.conversion_factor)
+							  )} ${PP.escape(c.stock_uom || "")})</span>`
+							: ""
+					}</td>
 					<td class="pp-mono">${
 						c.fefo_batch
 							? `Lô ${PP.escape(c.fefo_batch)}`
@@ -1085,16 +1194,52 @@
 								${
 									cart.length
 										? cart
-												.map(
-													(c, idx) => `
+												.map((c, idx) => {
+													const uoms = c.uoms || [];
+													const cf = Number(c.conversion_factor || 1);
+													const uomSelector =
+														uoms.length > 1
+															? `<select class="pp-select pos-cart-uom" data-idx="${idx}" style="height:24px;padding:1px 6px;font-size:11.5px;width:auto;display:inline-block;margin-left:6px;">
+																${uoms
+																	.map(
+																		(u) =>
+																			`<option value="${PP.escape(
+																				u.uom
+																			)}" ${
+																				u.uom === c.uom
+																					? "selected"
+																					: ""
+																			}>${PP.escape(u.uom)}${
+																				u.conversion_factor >
+																				1
+																					? ` (×${PP.fmtNum(
+																							u.conversion_factor
+																					  )})`
+																					: ""
+																			}</option>`
+																	)
+																	.join("")}
+															</select>`
+															: "";
+													return `
 										<div class="pp-cart-row">
 											<div style="min-width:0;flex:1;">
-												<div style="font-weight:600;font-size:13px;">${PP.escape(c.item_name)} ${
+												<div style="font-weight:600;font-size:13px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
+													<span>${PP.escape(c.item_name)}</span>
+													${
 														c.is_etc
 															? `<span class="pp-pill pp-pill-recalled" style="padding:0 6px;font-size:10px;">ETC</span>`
 															: ""
-													}</div>
+													}
+													${uomSelector}
+												</div>
 												<div class="pp-help">${PP.fmtMoney(c.rate)} / ${PP.escape(c.uom)}${
+														cf > 1 && c.stock_uom
+															? ` • Quy đổi: <strong>${PP.fmtNum(
+																	Number(c.qty) * cf
+															  )} ${PP.escape(c.stock_uom)}</strong>`
+															: ""
+													}${
 														c.fefo_batch
 															? ` • FEFO: ${PP.escape(c.fefo_batch)}`
 															: ""
@@ -1108,8 +1253,8 @@
 											<div style="text-align:right;min-width:86px;font-weight:600;font-size:12.5px;">
 												${PP.fmtMoney(c.qty * c.rate)}
 											</div>
-										</div>`
-												)
+										</div>`;
+												})
 												.join("")
 										: `<div class="pp-empty" style="padding:22px 10px;">Chọn thuốc ở danh mục bên trái để thêm vào giỏ hàng.</div>`
 								}
@@ -1223,6 +1368,35 @@
 				};
 			}
 
+			container.querySelectorAll(".pos-cart-uom").forEach((sel) => {
+				sel.onchange = () => {
+					const idx = Number(sel.getAttribute("data-idx"));
+					const row = cart[idx];
+					const newUom = sel.value;
+					const newCf = PP.getConversionFactor(row, newUom);
+					const otherBase = usedBaseQtyForItem(row.item_code, idx);
+					const avail = Number(row.available_qty || 0);
+					if (otherBase + newCf > avail) {
+						PP.toast(
+							`Tồn khả dụng (${PP.fmtNum(avail)} ${
+								row.stock_uom || ""
+							}) không đủ cho 1 ${newUom} (cần ${PP.fmtNum(newCf)}).`,
+							"error"
+						);
+						render();
+						return;
+					}
+					const maxQtyForNewUom = Math.floor((avail - otherBase) / newCf);
+					if (row.qty > maxQtyForNewUom) {
+						row.qty = Math.max(1, maxQtyForNewUom);
+					}
+					row.uom = newUom;
+					row.conversion_factor = newCf;
+					row.rate = Math.round(Number(row.base_rate || 0) * newCf * 100) / 100;
+					render();
+				};
+			});
+
 			container.querySelectorAll(".pos-step-minus").forEach((btn) => {
 				btn.onclick = () => {
 					const idx = Number(btn.getAttribute("data-idx"));
@@ -1235,16 +1409,20 @@
 			container.querySelectorAll(".pos-step-plus").forEach((btn) => {
 				btn.onclick = () => {
 					const idx = Number(btn.getAttribute("data-idx"));
-					if (cart[idx].qty + 1 > Number(cart[idx].available_qty || 0)) {
+					const row = cart[idx];
+					const cf = Number(row.conversion_factor || 1);
+					const otherBase = usedBaseQtyForItem(row.item_code, idx);
+					const nextBase = otherBase + (Number(row.qty) + 1) * cf;
+					if (nextBase > Number(row.available_qty || 0)) {
 						PP.toast(
-							`Chỉ còn ${PP.fmtNum(cart[idx].available_qty)} cho ${
-								cart[idx].item_name
-							}.`,
+							`Chỉ còn ${PP.fmtNum(row.available_qty)} ${
+								row.stock_uom || row.uom
+							} cho ${row.item_name}.`,
 							"error"
 						);
 						return;
 					}
-					cart[idx].qty += 1;
+					row.qty += 1;
 					render();
 				};
 			});

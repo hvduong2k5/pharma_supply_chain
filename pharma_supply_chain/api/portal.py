@@ -244,6 +244,33 @@ def list_warehouses():
 	return rows
 
 
+def _normalize_item_uoms(uoms, stock_uom: str) -> list[dict]:
+	rows = []
+	seen = set()
+	base_uom = (stock_uom or "").strip()
+	for u in uoms or []:
+		name = (u.get("uom") or "").strip()
+		cf = flt(u.get("conversion_factor")) or 1.0
+		if name and name not in seen:
+			seen.add(name)
+			rows.append({"uom": name, "conversion_factor": cf})
+	if base_uom and base_uom not in seen:
+		rows.insert(0, {"uom": base_uom, "conversion_factor": 1.0})
+	rows.sort(key=lambda r: (flt(r["conversion_factor"]), r["uom"]))
+	return rows
+
+
+def _get_uom_conversion_factor(item_code: str, uom: str, stock_uom: str) -> float:
+	if not uom or uom == stock_uom:
+		return 1.0
+	cf = frappe.db.get_value(
+		"UOM Conversion Detail",
+		{"parent": item_code, "parenttype": "Item", "uom": uom},
+		"conversion_factor",
+	)
+	return flt(cf) or 1.0
+
+
 @frappe.whitelist()
 def list_items(search: str = "", item_group: str = ""):
 	_require_authenticated()
@@ -323,7 +350,7 @@ def list_items(search: str = "", item_group: str = ""):
 			fields=["uom", "conversion_factor"],
 			order_by="conversion_factor asc",
 		)
-		it["uoms"] = uoms
+		it["uoms"] = _normalize_item_uoms(uoms, it.stock_uom)
 	return items
 
 
@@ -529,18 +556,20 @@ def create_purchase_receipt(payload: str | dict):
 			frappe.throw(_("Không tìm thấy mặt hàng {0}.").format(item_code))
 
 		wh = r.get("warehouse") or default_wh
+		chosen_uom = (r.get("uom") or item_meta.stock_uom or "").strip()
 		rate = flt(r.get("rate"))
 		if rate <= 0:
-			rate = flt(
+			base_rate = flt(
 				frappe.db.get_value(
 					"Item Price", {"item_code": item_code, "price_list": "Standard Buying"}, "price_list_rate"
 				)
 			)
+			rate = base_rate * _get_uom_conversion_factor(item_code, chosen_uom, item_meta.stock_uom)
 
 		entry = {
 			"item_code": item_code,
 			"qty": qty,
-			"uom": r.get("uom") or item_meta.stock_uom,
+			"uom": chosen_uom,
 			"rate": rate,
 			"warehouse": wh,
 		}
@@ -1253,19 +1282,21 @@ def create_sales_invoice(payload: str | dict):
 		if not item_code or qty <= 0:
 			frappe.throw(_("Mỗi dòng bán hàng phải có Mã hàng và Số lượng > 0."))
 		stock_uom = frappe.db.get_value("Item", item_code, "stock_uom") or "Viên"
+		chosen_uom = (r.get("uom") or stock_uom).strip()
 		rate = flt(r.get("rate"))
 		if rate <= 0:
-			rate = flt(
+			base_rate = flt(
 				frappe.db.get_value(
 					"Item Price",
 					{"item_code": item_code, "price_list": "Standard Selling"},
 					"price_list_rate",
 				)
 			)
+			rate = base_rate * _get_uom_conversion_factor(item_code, chosen_uom, stock_uom)
 		entry = {
 			"item_code": item_code,
 			"qty": qty,
-			"uom": r.get("uom") or stock_uom,
+			"uom": chosen_uom,
 			"rate": rate,
 			"warehouse": r.get("warehouse") or default_wh,
 		}
@@ -1395,6 +1426,7 @@ def get_pos_catalog():
 				"item_name": it["item_name"],
 				"item_group": it["item_group"],
 				"stock_uom": it["stock_uom"],
+				"uoms": _normalize_item_uoms(it.get("uoms"), it["stock_uom"]),
 				"sell_rate": flt(it["sell_rate"]),
 				"has_batch_no": cint(it["has_batch_no"]),
 				"has_serial_no": cint(it["has_serial_no"]),
@@ -1492,20 +1524,34 @@ def get_prescription_cart(name: str):
 			)
 			available = len(serials)
 
-		rate = flt(
+		base_rate = flt(
 			frappe.db.get_value(
 				"Item Price",
 				{"item_code": item.item_code, "price_list": "Standard Selling"},
 				"price_list_rate",
 			)
 		)
+		uoms = _normalize_item_uoms(
+			frappe.get_all(
+				"UOM Conversion Detail",
+				filters={"parent": item.item_code, "parenttype": "Item"},
+				fields=["uom", "conversion_factor"],
+				order_by="conversion_factor asc",
+			),
+			meta.stock_uom,
+		)
+		cf = _get_uom_conversion_factor(item.item_code, uom, meta.stock_uom)
+		rate = base_rate * cf
 		rows.append(
 			{
 				"item_code": item.item_code,
 				"item_name": meta.item_name,
 				"uom": uom,
 				"stock_uom": meta.stock_uom,
+				"conversion_factor": cf,
+				"uoms": uoms,
 				"qty": flt(item.prescribed_qty),
+				"base_rate": base_rate,
 				"rate": rate,
 				"is_etc": cint(meta.pharma_is_prescription_drug),
 				"has_batch_no": cint(meta.has_batch_no),
@@ -1584,17 +1630,20 @@ def pos_checkout(
 		meta = (
 			frappe.db.get_value("Item", code, ["stock_uom", "has_serial_no"], as_dict=True) or frappe._dict()
 		)
+		stock_uom = meta.get("stock_uom") or "Viên"
+		chosen_uom = (r.get("uom") or stock_uom).strip()
 		rate = flt(r.get("rate"))
 		if rate <= 0:
-			rate = flt(
+			base_rate = flt(
 				frappe.db.get_value(
 					"Item Price", {"item_code": code, "price_list": "Standard Selling"}, "price_list_rate"
 				)
 			)
+			rate = base_rate * _get_uom_conversion_factor(code, chosen_uom, stock_uom)
 		entry = {
 			"item_code": code,
 			"qty": qty,
-			"uom": r.get("uom") or meta.get("stock_uom") or "Viên",
+			"uom": chosen_uom,
 			"rate": rate,
 			"warehouse": r.get("warehouse") or target_wh,
 		}
@@ -1650,6 +1699,9 @@ def pos_checkout(
 				"item_code": it.item_code,
 				"item_name": it.item_name,
 				"qty": it.qty,
+				"uom": it.uom,
+				"stock_qty": flt(it.stock_qty),
+				"stock_uom": it.stock_uom,
 				"amount": it.amount,
 				"batches": batches_used,
 				"serial_no": it.serial_no or "",
