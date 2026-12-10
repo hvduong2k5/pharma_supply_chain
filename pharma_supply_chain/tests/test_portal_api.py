@@ -7,7 +7,11 @@ from pharma_supply_chain.api.portal import (
 	create_purchase_receipt,
 	create_sales_return,
 	get_batch_detail,
+	get_pharmacy_settings,
 	get_portal_bootstrap,
+	get_pos_catalog,
+	list_batch_releases,
+	list_drug_recalls,
 	pos_checkout,
 	save_pharmacy_settings,
 )
@@ -319,3 +323,25 @@ class TestPortalAPI(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("Warehouse", S_WH, "pharma_is_restricted_for_sale"), 0)
 		self.assertEqual(frappe.db.get_value("Warehouse", new_q, "pharma_is_restricted_for_sale"), 1)
 		self.assertEqual(frappe.db.get_value("Warehouse", new_r, "pharma_is_restricted_for_sale"), 1)
+
+	def test_portal_read_api_rbac_guards(self):
+		# Storekeeper must be denied QC release/recall lists, settings, and POS catalog
+		frappe.set_user(STOREKEEPER)
+		for fn in (list_batch_releases, list_drug_recalls, get_pharmacy_settings, get_pos_catalog):
+			with self.assertRaises(frappe.PermissionError):
+				fn()
+
+		# Pharmacist must be denied QC release/recall lists and settings, but allowed POS catalog
+		frappe.set_user(PHARMACIST)
+		for fn in (list_batch_releases, list_drug_recalls, get_pharmacy_settings):
+			with self.assertRaises(frappe.PermissionError):
+				fn()
+		pos_data = get_pos_catalog()
+		self.assertIn("items", pos_data)
+
+		# Manager is allowed all four read endpoints
+		frappe.set_user(MANAGER)
+		self.assertIsInstance(list_batch_releases(), list)
+		self.assertIsInstance(list_drug_recalls(), list)
+		self.assertIn("settings", get_pharmacy_settings())
+		self.assertIn("items", get_pos_catalog())

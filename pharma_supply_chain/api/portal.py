@@ -68,6 +68,16 @@ def _get_default_company(settings=None):
 	return frappe.db.get_value("Company", {}, "name")
 
 
+SELL_ROLES = (
+	"Sales User",
+	"Sales Manager",
+	"Pharma Pharmacist",
+	"Accounts User",
+	"Accounts Manager",
+	"System Manager",
+)
+
+
 def _compute_capabilities(roles):
 	role_set = set(roles or [])
 	is_admin = "System Manager" in role_set
@@ -85,16 +95,7 @@ def _compute_capabilities(roles):
 				"System Manager",
 			}.intersection(role_set)
 		),
-		"can_sell": bool(
-			{
-				"Sales User",
-				"Sales Manager",
-				"Pharma Pharmacist",
-				"Accounts User",
-				"Accounts Manager",
-				"System Manager",
-			}.intersection(role_set)
-		),
+		"can_sell": bool(set(SELL_ROLES).intersection(role_set)),
 		"can_return": bool({"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
 		"can_run_alerts": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
@@ -707,6 +708,7 @@ def get_batch_detail(batch_no: str):
 @frappe.whitelist()
 def list_batch_releases():
 	_require_authenticated()
+	frappe.has_permission("Pharma Batch Release", "read", throw=True)
 	rows = frappe.get_all(
 		"Pharma Batch Release",
 		fields=["name", "batch_no", "qty", "inspection_notes", "transfer", "docstatus", "owner", "creation"],
@@ -733,6 +735,7 @@ def create_batch_release(batch_no: str, qty: float, inspection_notes: str = ""):
 @frappe.whitelist()
 def list_drug_recalls():
 	_require_authenticated()
+	frappe.has_permission("Drug Recall", "read", throw=True)
 	recalls = frappe.get_all(
 		"Drug Recall",
 		fields=["name", "reason", "approved_by", "docstatus", "owner", "creation"],
@@ -1198,6 +1201,7 @@ def create_sales_return(source_invoice: str, warehouse: str, return_qty_map: str
 @frappe.whitelist()
 def get_pos_catalog():
 	_require_authenticated()
+	frappe.only_for(SELL_ROLES)
 	settings = _get_settings_dict()
 	sales_wh = settings.get("sales_warehouse")
 	items = list_items()
@@ -1530,6 +1534,7 @@ def get_batch_balance_report(
 @frappe.whitelist()
 def get_pharmacy_settings():
 	_require_authenticated()
+	frappe.has_permission("Pharmacy Settings", "read", throw=True)
 	return {
 		"settings": _get_settings_dict(),
 		"warehouses": list_warehouses(),
