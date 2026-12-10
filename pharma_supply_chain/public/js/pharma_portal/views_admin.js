@@ -18,7 +18,7 @@
 		let reportData = await PP.call("pharma_supply_chain.api.portal.get_batch_balance_report", filters);
 
 		function exportCsv(rows) {
-			const headers = ["Ma thuoc", "Ten thuoc", "Hoat chat", "So lo", "Trang thai QC", "Kho", "Han dung", "So ngay con lai", "So luong ton", "DVT"];
+			const headers = ["Mã thuốc", "Tên thuốc", "Hoạt chất", "Số lô", "Trạng thái QC", "Kho", "Hạn dùng", "Số ngày còn lại", "Số lượng tồn", "ĐVT"];
 			const escapeCsv = (val) => {
 				const s = val === null || val === undefined ? "" : String(val);
 				return `"${s.replace(/"/g, '""')}"`;

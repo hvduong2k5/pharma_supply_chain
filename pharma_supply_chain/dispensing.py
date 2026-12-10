@@ -2,6 +2,7 @@ from collections import defaultdict
 from decimal import Decimal
 
 import frappe
+from frappe import _
 
 
 def quantities(rows, field):
@@ -13,9 +14,9 @@ def quantities(rows, field):
 
 def match_invoice(rx, invoice):
     if invoice.is_return or not invoice.update_stock:
-        frappe.throw("Select a stock-updating sale.")
+        frappe.throw(_("Select a stock-updating sale."))
     if quantities(rx.items, "prescribed_qty") != quantities(invoice.items, "qty"):
-        frappe.throw("Invoice items, units and quantities must match the verified prescription.")
+        frappe.throw(_("Invoice items, units and quantities must match the verified prescription."))
 
 
 def dispense(doc, method=None):
@@ -23,7 +24,7 @@ def dispense(doc, method=None):
         return
     rx = frappe.get_doc("Prescription", doc.pharma_prescription, for_update=True)
     if rx.status != "Verified" or rx.sales_invoice:
-        frappe.throw("Select an available verified prescription.")
+        frappe.throw(_("Select an available verified prescription."))
     match_invoice(rx, doc)
     rx.status, rx.sales_invoice = "Dispensed", doc.name
     rx.save(ignore_permissions=True)
