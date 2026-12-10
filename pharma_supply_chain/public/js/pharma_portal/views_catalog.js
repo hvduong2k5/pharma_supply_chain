@@ -34,8 +34,8 @@
 					},
 					{
 						id: "sales-invoices",
-						title: "Hóa đơn bán & Trả hàng",
-						desc: "Xuất kho theo đơn đã duyệt & nhận hàng trả về kho thu hồi",
+						title: "Hóa đơn bán hàng",
+						desc: "Xuất kho theo lô FEFO & kiểm soát đơn thuốc ETC",
 						show: caps.can_sell,
 					},
 				],
@@ -184,8 +184,8 @@
 					</div>
 					<div style="padding:12px;border:1px solid var(--pp-border);border-radius:6px;background:var(--pp-bg);">
 						<div style="display:flex;justify-content:space-between;align-items:center;">
-							<strong>Kho Chờ Đánh Giá / Thu Hồi</strong>
-							<span class="pp-pill pp-pill-hold">Nhận hàng trả</span>
+							<strong>Kho Thu Hồi / Chờ Hủy</strong>
+							<span class="pp-pill pp-pill-hold">Thu hồi / Chờ hủy</span>
 						</div>
 						<div class="pp-mono" style="margin-top:6px;">${PP.escape(
 							settings.return_warehouse ||

@@ -169,13 +169,12 @@
 		}
 	}
 
-	/* 9. SCR-SALE-001: Hóa đơn bán & Trả hàng (Sales Invoice & Sales Return) */
+	/* 9. SCR-SALE-001: Hóa đơn bán hàng (Sales Invoice) */
 	PP.views["sales-invoices"] = async function (container, param = "") {
 		const boot = PP.state.boot;
 		const caps = (boot && boot.capabilities) || {};
 		const settings = (boot && boot.settings) || {};
 
-		let returnFilter = "";
 		let showCreate = false;
 
 		const [
@@ -187,7 +186,7 @@
 			allPrescriptions,
 		] = await Promise.all([
 			PP.call("pharma_supply_chain.api.portal.list_sales_invoices", {
-				is_return: returnFilter,
+				is_return: "0",
 			}),
 			PP.ensureParties(),
 			PP.call("pharma_supply_chain.api.customers.search_customers", {
@@ -231,111 +230,6 @@
 			},
 		];
 
-		function openReturnModal(inv) {
-			const warehouses = (parties && parties.warehouses) || [];
-			const defaultRetWh = settings.return_warehouse || settings.quarantine_warehouse || "";
-			PP.openModal({
-				title: `Tạo Hóa đơn trả hàng (Sales Return) — từ ${inv.name}`,
-				large: true,
-				bodyHtml: `
-					<div id="ret-modal-err"></div>
-					<div class="pp-alert pp-alert-info">
-						Theo quy chuẩn GDP/GPP, hàng khách trả lại phải nhập vào <strong>Kho Thu Hồi / Kho Cách Ly</strong> (kho có cờ hạn chế bán) để QC đánh giá lại — hệ thống sẽ chặn nếu chọn nhầm Kho Bán Hàng.
-					</div>
-					<div class="pp-field" style="margin-bottom:14px;">
-						<label class="pp-label">Kho tiếp nhận hàng trả lại <span class="pp-req">*</span></label>
-						<select id="ret-wh-select" class="pp-select">
-							${warehouses
-								.map(
-									(w) =>
-										`<option value="${PP.escape(w.name)}" ${
-											w.name === defaultRetWh ? "selected" : ""
-										}>${PP.escape(w.name)} — [${PP.escape(w.role_tag)}] ${
-											w.pharma_is_restricted_for_sale
-												? "(Kho hạn chế bán - Hợp lệ nhận hàng trả)"
-												: "(Kho thương mại)"
-										}</option>`
-								)
-								.join("")}
-						</select>
-					</div>
-					<div class="pp-table-wrap" style="border:1px solid var(--pp-border);border-radius:6px;">
-						<table class="pp-table">
-							<thead>
-								<tr>
-									<th>Thuốc</th>
-									<th>Lô đã xuất</th>
-									<th class="pp-num">SL đã bán</th>
-									<th style="width:140px;">SL trả lại</th>
-								</tr>
-							</thead>
-							<tbody>
-								${(inv.items || [])
-									.map(
-										(it) => `
-									<tr>
-										<td>
-											<div style="font-weight:600;">${PP.escape(it.item_name || it.item_code)}</div>
-											<div class="pp-help pp-mono">${PP.escape(it.item_code)}</div>
-										</td>
-										<td class="pp-mono">${PP.escape((it.resolved_batches || []).join(", ") || "—")}</td>
-										<td class="pp-num">${PP.fmtNum(it.qty)} ${PP.escape(it.uom || "")}</td>
-										<td>
-											<input type="number" min="1" max="${Math.abs(
-												Number(it.qty || 1)
-											)}" step="any" class="pp-input ret-qty-in" data-code="${PP.escape(
-											it.item_code
-										)}" value="${Math.abs(Number(it.qty || 1))}" />
-										</td>
-									</tr>`
-									)
-									.join("")}
-							</tbody>
-						</table>
-					</div>
-				`,
-				footerHtml: `
-					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
-					<button class="pp-btn pp-btn-warning" id="ret-confirm-btn">↩ Xác nhận nhập hàng trả</button>
-				`,
-				onMount() {
-					document.getElementById("ret-confirm-btn").onclick = async () => {
-						const btn = document.getElementById("ret-confirm-btn");
-						const errBox = document.getElementById("ret-modal-err");
-						errBox.innerHTML = "";
-						btn.disabled = true;
-						const qtyMap = {};
-						document.querySelectorAll(".ret-qty-in").forEach((el) => {
-							qtyMap[el.getAttribute("data-code")] = Number(el.value || 0);
-						});
-						try {
-							const res = await PP.call(
-								"pharma_supply_chain.api.portal.create_sales_return",
-								{
-									source_invoice: inv.name,
-									warehouse: document.getElementById("ret-wh-select").value,
-									return_qty_map: qtyMap,
-								}
-							);
-							PP.closeModal();
-							PP.toast(`Đã lập phiếu trả hàng ${res.name} về ${res.warehouse}.`);
-							await PP.refreshBootstrap();
-							invoices = await PP.call(
-								"pharma_supply_chain.api.portal.list_sales_invoices",
-								{ is_return: returnFilter }
-							);
-							render();
-						} catch (err) {
-							btn.disabled = false;
-							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
-								err.message
-							)}</div>`;
-						}
-					};
-				},
-			});
-		}
-
 		function render() {
 			const warehouses = (parties && parties.warehouses) || [];
 
@@ -361,9 +255,9 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Hóa đơn bán &amp; Trả hàng</div>
-						<h1 class="pp-page-title">Hóa đơn bán hàng &amp; Trả hàng (Sales Invoice)</h1>
-						<div class="pp-page-subtitle">Ghi nhận doanh thu, tự động xuất kho theo lô FEFO, kiểm soát đơn thuốc ETC và luồng trả hàng vào kho cách ly/thu hồi</div>
+						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Hóa đơn bán hàng</div>
+						<h1 class="pp-page-title">Hóa đơn bán hàng (Sales Invoice)</h1>
+						<div class="pp-page-subtitle">Ghi nhận doanh thu, tự động xuất kho theo lô FEFO và kiểm soát đơn thuốc ETC</div>
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('pos')">⊞ Mở Quầy POS</button>
@@ -530,18 +424,8 @@
 				}
 
 				<div class="pp-panel">
-					<div class="pp-filter-bar" style="justify-content:space-between;">
-						<div class="pp-tabs">
-							<button type="button" class="pp-tab ${
-								returnFilter === "" ? "active" : ""
-							}" data-rf="">Tất cả hóa đơn</button>
-							<button type="button" class="pp-tab ${
-								returnFilter === "0" ? "active" : ""
-							}" data-rf="0">Hóa đơn bán</button>
-							<button type="button" class="pp-tab ${
-								returnFilter === "1" ? "active" : ""
-							}" data-rf="1">Hóa đơn trả hàng (Return)</button>
-						</div>
+					<div class="pp-panel-header">
+						<h2 class="pp-panel-title">Danh sách Hóa đơn bán hàng</h2>
 						<span class="pp-help">Hiển thị <strong>${invoices.length}</strong> chứng từ gần nhất</span>
 					</div>
 					<div class="pp-table-wrap">
@@ -626,12 +510,6 @@
 														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm sinv-submit-row" data-name="${PP.escape(
 																inv.name
 														  )}">✓ Gửi &amp; Xuất kho</button>`
-														: inv.docstatus === 1 &&
-														  !inv.is_return &&
-														  caps.can_return
-														? `<button type="button" class="pp-btn pp-btn-sm sinv-return-row" data-name="${PP.escape(
-																inv.name
-														  )}">↩ Trả hàng</button>`
 														: `<span class="pp-help">—</span>`
 												}
 											</td>
@@ -651,17 +529,6 @@
 				render();
 			};
 
-			container.querySelectorAll(".pp-tab[data-rf]").forEach((tab) => {
-				tab.onclick = async () => {
-					returnFilter = tab.getAttribute("data-rf");
-					invoices = await PP.call(
-						"pharma_supply_chain.api.portal.list_sales_invoices",
-						{ is_return: returnFilter }
-					);
-					render();
-				};
-			});
-
 			container.querySelectorAll(".sinv-submit-row").forEach((btn) => {
 				btn.onclick = async () => {
 					const name = btn.getAttribute("data-name");
@@ -675,7 +542,7 @@
 						await PP.refreshBootstrap();
 						invoices = await PP.call(
 							"pharma_supply_chain.api.portal.list_sales_invoices",
-							{ is_return: returnFilter }
+							{ is_return: "0" }
 						);
 						render();
 					} catch (err) {
@@ -683,13 +550,6 @@
 						btn.textContent = "✓ Gửi & Xuất kho";
 						PP.toast(err.message, "error");
 					}
-				};
-			});
-
-			container.querySelectorAll(".sinv-return-row").forEach((btn) => {
-				btn.onclick = () => {
-					const inv = invoices.find((i) => i.name === btn.getAttribute("data-name"));
-					if (inv) openReturnModal(inv);
 				};
 			});
 
@@ -793,7 +653,7 @@
 						await PP.refreshBootstrap();
 						invoices = await PP.call(
 							"pharma_supply_chain.api.portal.list_sales_invoices",
-							{ is_return: returnFilter }
+							{ is_return: "0" }
 						);
 						render();
 					} catch (err) {

@@ -315,9 +315,9 @@
 								<div class="pp-help">Kho thương mại chứa các lô đã duyệt nhả (Released) phục vụ POS &amp; Hóa đơn bán theo FEFO.</div>
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Kho Hàng Trả / Thu Hồi (Return Warehouse)</label>
+								<label class="pp-label">Kho Thu Hồi / Chờ Hủy (Recall / Disposal Warehouse)</label>
 								<select id="set-r-wh" class="pp-select">${whOptions(s.return_warehouse, true)}</select>
-								<div class="pp-help">Kho tiếp nhận thuốc khách trả lại hoặc lô bị thu hồi; tự động khóa xuất bán trực tiếp.</div>
+								<div class="pp-help">Kho cách ly các lô bị thu hồi (Drug Recall) và hàng hết hạn chờ xuất hủy; tự động khóa xuất bán trực tiếp.</div>
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Ngưỡng ngày cảnh báo cận hạn mặc định <span class="pp-req">*</span></label>
@@ -361,7 +361,7 @@
 													: w.role_tag === "Sales"
 													? `<span class="pp-pill pp-pill-released">Kho Bán Hàng (Sales)</span>`
 													: w.role_tag === "Return"
-													? `<span class="pp-pill pp-pill-hold">Kho Thu Hồi / Hàng Trả (Return)</span>`
+													? `<span class="pp-pill pp-pill-hold">Kho Thu Hồi / Chờ Hủy</span>`
 													: `<span class="pp-pill pp-pill-neutral">Kho thông thường</span>`
 											}
 										</td>

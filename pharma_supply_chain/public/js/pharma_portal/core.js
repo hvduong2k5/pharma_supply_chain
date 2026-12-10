@@ -47,7 +47,7 @@
 		{
 			id: "sales-invoices",
 			section: "Bán hàng & Lâm sàng",
-			label: "Hóa đơn bán & Trả hàng",
+			label: "Hóa đơn bán hàng",
 			crumb: "Hóa đơn bán hàng",
 			icon: "▤",
 			show: (c) => c.can_sell,
