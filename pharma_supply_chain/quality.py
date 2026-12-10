@@ -40,8 +40,36 @@ def protect_transfer(doc, method=None):
 	if not restricted_sources:
 		return
 	if any(row.s_warehouse in restricted_sources for row in doc.items):
-		if not doc.flags.pharma_release:
-			frappe.throw(_("Use Pharma Batch Release to move stock out of quarantine."))
+		if doc.flags.pharma_release:
+			return
+		if (
+			doc.flags.pharma_disposal
+			and doc.get("stock_entry_type") == "Material Issue"
+			and all(not row.get("t_warehouse") for row in doc.items)
+			and {"Stock Manager", "System Manager"}.intersection(frappe.get_roles())
+		):
+			return
+		frappe.throw(_("Use Pharma Batch Release to move stock out of quarantine."))
+
+
+def validate_purchase_receipt(doc, method=None):
+	if doc.get("is_return"):
+		return
+	quarantine, _return_wh = _get_restricted_warehouses()
+	if not quarantine:
+		return
+	q_company = frappe.db.get_value("Warehouse", quarantine, "company")
+	if q_company and doc.get("company") and q_company != doc.get("company"):
+		return
+	for row in doc.get("items") or []:
+		wh = row.get("warehouse")
+		if wh and wh != quarantine:
+			frappe.throw(
+				_(
+					"Nhập kho mới bắt buộc đưa vào Kho Cách Ly '{0}' để chờ kiểm định QC (không được nhập trực tiếp vào '{1}')."
+				).format(quarantine, wh),
+				title=_("Quarantine Receipt Violation"),
+			)
 
 
 def invoice(doc, method=None):

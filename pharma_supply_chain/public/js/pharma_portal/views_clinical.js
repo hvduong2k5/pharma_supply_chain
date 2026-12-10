@@ -11,6 +11,7 @@
 		if (param) {
 			return renderPrescriptionDetail(container, param);
 		}
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
 		let currentStatus = "";
 		let showCreate = false;
 		let uploadedAttachment = "";
@@ -80,14 +81,18 @@
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('ai-scan')">⌖ Quét đơn bằng AI</button>
-						<button class="pp-btn pp-btn-primary" id="rx-toggle-new">${
-							showCreate ? "Đóng biểu mẫu" : "+ Tạo Đơn thuốc mới"
-						}</button>
+						${
+							caps.can_verify_rx
+								? `<button class="pp-btn pp-btn-primary" id="rx-toggle-new">${
+										showCreate ? "Đóng biểu mẫu" : "+ Tạo Đơn thuốc mới"
+								  }</button>`
+								: ""
+						}
 					</div>
 				</div>
 
 				${
-					showCreate
+					caps.can_verify_rx && showCreate
 						? `
 				<div class="pp-panel">
 					<div class="pp-panel-header">
@@ -283,10 +288,13 @@
 				</div>
 			`;
 
-			document.getElementById("rx-toggle-new").onclick = () => {
-				showCreate = !showCreate;
-				render();
-			};
+			const toggleNewBtn = document.getElementById("rx-toggle-new");
+			if (toggleNewBtn) {
+				toggleNewBtn.onclick = () => {
+					showCreate = !showCreate;
+					render();
+				};
+			}
 
 			container.querySelectorAll(".pp-tab[data-st]").forEach((btn) => {
 				btn.onclick = async () => {
@@ -308,7 +316,7 @@
 				btn.onclick = () => PP.navigate("prescriptions", btn.getAttribute("data-rx"));
 			});
 
-			if (showCreate) {
+			if (caps.can_verify_rx && showCreate) {
 				const syncDraftLines = () => {
 					container.querySelectorAll(".rx-ln-item").forEach((el) => {
 						draftLines[Number(el.getAttribute("data-idx"))].item_code = el.value;
@@ -635,10 +643,14 @@
 	/* 8. SCR-SCAN-001: Quét đơn thuốc AI (Gemini Live + Mock Fallback) */
 	PP.views["ai-scan"] = async function (container, param = "") {
 		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
-		const [scansList, catalogItems, parties] = await Promise.all([
+		const [scansList, catalogItems, customerSearchInit] = await Promise.all([
 			PP.list("pharma_supply_chain.api.portal.list_prescription_scans", { limit: 100 }),
 			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
-			PP.ensureParties(),
+			PP.call("pharma_supply_chain.api.customers.search_customers", {
+				query: "",
+				limit: 20,
+				offset: 0,
+			}),
 		]);
 
 		let scans = scansList || [];
@@ -649,9 +661,39 @@
 			  }).catch(() => null)
 			: null;
 
+		const scanCustomerState = {
+			query: "",
+			items: (customerSearchInit && customerSearchInit.items) || [],
+			total: Number((customerSearchInit && customerSearchInit.total) || 0),
+			selected: "",
+			selectedObj: null,
+		};
+
+		function syncCustomerStateForActiveDoc() {
+			const cust = (activeDoc && activeDoc.customer) || "";
+			scanCustomerState.selected = cust;
+			if (!cust) {
+				scanCustomerState.selectedObj = null;
+				return;
+			}
+			const found = (scanCustomerState.items || []).find((c) => c.name === cust);
+			if (found) {
+				scanCustomerState.selectedObj = found;
+			} else if (!scanCustomerState.selectedObj || scanCustomerState.selectedObj.name !== cust) {
+				scanCustomerState.selectedObj = { name: cust, customer_name: cust };
+			}
+		}
+		syncCustomerStateForActiveDoc();
+
 		function openNewScanModal() {
 			let modalFileUrl = "";
-			const customers = (parties && parties.customers) || [];
+			const modalCustomerState = {
+				query: "",
+				items: [...(scanCustomerState.items || [])],
+				total: Number(scanCustomerState.total || 0),
+				selected: "",
+				selectedObj: null,
+			};
 			PP.openModal({
 				title: "Tạo phiên Quét đơn thuốc AI mới",
 				bodyHtml: `
@@ -662,18 +704,21 @@
 							<input type="text" id="scan-new-patient" class="pp-input" placeholder="Trần Thị Bích" value="Trần Thị Bích" />
 						</div>
 						<div class="pp-field">
-							<label class="pp-label">Khách hàng (để lập Hóa đơn bán nhanh)</label>
+							<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+								<label class="pp-label">Khách hàng (để lập Hóa đơn bán)</label>
+								<button type="button" class="pp-btn pp-btn-sm" id="scan-new-add-cust">＋ Khách mới</button>
+							</div>
+							<input type="search" id="scan-new-cust-search" class="pp-input" placeholder="Tìm tên, SĐT hoặc MST..." value="" />
 							<select id="scan-new-customer" class="pp-select">
-								<option value="">-- Mặc định khách lẻ --</option>
-								${customers
-									.map(
-										(c) =>
-											`<option value="${PP.escape(c.name)}">${PP.escape(
-												c.customer_name || c.name
-											)}</option>`
-									)
-									.join("")}
+								${PP.renderCustomerOptionsHtml(
+									modalCustomerState.items,
+									modalCustomerState.selectedObj,
+									modalCustomerState.selected
+								)}
 							</select>
+							<div class="pp-help" id="scan-new-cust-hint">${PP.escape(
+								PP.customerPickerHintText(modalCustomerState)
+							)}</div>
 						</div>
 						<div class="pp-field">
 							<label class="pp-label">Ảnh đơn thuốc (Private Upload — tùy chọn khi chạy chế độ Demo/Mock)</label>
@@ -687,6 +732,24 @@
 					<button class="pp-btn pp-btn-primary" id="scan-new-submit">Tạo &amp; Mở phiên quét</button>
 				`,
 				onMount() {
+					PP.bindCustomerPicker({
+						searchInputId: "scan-new-cust-search",
+						selectId: "scan-new-customer",
+						addBtnId: "scan-new-add-cust",
+						hintId: "scan-new-cust-hint",
+						state: modalCustomerState,
+						getDefaultName: () => {
+							const pEl = document.getElementById("scan-new-patient");
+							return pEl ? pEl.value.trim() : "";
+						},
+						onSelect(val, obj) {
+							if (obj && !scanCustomerState.items.some((c) => c.name === obj.name)) {
+								scanCustomerState.items = [obj, ...scanCustomerState.items];
+								scanCustomerState.total = Number(scanCustomerState.total || 0) + 1;
+							}
+						},
+					});
+
 					const fileEl = document.getElementById("scan-new-file");
 					fileEl.onchange = async () => {
 						const f = fileEl.files && fileEl.files[0];
@@ -727,6 +790,7 @@
 							);
 							activeName = created.name;
 							activeDoc = created;
+							syncCustomerStateForActiveDoc();
 							render();
 						} catch (err) {
 							btn.disabled = false;
@@ -756,7 +820,7 @@
 		}
 
 		function render() {
-			const customers = (parties && parties.customers) || [];
+			syncCustomerStateForActiveDoc();
 			const itemSelectHtml = (selected) =>
 				`<option value="">-- Chưa khớp mã thuốc --</option>` +
 				catalogItems
@@ -846,22 +910,23 @@
 
 								<div class="pp-form-grid" style="margin-bottom:14px;">
 									<div class="pp-field">
-										<label class="pp-label">Khách hàng mua thuốc</label>
+										<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+											<label class="pp-label">Khách hàng mua thuốc <span class="pp-req">*</span></label>
+											<button type="button" class="pp-btn pp-btn-sm" id="scan-add-cust">＋ Khách mới</button>
+										</div>
+										<input type="search" id="scan-cust-search" class="pp-input" placeholder="Tìm tên, SĐT hoặc MST..." value="${PP.escape(
+											scanCustomerState.query
+										)}" />
 										<select id="scan-customer" class="pp-select">
-											<option value="">-- Mặc định khách lẻ --</option>
-											${customers
-												.map(
-													(c) =>
-														`<option value="${PP.escape(c.name)}" ${
-															c.name === activeDoc.customer
-																? "selected"
-																: ""
-														}>${PP.escape(
-															c.customer_name || c.name
-														)}</option>`
-												)
-												.join("")}
+											${PP.renderCustomerOptionsHtml(
+												scanCustomerState.items,
+												scanCustomerState.selectedObj,
+												scanCustomerState.selected
+											)}
 										</select>
+										<div class="pp-help" id="scan-cust-hint">${PP.escape(
+											PP.customerPickerHintText(scanCustomerState)
+										)}</div>
 									</div>
 									<div class="pp-field">
 										<label class="pp-label">Ảnh đơn thuốc riêng tư (Private File)</label>
@@ -1067,6 +1132,7 @@
 						"pharma_supply_chain.api.portal.get_prescription_scan",
 						{ name: activeName }
 					);
+					syncCustomerStateForActiveDoc();
 					render();
 				};
 			});
@@ -1074,6 +1140,18 @@
 			if (!activeDoc) return;
 
 			const msgBox = document.getElementById("scan-detail-msg");
+
+			PP.bindCustomerPicker({
+				searchInputId: "scan-cust-search",
+				selectId: "scan-customer",
+				addBtnId: "scan-add-cust",
+				hintId: "scan-cust-hint",
+				state: scanCustomerState,
+				getDefaultName: () => (activeDoc && activeDoc.patient_name) || "",
+				onSelect(val) {
+					if (activeDoc) activeDoc.customer = val;
+				},
+			});
 
 			document.getElementById("scan-replace-img").onchange = async (e) => {
 				const f = e.target.files && e.target.files[0];
@@ -1168,8 +1246,9 @@
 							"pharma_supply_chain.api.portal.verify_prescription_scan",
 							{ name: activeDoc.name, verified: 1 }
 						);
-						scans = await PP.call(
-							"pharma_supply_chain.api.portal.list_prescription_scans"
+						scans = await PP.list(
+							"pharma_supply_chain.api.portal.list_prescription_scans",
+							{ limit: 100 }
 						);
 						PP.toast("Dược sĩ đã xác minh phiên quét đơn thuốc.");
 						render();
@@ -1192,8 +1271,9 @@
 							"pharma_supply_chain.api.portal.verify_prescription_scan",
 							{ name: activeDoc.name, verified: 0 }
 						);
-						scans = await PP.call(
-							"pharma_supply_chain.api.portal.list_prescription_scans"
+						scans = await PP.list(
+							"pharma_supply_chain.api.portal.list_prescription_scans",
+							{ limit: 100 }
 						);
 						PP.toast("Đã hủy trạng thái xác minh phiên quét.");
 						render();
@@ -1212,6 +1292,7 @@
 					createRxBtn.disabled = true;
 					msgBox.innerHTML = "";
 					try {
+						await saveCurrentEdits();
 						const res = await PP.call(
 							"pharma_supply_chain.api.prescription_ai.create_prescription_from_scan",
 							{
@@ -1237,9 +1318,20 @@
 			const createSinvBtn = document.getElementById("scan-create-sinv");
 			if (createSinvBtn) {
 				createSinvBtn.onclick = async () => {
+					const selectedCust =
+						(document.getElementById("scan-customer") &&
+							document.getElementById("scan-customer").value) ||
+						"";
+					if (!selectedCust) {
+						msgBox.innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn hoặc tạo mới <strong>Khách hàng</strong> trước khi lập Hóa đơn bán.</div>`;
+						const searchEl = document.getElementById("scan-cust-search");
+						if (searchEl) searchEl.focus();
+						return;
+					}
 					createSinvBtn.disabled = true;
 					msgBox.innerHTML = "";
 					try {
+						await saveCurrentEdits();
 						const res = await PP.call(
 							"pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan",
 							{

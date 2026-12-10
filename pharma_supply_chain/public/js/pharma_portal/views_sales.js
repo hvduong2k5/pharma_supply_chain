@@ -1,181 +1,13 @@
-/* Pharma Supply Chain Portal — Views 9-10: Sales Invoices & Returns (SCR-SALE-001) and Retail POS (SCR-POS-001) */
+/* Pharma Supply Chain Portal — Views 9-10: Sales Invoices (SCR-SALE-001) and Retail POS (SCR-POS-001) */
 (function () {
 	const PP = window.PharmaPortal;
 
-	function renderCustomerOptionsHtml(customers, selectedObj, selectedValue) {
-		const rows = [...(customers || [])];
-		if (selectedValue && selectedObj && !rows.some((c) => c.name === selectedValue)) {
-			rows.unshift(selectedObj);
-		}
-		return (
-			`<option value="">-- Chọn khách hàng --</option>` +
-			rows
-				.map((c) => {
-					const label = `${c.customer_name || c.name}${
-						c.mobile_no ? " — " + c.mobile_no : ""
-					}`;
-					return `<option value="${PP.escape(c.name)}" ${
-						c.name === selectedValue ? "selected" : ""
-					}>${PP.escape(label)}</option>`;
-				})
-				.join("")
-		);
-	}
-
-	function customerPickerHintText(state) {
-		const shown = (state.items || []).length;
-		const total = Number(state.total || shown);
-		return `Hiển thị ${shown}/${total} khách hàng — nhập tên, SĐT hoặc MST để tìm kiếm`;
-	}
-
-	function openQuickCreateCustomerModal(onCreated) {
-		PP.openModal({
-			title: "Thêm khách hàng mới",
-			bodyHtml: `
-				<div id="qc-cust-err"></div>
-				<div style="display:flex;flex-direction:column;gap:12px;">
-					<div class="pp-field">
-						<label class="pp-label">Tên khách hàng <span class="pp-req">*</span></label>
-						<input type="text" id="qc-cust-name" class="pp-input" placeholder="VD: Nguyễn Văn A" />
-					</div>
-					<div class="pp-field">
-						<label class="pp-label">Số điện thoại</label>
-						<input type="text" id="qc-cust-phone" class="pp-input" placeholder="VD: 0901 234 567" />
-					</div>
-					<div class="pp-form-grid">
-						<div class="pp-field">
-							<label class="pp-label">Email</label>
-							<input type="email" id="qc-cust-email" class="pp-input" placeholder="email@example.com" />
-						</div>
-						<div class="pp-field">
-							<label class="pp-label">Mã số thuế</label>
-							<input type="text" id="qc-cust-tax" class="pp-input" placeholder="Tùy chọn" />
-						</div>
-					</div>
-				</div>
-			`,
-			footerHtml: `
-				<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
-				<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; Chọn khách</button>
-			`,
-			onMount() {
-				const nameEl = document.getElementById("qc-cust-name");
-				if (nameEl) nameEl.focus();
-				document.getElementById("qc-cust-save").onclick = async () => {
-					const btn = document.getElementById("qc-cust-save");
-					const errBox = document.getElementById("qc-cust-err");
-					errBox.innerHTML = "";
-					btn.disabled = true;
-					try {
-						const created = await PP.call(
-							"pharma_supply_chain.api.customers.create_customer",
-							{
-								payload: {
-									customer_name: document
-										.getElementById("qc-cust-name")
-										.value.trim(),
-									mobile_no: document
-										.getElementById("qc-cust-phone")
-										.value.trim(),
-									email_id: document
-										.getElementById("qc-cust-email")
-										.value.trim(),
-									tax_id: document.getElementById("qc-cust-tax").value.trim(),
-								},
-							}
-						);
-						PP.closeModal();
-						PP.toast(`Đã tạo khách hàng ${created.customer_name}.`);
-						if (typeof onCreated === "function") onCreated(created);
-					} catch (err) {
-						btn.disabled = false;
-						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
-							err.message
-						)}</div>`;
-					}
-				};
-			},
-		});
-	}
-
-	function bindCustomerPicker({ searchInputId, selectId, addBtnId, hintId, state, onSelect }) {
-		const searchEl = document.getElementById(searchInputId);
-		const selectEl = document.getElementById(selectId);
-		const addBtn = document.getElementById(addBtnId);
-		const hintEl = document.getElementById(hintId);
-
-		let debounceTimer = null;
-		if (searchEl && selectEl) {
-			searchEl.oninput = () => {
-				state.query = searchEl.value;
-				clearTimeout(debounceTimer);
-				debounceTimer = setTimeout(async () => {
-					try {
-						const res = await PP.call(
-							"pharma_supply_chain.api.customers.search_customers",
-							{
-								query: state.query.trim(),
-								limit: 20,
-								offset: 0,
-							}
-						);
-						state.items = (res && res.items) || [];
-						state.total = Number((res && res.total) || state.items.length);
-						selectEl.innerHTML = renderCustomerOptionsHtml(
-							state.items,
-							state.selectedObj,
-							state.selected
-						);
-						if (hintEl) hintEl.textContent = customerPickerHintText(state);
-					} catch (err) {
-						PP.toast(err.message, "error");
-					}
-				}, 250);
-			};
-		}
-
-		if (selectEl) {
-			selectEl.onchange = () => {
-				state.selected = selectEl.value;
-				state.selectedObj =
-					(state.items || []).find((c) => c.name === state.selected) ||
-					(state.selectedObj && state.selectedObj.name === state.selected
-						? state.selectedObj
-						: null);
-				if (typeof onSelect === "function") onSelect(state.selected, state.selectedObj);
-			};
-		}
-
-		if (addBtn && selectEl) {
-			addBtn.onclick = () => {
-				openQuickCreateCustomerModal((created) => {
-					state.items = [
-						created,
-						...(state.items || []).filter((c) => c.name !== created.name),
-					];
-					state.total = Number(state.total || 0) + 1;
-					state.selected = created.name;
-					state.selectedObj = created;
-					selectEl.innerHTML = renderCustomerOptionsHtml(
-						state.items,
-						state.selectedObj,
-						state.selected
-					);
-					selectEl.value = created.name;
-					if (hintEl) hintEl.textContent = customerPickerHintText(state);
-					if (typeof onSelect === "function") onSelect(created.name, created);
-				});
-			};
-		}
-	}
-
-	/* 9. SCR-SALE-001: Hóa đơn bán & Trả hàng (Sales Invoice & Sales Return) */
+	/* 9. SCR-SALE-001: Hóa đơn bán hàng (Sales Invoice) */
 	PP.views["sales-invoices"] = async function (container, param = "") {
 		const boot = PP.state.boot;
 		const caps = (boot && boot.capabilities) || {};
 		const settings = (boot && boot.settings) || {};
 
-		let returnFilter = "";
 		let showCreate = false;
 
 		const invPage = PP.pageState();
@@ -183,7 +15,7 @@
 
 		async function loadInvoices(append = false) {
 			const res = await PP.call("pharma_supply_chain.api.portal.list_sales_invoices", {
-				is_return: returnFilter,
+				is_return: "0",
 				limit: 20,
 				start: append ? invPage.start : 0,
 			});
@@ -233,105 +65,65 @@
 			{
 				item_code: firstOtc.item_code || "",
 				qty: 10,
+				uom: firstOtc.stock_uom || "Viên",
 				rate: firstOtc.sell_rate || 0,
 				batch_no: "",
 				serial_no: "",
 			},
 		];
 
-		function openReturnModal(inv) {
-			const warehouses = (parties && parties.warehouses) || [];
-			const defaultRetWh = settings.return_warehouse || settings.quarantine_warehouse || "";
+		function openCancelInvoiceModal(inv) {
+			const rxNotice = inv.pharma_prescription
+				? `<li>Đơn thuốc liên kết <strong class="pp-mono">${PP.escape(
+						inv.pharma_prescription
+				  )}</strong> sẽ tự động mở lại từ <strong>Dispensed</strong> → <strong>Verified</strong> để có thể cấp phát lại.</li>`
+				: "";
 			PP.openModal({
-				title: `Tạo Hóa đơn trả hàng (Sales Return) — từ ${inv.name}`,
-				large: true,
+				title: `Xác nhận hủy Hóa đơn — ${inv.name}`,
 				bodyHtml: `
-					<div id="ret-modal-err"></div>
-					<div class="pp-alert pp-alert-info">
-						Theo quy chuẩn GDP/GPP, hàng khách trả lại phải nhập vào <strong>Kho Thu Hồi / Kho Cách Ly</strong> (kho có cờ hạn chế bán) để QC đánh giá lại — hệ thống sẽ chặn nếu chọn nhầm Kho Bán Hàng.
+					<div id="sinv-cancel-modal-err"></div>
+					<div class="pp-alert pp-alert-warning">
+						<strong>Lưu ý khi hủy hóa đơn đã ghi sổ (Cancel):</strong>
+						<ul style="margin:6px 0 0 18px;padding:0;">
+							<li>Tồn kho đã xuất của các dòng hàng trong hóa đơn sẽ được <strong>hoàn lại kho xuất</strong>.</li>
+							<li>Các bút toán doanh thu / sổ cái kế toán của chứng từ sẽ bị hủy đảo ngược.</li>
+							${rxNotice}
+						</ul>
 					</div>
-					<div class="pp-field" style="margin-bottom:14px;">
-						<label class="pp-label">Kho tiếp nhận hàng trả lại <span class="pp-req">*</span></label>
-						<select id="ret-wh-select" class="pp-select">
-							${warehouses
-								.map(
-									(w) =>
-										`<option value="${PP.escape(w.name)}" ${
-											w.name === defaultRetWh ? "selected" : ""
-										}>${PP.escape(w.name)} — [${PP.escape(w.role_tag)}] ${
-											w.pharma_is_restricted_for_sale
-												? "(Kho hạn chế bán - Hợp lệ nhận hàng trả)"
-												: "(Kho thương mại)"
-										}</option>`
-								)
-								.join("")}
-						</select>
-					</div>
-					<div class="pp-table-wrap" style="border:1px solid var(--pp-border);border-radius:6px;">
-						<table class="pp-table">
-							<thead>
-								<tr>
-									<th>Thuốc</th>
-									<th>Lô đã xuất</th>
-									<th class="pp-num">SL đã bán</th>
-									<th style="width:140px;">SL trả lại</th>
-								</tr>
-							</thead>
-							<tbody>
-								${(inv.items || [])
-									.map(
-										(it) => `
-									<tr>
-										<td>
-											<div style="font-weight:600;">${PP.escape(it.item_name || it.item_code)}</div>
-											<div class="pp-help pp-mono">${PP.escape(it.item_code)}</div>
-										</td>
-										<td class="pp-mono">${PP.escape((it.resolved_batches || []).join(", ") || "—")}</td>
-										<td class="pp-num">${PP.fmtNum(it.qty)} ${PP.escape(it.uom || "")}</td>
-										<td>
-											<input type="number" min="1" max="${Math.abs(
-												Number(it.qty || 1)
-											)}" step="any" class="pp-input ret-qty-in" data-code="${PP.escape(
-											it.item_code
-										)}" value="${Math.abs(Number(it.qty || 1))}" />
-										</td>
-									</tr>`
-									)
-									.join("")}
-							</tbody>
-						</table>
+					<div style="font-size:13px;color:var(--pp-muted);">
+						Khách hàng: <strong>${PP.escape(
+							inv.customer_name || inv.customer || "—"
+						)}</strong> · Tổng tiền: <strong>${PP.fmtMoney(inv.grand_total)}</strong>
 					</div>
 				`,
 				footerHtml: `
-					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
-					<button class="pp-btn pp-btn-warning" id="ret-confirm-btn">↩ Xác nhận nhập hàng trả</button>
+					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+					<button class="pp-btn pp-btn-danger" id="sinv-cancel-confirm">✕ Xác nhận hủy hóa đơn</button>
 				`,
 				onMount() {
-					document.getElementById("ret-confirm-btn").onclick = async () => {
-						const btn = document.getElementById("ret-confirm-btn");
-						const errBox = document.getElementById("ret-modal-err");
+					document.getElementById("sinv-cancel-confirm").onclick = async () => {
+						const btn = document.getElementById("sinv-cancel-confirm");
+						const errBox = document.getElementById("sinv-cancel-modal-err");
 						errBox.innerHTML = "";
 						btn.disabled = true;
-						const qtyMap = {};
-						document.querySelectorAll(".ret-qty-in").forEach((el) => {
-							qtyMap[el.getAttribute("data-code")] = Number(el.value || 0);
-						});
+						btn.textContent = "Đang hủy...";
 						try {
 							const res = await PP.call(
-								"pharma_supply_chain.api.portal.create_sales_return",
-								{
-									source_invoice: inv.name,
-									warehouse: document.getElementById("ret-wh-select").value,
-									return_qty_map: qtyMap,
-								}
+								"pharma_supply_chain.api.portal.cancel_sales_invoice",
+								{ name: inv.name }
 							);
 							PP.closeModal();
-							PP.toast(`Đã lập phiếu trả hàng ${res.name} về ${res.warehouse}.`);
+							const rxToast =
+								res && res.reopened_prescription
+									? ` Đơn thuốc ${res.reopened_prescription} đã tự động mở lại trạng thái Verified.`
+									: "";
+							PP.toast(`Đã hủy hóa đơn ${inv.name}.${rxToast}`, "warning");
 							await PP.refreshBootstrap();
 							await loadInvoices(false);
 							render();
 						} catch (err) {
 							btn.disabled = false;
+							btn.textContent = "✕ Xác nhận hủy hóa đơn";
 							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
 								err.message
 							)}</div>`;
@@ -366,9 +158,9 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Hóa đơn bán &amp; Trả hàng</div>
-						<h1 class="pp-page-title">Hóa đơn bán hàng &amp; Trả hàng (Sales Invoice)</h1>
-						<div class="pp-page-subtitle">Ghi nhận doanh thu, tự động xuất kho theo lô FEFO, kiểm soát đơn thuốc ETC và luồng trả hàng vào kho cách ly/thu hồi</div>
+						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Hóa đơn bán hàng</div>
+						<h1 class="pp-page-title">Hóa đơn bán hàng (Sales Invoice)</h1>
+						<div class="pp-page-subtitle">Ghi nhận doanh thu, tự động xuất kho theo lô FEFO và kiểm soát đơn thuốc ETC</div>
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('pos')">⊞ Mở Quầy POS</button>
@@ -398,14 +190,14 @@
 									sinvCustomerState.query
 								)}" />
 								<select id="sinv-customer" class="pp-select">
-									${renderCustomerOptionsHtml(
+									${PP.renderCustomerOptionsHtml(
 										sinvCustomerState.items,
 										sinvCustomerState.selectedObj,
 										sinvCustomerState.selected
 									)}
 								</select>
 								<div class="pp-help" id="sinv-cust-hint">${PP.escape(
-									customerPickerHintText(sinvCustomerState)
+									PP.customerPickerHintText(sinvCustomerState)
 								)}</div>
 							</div>
 							<div class="pp-field">
@@ -458,18 +250,25 @@
 							<table class="pp-table">
 								<thead>
 									<tr>
-										<th style="width:30%;">Mặt hàng</th>
-										<th style="width:11%;">Số lượng</th>
-										<th style="width:16%;">Đơn giá (VND)</th>
+										<th style="width:27%;">Mặt hàng</th>
+										<th style="width:10%;">Số lượng</th>
+										<th style="width:13%;">ĐVT</th>
+										<th style="width:14%;">Đơn giá (VND)</th>
 										<th>Lô xuất (Để trống = Tự động FEFO)</th>
-										<th style="width:14%;">Serial (nếu có)</th>
-										<th style="width:50px;"></th>
+										<th style="width:13%;">Serial (nếu có)</th>
+										<th style="width:46px;"></th>
 									</tr>
 								</thead>
 								<tbody>
 									${formLines
-										.map(
-											(ln, idx) => `
+										.map((ln, idx) => {
+											const itemObj = itemMap[ln.item_code];
+											const uoms = PP.getItemUoms(itemObj);
+											const activeUom =
+												ln.uom || (itemObj && itemObj.stock_uom) || "";
+											const cf = PP.getConversionFactor(itemObj, activeUom);
+											const baseUom = (itemObj && itemObj.stock_uom) || "";
+											return `
 										<tr>
 											<td>
 												<select class="pp-select sinv-ln-item" data-idx="${idx}">
@@ -494,9 +293,49 @@
 														.join("")}
 												</select>
 											</td>
-											<td><input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(
+											<td>
+												<input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(
 												ln.qty
-											)}" /></td>
+											)}" />
+												${
+													cf > 1 && baseUom
+														? `<div class="pp-help">= ${PP.fmtNum(
+																Number(ln.qty || 0) * cf
+														  )} ${PP.escape(baseUom)}</div>`
+														: ""
+												}
+											</td>
+											<td>
+												<select class="pp-select sinv-ln-uom" data-idx="${idx}">
+													${
+														uoms.length
+															? uoms
+																	.map(
+																		(u) =>
+																			`<option value="${PP.escape(
+																				u.uom
+																			)}" ${
+																				u.uom === activeUom
+																					? "selected"
+																					: ""
+																			}>${PP.escape(u.uom)}${
+																				u.conversion_factor >
+																				1
+																					? ` (×${PP.fmtNum(
+																							u.conversion_factor
+																					  )})`
+																					: ""
+																			}</option>`
+																	)
+																	.join("")
+															: `<option value="${PP.escape(
+																	activeUom
+															  )}">${PP.escape(
+																	activeUom || "—"
+															  )}</option>`
+													}
+												</select>
+											</td>
 											<td><input type="number" min="0" step="any" class="pp-input sinv-ln-rate" data-idx="${idx}" value="${PP.escape(
 												ln.rate
 											)}" /></td>
@@ -515,8 +354,8 @@
 														: ""
 												}
 											</td>
-										</tr>`
-										)
+										</tr>`;
+										})
 										.join("")}
 								</tbody>
 							</table>
@@ -538,18 +377,8 @@
 				}
 
 				<div class="pp-panel">
-					<div class="pp-filter-bar" style="justify-content:space-between;">
-						<div class="pp-tabs">
-							<button type="button" class="pp-tab ${
-								returnFilter === "" ? "active" : ""
-							}" data-rf="">Tất cả hóa đơn</button>
-							<button type="button" class="pp-tab ${
-								returnFilter === "0" ? "active" : ""
-							}" data-rf="0">Hóa đơn bán</button>
-							<button type="button" class="pp-tab ${
-								returnFilter === "1" ? "active" : ""
-							}" data-rf="1">Hóa đơn trả hàng (Return)</button>
-						</div>
+					<div class="pp-panel-header">
+						<h2 class="pp-panel-title">Danh sách Hóa đơn bán hàng</h2>
 						<span class="pp-help">Hiển thị <strong>${invoices.length}</strong> chứng từ gần nhất</span>
 					</div>
 					<div class="pp-table-wrap">
@@ -636,10 +465,10 @@
 														  )}">✓ Gửi &amp; Xuất kho</button>`
 														: inv.docstatus === 1 &&
 														  !inv.is_return &&
-														  caps.can_return
-														? `<button type="button" class="pp-btn pp-btn-sm sinv-return-row" data-name="${PP.escape(
+														  caps.can_cancel_invoice
+														? `<button type="button" class="pp-btn pp-btn-danger pp-btn-sm sinv-cancel-row" data-name="${PP.escape(
 																inv.name
-														  )}">↩ Trả hàng</button>`
+														  )}">✕ Hủy hóa đơn</button>`
 														: `<span class="pp-help">—</span>`
 												}
 											</td>
@@ -659,14 +488,6 @@
 				showCreate = !showCreate;
 				render();
 			};
-
-			container.querySelectorAll(".pp-tab[data-rf]").forEach((tab) => {
-				tab.onclick = async () => {
-					returnFilter = tab.getAttribute("data-rf");
-					await loadInvoices(false);
-					render();
-				};
-			});
 
 			const invMoreBtn = document.getElementById("sinv-more");
 			if (invMoreBtn)
@@ -697,15 +518,15 @@
 				};
 			});
 
-			container.querySelectorAll(".sinv-return-row").forEach((btn) => {
+			container.querySelectorAll(".sinv-cancel-row").forEach((btn) => {
 				btn.onclick = () => {
 					const inv = invoices.find((i) => i.name === btn.getAttribute("data-name"));
-					if (inv) openReturnModal(inv);
+					if (inv) openCancelInvoiceModal(inv);
 				};
 			});
 
 			if (showCreate) {
-				bindCustomerPicker({
+				PP.bindCustomerPicker({
 					searchInputId: "sinv-cust-search",
 					selectId: "sinv-customer",
 					addBtnId: "sinv-add-cust",
@@ -728,6 +549,9 @@
 					container.querySelectorAll(".sinv-ln-qty").forEach((el) => {
 						formLines[Number(el.getAttribute("data-idx"))].qty = Number(el.value || 1);
 					});
+					container.querySelectorAll(".sinv-ln-uom").forEach((el) => {
+						formLines[Number(el.getAttribute("data-idx"))].uom = el.value;
+					});
 					container.querySelectorAll(".sinv-ln-rate").forEach((el) => {
 						formLines[Number(el.getAttribute("data-idx"))].rate = Number(
 							el.value || 0
@@ -746,8 +570,24 @@
 						syncFormState();
 						const idx = Number(sel.getAttribute("data-idx"));
 						const chosen = itemMap[sel.value];
+						formLines[idx].uom = chosen ? chosen.stock_uom || "" : "";
 						formLines[idx].rate = chosen ? chosen.sell_rate || 0 : 0;
 						formLines[idx].batch_no = "";
+						render();
+					};
+				});
+
+				container.querySelectorAll(".sinv-ln-uom").forEach((sel) => {
+					sel.onchange = () => {
+						syncFormState();
+						const idx = Number(sel.getAttribute("data-idx"));
+						const chosen = itemMap[formLines[idx].item_code];
+						const cf = PP.getConversionFactor(chosen, sel.value);
+						formLines[idx].uom = sel.value;
+						if (chosen) {
+							formLines[idx].rate =
+								Math.round(Number(chosen.sell_rate || 0) * cf * 100) / 100;
+						}
 						render();
 					};
 				});
@@ -757,6 +597,7 @@
 					formLines.push({
 						item_code: "",
 						qty: 1,
+						uom: "",
 						rate: 0,
 						batch_no: "",
 						serial_no: "",
@@ -836,6 +677,13 @@
 		let paymentMode = "Cash";
 		let posErrorMsg = "";
 
+		function usedBaseQtyForItem(itemCode, excludeIdx = -1) {
+			return cart.reduce((sum, c, i) => {
+				if (i === excludeIdx || c.item_code !== itemCode) return sum;
+				return sum + Number(c.qty || 0) * Number(c.conversion_factor || 1);
+			}, 0);
+		}
+
 		function addToCart(item) {
 			posErrorMsg = "";
 			const available = Number(item.available_qty || 0);
@@ -843,24 +691,32 @@
 				PP.toast(`${item.item_name || item.item_code} đã hết tồn khả dụng.`, "error");
 				return;
 			}
-			const existing = cart.find((c) => c.item_code === item.item_code);
+			const existing = cart.find(
+				(c) => c.item_code === item.item_code && c.uom === item.stock_uom
+			);
+			const usedBase = usedBaseQtyForItem(item.item_code);
+			if (usedBase + 1 > available) {
+				PP.toast(
+					`Chỉ còn ${PP.fmtNum(available)} ${item.stock_uom} cho ${
+						item.item_name
+					}.`,
+					"error"
+				);
+				return;
+			}
 			if (existing) {
-				if (existing.qty + 1 > Number(existing.available_qty || 0)) {
-					PP.toast(
-						`Chỉ còn ${PP.fmtNum(existing.available_qty)} ${existing.uom} cho ${
-							existing.item_name
-						}.`,
-						"error"
-					);
-					return;
-				}
 				existing.qty += 1;
 			} else {
+				const uoms = PP.getItemUoms(item);
 				cart.push({
 					item_code: item.item_code,
 					item_name: item.item_name,
+					stock_uom: item.stock_uom,
 					uom: item.stock_uom,
-					rate: item.sell_rate || 0,
+					conversion_factor: 1,
+					uoms,
+					base_rate: Number(item.sell_rate || 0),
+					rate: Number(item.sell_rate || 0),
 					qty: 1,
 					is_etc: item.is_etc,
 					fefo_batch: item.fefo_batch,
@@ -880,6 +736,16 @@
 						PP.toast(`${it.item_name || it.item_code} đã hết tồn khả dụng.`, "error");
 						return;
 					}
+					const catalogRef = (posData.items || []).find(
+						(p) => p.item_code === it.item_code
+					);
+					const uoms = PP.getItemUoms(it.uoms ? it : catalogRef || it);
+					const cf =
+						Number(it.conversion_factor || 0) ||
+						PP.getConversionFactor({ stock_uom: it.stock_uom, uoms }, it.uom);
+					const baseRate =
+						Number(it.base_rate || 0) ||
+						Number((catalogRef && catalogRef.sell_rate) || it.rate || 0);
 					const existing = cart.find(
 						(c) => c.item_code === it.item_code && c.uom === it.uom
 					);
@@ -889,8 +755,12 @@
 						cart.push({
 							item_code: it.item_code,
 							item_name: it.item_name,
+							stock_uom: it.stock_uom || it.uom,
 							uom: it.uom,
-							rate: it.rate || 0,
+							conversion_factor: cf,
+							uoms,
+							base_rate: baseRate,
+							rate: Number(it.rate || baseRate * cf || 0),
 							qty: Number(it.qty || 0),
 							is_etc: it.is_etc,
 							fefo_batch: it.fefo_batch,
@@ -981,7 +851,13 @@
 											<div style="font-weight:600;">${PP.escape(d.item_name || d.item_code)}</div>
 											<div class="pp-help pp-mono">${PP.escape(d.item_code)}</div>
 										</td>
-										<td class="pp-num">${PP.fmtNum(d.qty)}</td>
+										<td class="pp-num">${PP.fmtNum(d.qty)} ${PP.escape(d.uom || "")}${
+											d.stock_qty && d.uom && d.stock_uom && d.uom !== d.stock_uom
+												? ` <span class="pp-help">(= ${PP.fmtNum(
+														d.stock_qty
+												  )} ${PP.escape(d.stock_uom)})</span>`
+												: ""
+										}</td>
 										<td class="pp-mono">
 											${
 												(d.batches || []).length
@@ -1019,7 +895,13 @@
 					(c) => `
 				<tr>
 					<td>${PP.escape(c.item_name)}</td>
-					<td class="pp-num">${PP.fmtNum(c.qty)} ${PP.escape(c.uom)}</td>
+					<td class="pp-num">${PP.fmtNum(c.qty)} ${PP.escape(c.uom)}${
+						Number(c.conversion_factor || 1) > 1
+							? ` <span class="pp-help">(= ${PP.fmtNum(
+									Number(c.qty) * Number(c.conversion_factor)
+							  )} ${PP.escape(c.stock_uom || "")})</span>`
+							: ""
+					}</td>
 					<td class="pp-mono">${
 						c.fefo_batch
 							? `Lô ${PP.escape(c.fefo_batch)}`
@@ -1236,14 +1118,14 @@
 									posCustomerState.query
 								)}" />
 								<select id="pos-customer" class="pp-select">
-									${renderCustomerOptionsHtml(
+									${PP.renderCustomerOptionsHtml(
 										posCustomerState.items,
 										posCustomerState.selectedObj,
 										posCustomerState.selected
 									)}
 								</select>
 								<div class="pp-help" id="pos-cust-hint">${PP.escape(
-									customerPickerHintText(posCustomerState)
+									PP.customerPickerHintText(posCustomerState)
 								)}</div>
 							</div>
 
@@ -1323,16 +1205,52 @@
 								${
 									cart.length
 										? cart
-												.map(
-													(c, idx) => `
+												.map((c, idx) => {
+													const uoms = c.uoms || [];
+													const cf = Number(c.conversion_factor || 1);
+													const uomSelector =
+														uoms.length > 1
+															? `<select class="pp-select pos-cart-uom" data-idx="${idx}" style="height:24px;padding:1px 6px;font-size:11.5px;width:auto;display:inline-block;margin-left:6px;">
+																${uoms
+																	.map(
+																		(u) =>
+																			`<option value="${PP.escape(
+																				u.uom
+																			)}" ${
+																				u.uom === c.uom
+																					? "selected"
+																					: ""
+																			}>${PP.escape(u.uom)}${
+																				u.conversion_factor >
+																				1
+																					? ` (×${PP.fmtNum(
+																							u.conversion_factor
+																					  )})`
+																					: ""
+																			}</option>`
+																	)
+																	.join("")}
+															</select>`
+															: "";
+													return `
 										<div class="pp-cart-row">
 											<div style="min-width:0;flex:1;">
-												<div style="font-weight:600;font-size:13px;">${PP.escape(c.item_name)} ${
+												<div style="font-weight:600;font-size:13px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
+													<span>${PP.escape(c.item_name)}</span>
+													${
 														c.is_etc
 															? `<span class="pp-pill pp-pill-recalled" style="padding:0 6px;font-size:10px;">ETC</span>`
 															: ""
-													}</div>
+													}
+													${uomSelector}
+												</div>
 												<div class="pp-help">${PP.fmtMoney(c.rate)} / ${PP.escape(c.uom)}${
+														cf > 1 && c.stock_uom
+															? ` • Quy đổi: <strong>${PP.fmtNum(
+																	Number(c.qty) * cf
+															  )} ${PP.escape(c.stock_uom)}</strong>`
+															: ""
+													}${
 														c.fefo_batch
 															? ` • FEFO: ${PP.escape(c.fefo_batch)}`
 															: ""
@@ -1346,8 +1264,8 @@
 											<div style="text-align:right;min-width:86px;font-weight:600;font-size:12.5px;">
 												${PP.fmtMoney(c.qty * c.rate)}
 											</div>
-										</div>`
-												)
+										</div>`;
+												})
 												.join("")
 										: `<div class="pp-empty" style="padding:22px 10px;">Chọn thuốc ở danh mục bên trái để thêm vào giỏ hàng.</div>`
 								}
@@ -1407,7 +1325,7 @@
 				};
 			});
 
-			bindCustomerPicker({
+			PP.bindCustomerPicker({
 				searchInputId: "pos-cust-search",
 				selectId: "pos-customer",
 				addBtnId: "pos-add-cust",
@@ -1461,6 +1379,35 @@
 				};
 			}
 
+			container.querySelectorAll(".pos-cart-uom").forEach((sel) => {
+				sel.onchange = () => {
+					const idx = Number(sel.getAttribute("data-idx"));
+					const row = cart[idx];
+					const newUom = sel.value;
+					const newCf = PP.getConversionFactor(row, newUom);
+					const otherBase = usedBaseQtyForItem(row.item_code, idx);
+					const avail = Number(row.available_qty || 0);
+					if (otherBase + newCf > avail) {
+						PP.toast(
+							`Tồn khả dụng (${PP.fmtNum(avail)} ${
+								row.stock_uom || ""
+							}) không đủ cho 1 ${newUom} (cần ${PP.fmtNum(newCf)}).`,
+							"error"
+						);
+						render();
+						return;
+					}
+					const maxQtyForNewUom = Math.floor((avail - otherBase) / newCf);
+					if (row.qty > maxQtyForNewUom) {
+						row.qty = Math.max(1, maxQtyForNewUom);
+					}
+					row.uom = newUom;
+					row.conversion_factor = newCf;
+					row.rate = Math.round(Number(row.base_rate || 0) * newCf * 100) / 100;
+					render();
+				};
+			});
+
 			container.querySelectorAll(".pos-step-minus").forEach((btn) => {
 				btn.onclick = () => {
 					const idx = Number(btn.getAttribute("data-idx"));
@@ -1473,16 +1420,20 @@
 			container.querySelectorAll(".pos-step-plus").forEach((btn) => {
 				btn.onclick = () => {
 					const idx = Number(btn.getAttribute("data-idx"));
-					if (cart[idx].qty + 1 > Number(cart[idx].available_qty || 0)) {
+					const row = cart[idx];
+					const cf = Number(row.conversion_factor || 1);
+					const otherBase = usedBaseQtyForItem(row.item_code, idx);
+					const nextBase = otherBase + (Number(row.qty) + 1) * cf;
+					if (nextBase > Number(row.available_qty || 0)) {
 						PP.toast(
-							`Chỉ còn ${PP.fmtNum(cart[idx].available_qty)} cho ${
-								cart[idx].item_name
-							}.`,
+							`Chỉ còn ${PP.fmtNum(row.available_qty)} ${
+								row.stock_uom || row.uom
+							} cho ${row.item_name}.`,
 							"error"
 						);
 						return;
 					}
-					cart[idx].qty += 1;
+					row.qty += 1;
 					render();
 				};
 			});

@@ -47,7 +47,7 @@
 		{
 			id: "sales-invoices",
 			section: "Bán hàng & Lâm sàng",
-			label: "Hóa đơn bán & Trả hàng",
+			label: "Hóa đơn bán hàng",
 			crumb: "Hóa đơn bán hàng",
 			icon: "▤",
 			show: (c) => c.can_sell,
@@ -345,6 +345,256 @@
 	PP.closeModal = function () {
 		const root = document.getElementById("pp-modal-root");
 		if (root) root.innerHTML = "";
+	};
+
+	PP.getItemUoms = function (itemObj) {
+		const baseUom = (itemObj && itemObj.stock_uom) || "";
+		const raw = (itemObj && itemObj.uoms) || [];
+		const list = [];
+		const seen = new Set();
+		raw.forEach((u) => {
+			const name = (u && u.uom ? String(u.uom) : "").trim();
+			const cf = Number((u && u.conversion_factor) || 1) || 1;
+			if (name && !seen.has(name)) {
+				seen.add(name);
+				list.push({ uom: name, conversion_factor: cf });
+			}
+		});
+		if (baseUom && !seen.has(baseUom)) {
+			list.unshift({ uom: baseUom, conversion_factor: 1 });
+		}
+		list.sort((a, b) => a.conversion_factor - b.conversion_factor);
+		return list;
+	};
+
+	PP.getConversionFactor = function (itemObj, uom) {
+		const list = PP.getItemUoms(itemObj);
+		const found = list.find((u) => u.uom === uom);
+		return found ? Number(found.conversion_factor || 1) : 1;
+	};
+
+	PP.renderCustomerOptionsHtml = function (customers, selectedObj, selectedValue) {
+		const rows = [...(customers || [])];
+		if (selectedValue && selectedObj && !rows.some((c) => c.name === selectedValue)) {
+			rows.unshift(selectedObj);
+		}
+		return (
+			`<option value="">-- Chọn khách hàng --</option>` +
+			rows
+				.map((c) => {
+					const label = `${c.customer_name || c.name}${
+						c.mobile_no ? " — " + c.mobile_no : ""
+					}`;
+					return `<option value="${PP.escape(c.name)}" ${
+						c.name === selectedValue ? "selected" : ""
+					}>${PP.escape(label)}</option>`;
+				})
+				.join("")
+		);
+	};
+
+	PP.customerPickerHintText = function (state) {
+		const shown = (state.items || []).length;
+		const total = Number(state.total || shown);
+		return `Hiển thị ${shown}/${total} khách hàng — nhập tên, SĐT hoặc MST để tìm kiếm`;
+	};
+
+	PP.openQuickCreateCustomerModal = function (onCreated, options = {}) {
+		const defaultName = ((options && options.defaultName) || "").trim();
+		const bodyHtml = `
+			<div id="qc-cust-err"></div>
+			<div style="display:flex;flex-direction:column;gap:12px;">
+				<div class="pp-field">
+					<label class="pp-label">Tên khách hàng <span class="pp-req">*</span></label>
+					<input type="text" id="qc-cust-name" class="pp-input" placeholder="VD: Nguyễn Văn A" value="${PP.escape(
+						defaultName
+					)}" />
+				</div>
+				<div class="pp-field">
+					<label class="pp-label">Số điện thoại</label>
+					<input type="text" id="qc-cust-phone" class="pp-input" placeholder="VD: 0901 234 567" />
+				</div>
+				<div class="pp-form-grid">
+					<div class="pp-field">
+						<label class="pp-label">Email</label>
+						<input type="email" id="qc-cust-email" class="pp-input" placeholder="email@example.com" />
+					</div>
+					<div class="pp-field">
+						<label class="pp-label">Mã số thuế</label>
+						<input type="text" id="qc-cust-tax" class="pp-input" placeholder="Tùy chọn" />
+					</div>
+				</div>
+			</div>
+		`;
+
+		const mountHandlers = (closeFn) => {
+			const nameEl = document.getElementById("qc-cust-name");
+			const phoneEl = document.getElementById("qc-cust-phone");
+			if (defaultName && phoneEl) phoneEl.focus();
+			else if (nameEl) nameEl.focus();
+			const cancelBtn = document.getElementById("qc-cust-cancel");
+			if (cancelBtn) cancelBtn.onclick = closeFn;
+			document.getElementById("qc-cust-save").onclick = async () => {
+				const btn = document.getElementById("qc-cust-save");
+				const errBox = document.getElementById("qc-cust-err");
+				errBox.innerHTML = "";
+				btn.disabled = true;
+				try {
+					const created = await PP.call(
+						"pharma_supply_chain.api.customers.create_customer",
+						{
+							payload: {
+								customer_name: document
+									.getElementById("qc-cust-name")
+									.value.trim(),
+								mobile_no: document.getElementById("qc-cust-phone").value.trim(),
+								email_id: document.getElementById("qc-cust-email").value.trim(),
+								tax_id: document.getElementById("qc-cust-tax").value.trim(),
+							},
+						}
+					);
+					closeFn();
+					PP.toast(`Đã tạo khách hàng ${created.customer_name}.`);
+					if (typeof onCreated === "function") onCreated(created);
+				} catch (err) {
+					btn.disabled = false;
+					errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
+				}
+			};
+		};
+
+		// If another modal is already open, render a stacked overlay so the parent modal stays intact
+		if (document.getElementById("pp-modal-backdrop")) {
+			const existingOverlay = document.getElementById("qc-cust-overlay");
+			if (existingOverlay) existingOverlay.remove();
+			const overlay = document.createElement("div");
+			overlay.className = "pp-modal-backdrop";
+			overlay.id = "qc-cust-overlay";
+			overlay.style.zIndex = "1100";
+			overlay.innerHTML = `
+				<div class="pp-modal" role="dialog" aria-modal="true">
+					<div class="pp-modal-header">
+						<h3 class="pp-modal-title">Thêm khách hàng mới</h3>
+						<button type="button" class="pp-btn pp-btn-sm" id="qc-cust-close-x">✕</button>
+					</div>
+					<div class="pp-modal-body">${bodyHtml}</div>
+					<div class="pp-modal-footer">
+						<button type="button" class="pp-btn" id="qc-cust-cancel">Hủy</button>
+						<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; Chọn khách</button>
+					</div>
+				</div>
+			`;
+			document.body.appendChild(overlay);
+			const closeOverlay = () => {
+				if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+			};
+			document.getElementById("qc-cust-close-x").onclick = closeOverlay;
+			overlay.addEventListener("click", (e) => {
+				if (e.target === overlay) closeOverlay();
+			});
+			mountHandlers(closeOverlay);
+			return;
+		}
+
+		PP.openModal({
+			title: "Thêm khách hàng mới",
+			bodyHtml,
+			footerHtml: `
+				<button type="button" class="pp-btn" id="qc-cust-cancel">Hủy</button>
+				<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; Chọn khách</button>
+			`,
+			onMount() {
+				mountHandlers(() => PP.closeModal());
+			},
+		});
+	};
+
+	PP.bindCustomerPicker = function ({
+		searchInputId,
+		selectId,
+		addBtnId,
+		hintId,
+		state,
+		onSelect,
+		getDefaultName,
+	}) {
+		const searchEl = document.getElementById(searchInputId);
+		const selectEl = document.getElementById(selectId);
+		const addBtn = document.getElementById(addBtnId);
+		const hintEl = document.getElementById(hintId);
+
+		let debounceTimer = null;
+		if (searchEl && selectEl) {
+			searchEl.oninput = () => {
+				state.query = searchEl.value;
+				clearTimeout(debounceTimer);
+				debounceTimer = setTimeout(async () => {
+					try {
+						const res = await PP.call(
+							"pharma_supply_chain.api.customers.search_customers",
+							{
+								query: state.query.trim(),
+								limit: 20,
+								offset: 0,
+							}
+						);
+						state.items = (res && res.items) || [];
+						state.total = Number((res && res.total) || state.items.length);
+						selectEl.innerHTML = PP.renderCustomerOptionsHtml(
+							state.items,
+							state.selectedObj,
+							state.selected
+						);
+						if (hintEl) hintEl.textContent = PP.customerPickerHintText(state);
+					} catch (err) {
+						PP.toast(err.message, "error");
+					}
+				}, 250);
+			};
+		}
+
+		if (selectEl) {
+			selectEl.onchange = () => {
+				state.selected = selectEl.value;
+				state.selectedObj =
+					(state.items || []).find((c) => c.name === state.selected) ||
+					(state.selectedObj && state.selectedObj.name === state.selected
+						? state.selectedObj
+						: null);
+				if (typeof onSelect === "function") onSelect(state.selected, state.selectedObj);
+			};
+		}
+
+		if (addBtn && selectEl) {
+			addBtn.onclick = () => {
+				const defaultName =
+					typeof getDefaultName === "function"
+						? getDefaultName()
+						: getDefaultName || "";
+				PP.openQuickCreateCustomerModal(
+					(created) => {
+						state.items = [
+							created,
+							...(state.items || []).filter((c) => c.name !== created.name),
+						];
+						state.total = Number(state.total || 0) + 1;
+						state.selected = created.name;
+						state.selectedObj = created;
+						selectEl.innerHTML = PP.renderCustomerOptionsHtml(
+							state.items,
+							state.selectedObj,
+							state.selected
+						);
+						selectEl.value = created.name;
+						if (hintEl) hintEl.textContent = PP.customerPickerHintText(state);
+						if (typeof onSelect === "function") onSelect(created.name, created);
+					},
+					{ defaultName }
+				);
+			};
+		}
 	};
 
 	PP.ensureParties = async function (force = false) {

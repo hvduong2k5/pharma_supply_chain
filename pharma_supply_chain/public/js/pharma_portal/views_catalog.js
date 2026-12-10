@@ -34,8 +34,8 @@
 					},
 					{
 						id: "sales-invoices",
-						title: "Hóa đơn bán & Trả hàng",
-						desc: "Xuất kho theo đơn đã duyệt & nhận hàng trả về kho thu hồi",
+						title: "Hóa đơn bán hàng",
+						desc: "Xuất kho theo lô FEFO & kiểm soát đơn thuốc ETC",
 						show: caps.can_sell,
 					},
 				],
@@ -184,8 +184,8 @@
 					</div>
 					<div style="padding:12px;border:1px solid var(--pp-border);border-radius:6px;background:var(--pp-bg);">
 						<div style="display:flex;justify-content:space-between;align-items:center;">
-							<strong>Kho Chờ Đánh Giá / Thu Hồi</strong>
-							<span class="pp-pill pp-pill-hold">Nhận hàng trả</span>
+							<strong>Kho Thu Hồi / Chờ Hủy</strong>
+							<span class="pp-pill pp-pill-hold">Thu hồi / Chờ hủy</span>
 						</div>
 						<div class="pp-mono" style="margin-top:6px;">${PP.escape(
 							settings.return_warehouse ||
@@ -616,20 +616,56 @@
 	/* 3. Buying / Stock: Phiếu nhập kho (Purchase Receipt -> Kho Cách Ly) */
 	PP.views["purchase-receipts"] = async function (container) {
 		const settings = PP.state.boot.settings || {};
-		const [prs, parties, items] = await Promise.all([
-			PP.list("pharma_supply_chain.api.portal.list_purchase_receipts"),
+		const [prs, parties, items, existingBatches] = await Promise.all([
+			PP.list("pharma_supply_chain.api.portal.list_purchase_receipts", { limit: 100 }),
 			PP.ensureParties(),
 			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
+			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }).catch(() => []),
 		]);
 
+		function suggestExpiryForItem(itemObj) {
+			if (!itemObj || !itemObj.has_batch_no) return "";
+			const days = Number(itemObj.shelf_life_in_days || 0);
+			if (days <= 0) return "";
+			const d = new Date();
+			d.setDate(d.getDate() + days);
+			return d.toISOString().slice(0, 10);
+		}
+
+		function buildAutoBatchCode(itemCode, dateStr) {
+			const clean = String(itemCode || "ITEM")
+				.toUpperCase()
+				.replace(/[^A-Z0-9-]+/g, "-")
+				.replace(/^-+|-+$/g, "")
+				.slice(0, 20) || "ITEM";
+			const ymd = String(dateStr || new Date().toISOString().slice(0, 10)).replace(/-/g, "");
+			const prefix = `LOT-${clean}-${ymd}`;
+			const used = new Set([
+				...(existingBatches || []).map((b) => b.name),
+				...rowsDraft.map((r) => r.batch_no).filter(Boolean),
+			]);
+			let seq = 1;
+			while (used.has(`${prefix}-${String(seq).padStart(2, "0")}`)) {
+				seq += 1;
+			}
+			return `${prefix}-${String(seq).padStart(2, "0")}`;
+		}
+
+		const firstItem = items[0] || {
+			item_code: "PARA-500",
+			stock_uom: "Viên",
+			buy_rate: 800,
+			has_batch_no: 1,
+		};
 		let showForm = false;
 		let rowsDraft = [
 			{
-				item_code: (items[0] && items[0].item_code) || "PARA-500",
+				item_code: firstItem.item_code || "PARA-500",
 				qty: 50,
-				rate: (items[0] && items[0].buy_rate) || 800,
+				uom: firstItem.stock_uom || "Viên",
+				rate: firstItem.buy_rate || 800,
 				batch_no: "",
-				expiry_date: "",
+				expiry_date: suggestExpiryForItem(firstItem),
 				serial_no: "",
 			},
 		];
@@ -755,23 +791,11 @@
 								</select>
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Kho tiếp nhận mặc định <span class="pp-req">*</span></label>
-								<select id="pr-warehouse" class="pp-select">
-									${(parties.warehouses || [])
-										.map(
-											(w) =>
-												`<option value="${PP.escape(w.name)}" ${
-													w.name === settings.quarantine_warehouse
-														? "selected"
-														: ""
-												}>${PP.escape(w.name)} ${
-													w.pharma_is_restricted_for_sale
-														? "(Kho cách ly/hạn chế)"
-														: ""
-												}</option>`
-										)
-										.join("")}
-								</select>
+								<label class="pp-label">Kho tiếp nhận (Bắt buộc — Chuẩn GSP) <span class="pp-req">*</span></label>
+								<input type="text" id="pr-warehouse" class="pp-input pp-mono" value="${PP.escape(
+									settings.quarantine_warehouse || ""
+								)}" readonly />
+								<div class="pp-help">Mọi phiếu nhập mới đều phải đi qua Kho Cách Ly trước khi Quản lý duyệt nhả sang Kho Bán Hàng.</div>
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Ngày nhập kho</label>
@@ -790,18 +814,36 @@
 								<thead>
 									<tr>
 										<th>Mặt hàng *</th>
-										<th style="width:105px;">Số lượng *</th>
-										<th style="width:130px;">Đơn giá (VND)</th>
-										<th style="width:165px;">Số Lô (Batch ID)</th>
-										<th style="width:145px;">Hạn dùng lô mới</th>
-										<th style="width:160px;">Serial No (nếu có)</th>
-										<th style="width:50px;"></th>
+										<th style="width:95px;">Số lượng *</th>
+										<th style="width:120px;">ĐVT</th>
+										<th style="width:125px;">Đơn giá (VND)</th>
+										<th style="width:170px;">Số Lô (Batch ID)</th>
+										<th style="width:140px;">Hạn dùng lô mới</th>
+										<th style="width:145px;">Serial No (nếu có)</th>
+										<th style="width:46px;"></th>
 									</tr>
 								</thead>
 								<tbody>
 									${rowsDraft
-										.map(
-											(r, idx) => `
+										.map((r, idx) => {
+											const itemObj = items.find(
+												(it) => it.item_code === r.item_code
+											);
+											const needsBatch = !itemObj || !!itemObj.has_batch_no;
+											const uoms = PP.getItemUoms(itemObj);
+											const activeUom =
+												r.uom || (itemObj && itemObj.stock_uom) || "";
+											const cf = PP.getConversionFactor(itemObj, activeUom);
+											const baseUom = (itemObj && itemObj.stock_uom) || "";
+											const matchingBatches = (existingBatches || []).filter(
+												(b) =>
+													b.item === r.item_code &&
+													b.pharma_quality_status !== "Recalled" &&
+													(b.days_to_expiry === null ||
+														b.days_to_expiry === undefined ||
+														Number(b.days_to_expiry) > 0)
+											);
+											return `
 										<tr data-pr-idx="${idx}">
 											<td>
 												<select class="pp-select pr-item-sel" data-idx="${idx}">
@@ -823,18 +865,85 @@
 														.join("")}
 												</select>
 											</td>
-											<td><input type="number" min="1" class="pp-input pr-qty" data-idx="${idx}" value="${Number(
+											<td>
+												<input type="number" min="1" class="pp-input pr-qty" data-idx="${idx}" value="${Number(
 												r.qty || 1
-											)}" /></td>
+											)}" />
+												${
+													cf > 1 && baseUom
+														? `<div class="pp-help">= ${PP.fmtNum(
+																Number(r.qty || 0) * cf
+														  )} ${PP.escape(baseUom)}</div>`
+														: ""
+												}
+											</td>
+											<td>
+												<select class="pp-select pr-uom" data-idx="${idx}">
+													${
+														uoms.length
+															? uoms
+																	.map(
+																		(u) =>
+																			`<option value="${PP.escape(
+																				u.uom
+																			)}" ${
+																				u.uom === activeUom
+																					? "selected"
+																					: ""
+																			}>${PP.escape(u.uom)}${
+																				u.conversion_factor >
+																				1
+																					? ` (×${PP.fmtNum(
+																							u.conversion_factor
+																					  )})`
+																					: ""
+																			}</option>`
+																	)
+																	.join("")
+															: `<option value="${PP.escape(
+																	activeUom
+															  )}">${PP.escape(
+																	activeUom || "—"
+															  )}</option>`
+													}
+												</select>
+											</td>
 											<td><input type="number" min="0" class="pp-input pr-rate" data-idx="${idx}" value="${Number(
 												r.rate || 0
 											)}" /></td>
-											<td><input type="text" class="pp-input pp-mono pr-batch" data-idx="${idx}" placeholder="VD: BATCH-NEW-01" value="${PP.escape(
-												r.batch_no || ""
-											)}" /></td>
+											<td>
+												<div style="display:flex;gap:4px;align-items:center;">
+													<input type="text" list="pr-batch-list-${idx}" class="pp-input pp-mono pr-batch" data-idx="${idx}" placeholder="${
+												needsBatch
+													? "Trống = Tự sinh LOT-..."
+													: "Không dùng lô"
+											}" value="${PP.escape(r.batch_no || "")}" ${
+												needsBatch ? "" : "disabled"
+											} />
+													${
+														needsBatch
+															? `<button type="button" class="pp-btn pp-btn-sm pr-gen-batch" data-idx="${idx}" title="Tự sinh mã lô chuẩn">⚡</button>`
+															: ""
+													}
+												</div>
+												<datalist id="pr-batch-list-${idx}">
+													${matchingBatches
+														.map(
+															(b) =>
+																`<option value="${PP.escape(
+																	b.name
+																)}">${PP.escape(
+																	b.pharma_quality_status
+																)} · HSD ${PP.fmtDate(
+																	b.expiry_date
+																)}</option>`
+														)
+														.join("")}
+												</datalist>
+											</td>
 											<td><input type="date" class="pp-input pr-exp" data-idx="${idx}" value="${PP.escape(
 												r.expiry_date || ""
-											)}" /></td>
+											)}" ${needsBatch ? "" : "disabled"} /></td>
 											<td><input type="text" class="pp-input pp-mono pr-serial" data-idx="${idx}" placeholder="Mỗi dòng/cách dấu phẩy" value="${PP.escape(
 												r.serial_no || ""
 											)}" /></td>
@@ -843,11 +952,14 @@
 													? `<button type="button" class="pp-btn pp-btn-sm pp-btn-danger pr-del" data-idx="${idx}">✕</button>`
 													: ""
 											}</td>
-										</tr>`
-										)
+										</tr>`;
+										})
 										.join("")}
 								</tbody>
 							</table>
+						</div>
+						<div class="pp-help" style="margin-top:8px;">
+							Với hàng quản lý theo lô: có thể chọn nhanh <strong>lô đã có</strong> từ danh sách gợi ý, nhấn <strong>⚡</strong> để điền mã chuẩn, hoặc <strong>để trống</strong> để máy chủ tự sinh mã <code>LOT-&lt;MÃ&gt;-YYYYMMDD-##</code> (trạng thái <strong>Quarantine</strong>). Hạn dùng được gợi ý theo vòng đời chuẩn của thuốc — vui lòng kiểm tra khớp bao bì.
 						</div>
 
 						<div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
@@ -862,9 +974,11 @@
 		function syncRowsFromDom() {
 			container.querySelectorAll("tr[data-pr-idx]").forEach((tr) => {
 				const i = Number(tr.getAttribute("data-pr-idx"));
+				const uomEl = tr.querySelector(".pr-uom");
 				rowsDraft[i] = {
 					item_code: tr.querySelector(".pr-item-sel").value,
 					qty: Number(tr.querySelector(".pr-qty").value || 0),
+					uom: uomEl ? uomEl.value : "",
 					rate: Number(tr.querySelector(".pr-rate").value || 0),
 					batch_no: tr.querySelector(".pr-batch").value.trim(),
 					expiry_date: tr.querySelector(".pr-exp").value,
@@ -879,19 +993,83 @@
 					syncRowsFromDom();
 					const idx = Number(sel.getAttribute("data-idx"));
 					const found = items.find((it) => it.item_code === sel.value);
-					if (found) rowsDraft[idx].rate = found.buy_rate || 0;
+					if (found) {
+						rowsDraft[idx].uom = found.stock_uom || "";
+						rowsDraft[idx].rate = found.buy_rate || 0;
+						rowsDraft[idx].batch_no = "";
+						rowsDraft[idx].expiry_date = suggestExpiryForItem(found);
+					}
+					render();
+				};
+			});
+
+			container.querySelectorAll(".pr-uom").forEach((sel) => {
+				sel.onchange = () => {
+					syncRowsFromDom();
+					const idx = Number(sel.getAttribute("data-idx"));
+					const found = items.find((it) => it.item_code === rowsDraft[idx].item_code);
+					const cf = PP.getConversionFactor(found, sel.value);
+					rowsDraft[idx].uom = sel.value;
+					if (found) {
+						rowsDraft[idx].rate =
+							Math.round(Number(found.buy_rate || 0) * cf * 100) / 100;
+					}
+					render();
+				};
+			});
+
+			container.querySelectorAll(".pr-batch").forEach((inp) => {
+				inp.onchange = () => {
+					const idx = Number(inp.getAttribute("data-idx"));
+					const val = inp.value.trim();
+					const matched = (existingBatches || []).find(
+						(b) => b.name === val && b.item === rowsDraft[idx].item_code
+					);
+					if (matched && matched.expiry_date) {
+						rowsDraft[idx].batch_no = val;
+						rowsDraft[idx].expiry_date = String(matched.expiry_date).slice(0, 10);
+						const expInput = container.querySelector(`.pr-exp[data-idx="${idx}"]`);
+						if (expInput) expInput.value = rowsDraft[idx].expiry_date;
+					}
+				};
+			});
+
+			container.querySelectorAll(".pr-gen-batch").forEach((btn) => {
+				btn.onclick = () => {
+					syncRowsFromDom();
+					const idx = Number(btn.getAttribute("data-idx"));
+					const prDate =
+						(document.getElementById("pr-date") &&
+							document.getElementById("pr-date").value) ||
+						"";
+					rowsDraft[idx].batch_no = buildAutoBatchCode(
+						rowsDraft[idx].item_code,
+						prDate
+					);
+					if (!rowsDraft[idx].expiry_date) {
+						const found = items.find(
+							(it) => it.item_code === rowsDraft[idx].item_code
+						);
+						rowsDraft[idx].expiry_date = suggestExpiryForItem(found);
+					}
 					render();
 				};
 			});
 
 			document.getElementById("pr-add-row").onclick = () => {
 				syncRowsFromDom();
+				const defItem = items[0] || {
+					item_code: "PARA-500",
+					stock_uom: "Viên",
+					buy_rate: 800,
+				};
 				rowsDraft.push({
-					item_code: (items[0] && items[0].item_code) || "PARA-500",
+					item_code: defItem.item_code || "PARA-500",
 					qty: 10,
-					rate: (items[0] && items[0].buy_rate) || 800,
+					uom: defItem.stock_uom || "Viên",
+					rate: defItem.buy_rate || 800,
 					batch_no: "",
-					expiry_date: "",
+					expiry_date: suggestExpiryForItem(defItem),
 					serial_no: "",
 				});
 				render();
@@ -929,7 +1107,11 @@
 							},
 						}
 					);
-					PP.toast(`Đã nhập kho thành công (${res.name}).`);
+					const batchMsg =
+						res.batches && res.batches.length
+							? ` — Lô: ${res.batches.join(", ")}`
+							: "";
+					PP.toast(`Đã nhập kho thành công (${res.name}${batchMsg}).`);
 					await PP.refreshBootstrap();
 					PP.views["purchase-receipts"](container);
 				} catch (err) {

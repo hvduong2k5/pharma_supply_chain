@@ -44,6 +44,10 @@ doc_events = {
 		"validate": "pharma_supply_chain.quality.invoice",
 		"before_submit": "pharma_supply_chain.quality.invoice",
 	},
+	"Purchase Receipt": {
+		"validate": "pharma_supply_chain.quality.validate_purchase_receipt",
+		"before_submit": "pharma_supply_chain.quality.validate_purchase_receipt",
+	},
 	"Batch": {"validate": "pharma_supply_chain.quality.protect_batch"},
 	"Stock Entry": {"before_submit": "pharma_supply_chain.quality.protect_transfer"},
 	"Serial and Batch Bundle": {"validate": "pharma_supply_chain.batch_controls.validate_bundle"},

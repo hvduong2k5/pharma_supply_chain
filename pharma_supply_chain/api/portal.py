@@ -6,6 +6,7 @@ so RBAC permissions, Stock Ledger, GL Entries, FEFO bundles, and pharma_supply_c
 """
 
 import json
+import re
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -16,7 +17,13 @@ from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
 from pharma_supply_chain.api.prescription_ai import _find_fefo_batch
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
-from pharma_supply_chain.batch_actions import release_batch_from_form
+from pharma_supply_chain.batch_actions import (
+	dispose_restricted_stock as _dispose_restricted_stock,
+	list_disposal_entries as _list_disposal_entries,
+	list_quarantine_non_batch_items as _list_quarantine_non_batch_items,
+	release_batch_from_form,
+	release_non_batch_item as _release_non_batch_item,
+)
 from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_batch_balance import (
 	execute as run_balance_report,
 )
@@ -99,6 +106,16 @@ def _paginate(
 	}
 
 
+SELL_ROLES = (
+	"Sales User",
+	"Sales Manager",
+	"Pharma Pharmacist",
+	"Accounts User",
+	"Accounts Manager",
+	"System Manager",
+)
+
+
 def _compute_capabilities(roles):
 	role_set = set(roles or [])
 	is_admin = "System Manager" in role_set
@@ -116,15 +133,9 @@ def _compute_capabilities(roles):
 				"System Manager",
 			}.intersection(role_set)
 		),
-		"can_sell": bool(
-			{
-				"Sales User",
-				"Sales Manager",
-				"Pharma Pharmacist",
-				"Accounts User",
-				"Accounts Manager",
-				"System Manager",
-			}.intersection(role_set)
+		"can_sell": bool(set(SELL_ROLES).intersection(role_set)),
+		"can_cancel_invoice": bool(
+			{"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)
 		),
 		"can_return": bool({"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
@@ -264,6 +275,33 @@ def list_warehouses():
 	return rows
 
 
+def _normalize_item_uoms(uoms, stock_uom: str) -> list[dict]:
+	rows = []
+	seen = set()
+	base_uom = (stock_uom or "").strip()
+	for u in uoms or []:
+		name = (u.get("uom") or "").strip()
+		cf = flt(u.get("conversion_factor")) or 1.0
+		if name and name not in seen:
+			seen.add(name)
+			rows.append({"uom": name, "conversion_factor": cf})
+	if base_uom and base_uom not in seen:
+		rows.insert(0, {"uom": base_uom, "conversion_factor": 1.0})
+	rows.sort(key=lambda r: (flt(r["conversion_factor"]), r["uom"]))
+	return rows
+
+
+def _get_uom_conversion_factor(item_code: str, uom: str, stock_uom: str) -> float:
+	if not uom or uom == stock_uom:
+		return 1.0
+	cf = frappe.db.get_value(
+		"UOM Conversion Detail",
+		{"parent": item_code, "parenttype": "Item", "uom": uom},
+		"conversion_factor",
+	)
+	return flt(cf) or 1.0
+
+
 @frappe.whitelist()
 def list_items(search: str = "", item_group: str = "", limit: int = 20, start: int = 0):
 	_require_authenticated()
@@ -373,7 +411,7 @@ def list_items(search: str = "", item_group: str = "", limit: int = 20, start: i
 		it["sell_rate"] = p.get("Standard Selling", 0.0)
 		it["sales_qty"] = bin_qty.get((it.item_code, sales_wh), 0.0)
 		it["quarantine_qty"] = bin_qty.get((it.item_code, quar_wh), 0.0)
-		it["uoms"] = uoms.get(it.item_code, [])
+		it["uoms"] = _normalize_item_uoms(uoms.get(it.item_code, []), it.stock_uom)
 
 	return {
 		"items": items,
@@ -516,6 +554,23 @@ def list_purchase_receipts(limit: int = 20, start: int = 0):
 	return page
 
 
+def _generate_batch_id(item_code: str, posting_date=None, reserved: set | None = None) -> str:
+	clean_code = re.sub(r"[^A-Z0-9-]+", "-", (item_code or "ITEM").upper()).strip("-")[:20] or "ITEM"
+	date_str = getdate(posting_date or today()).strftime("%Y%m%d")
+	prefix = f"LOT-{clean_code}-{date_str}"
+	existing = set(
+		frappe.get_all("Batch", filters={"name": ["like", f"{prefix}-%"]}, pluck="name") or []
+	)
+	if reserved:
+		existing.update(reserved)
+	seq = 1
+	while True:
+		candidate = f"{prefix}-{seq:02d}"
+		if candidate not in existing and not frappe.db.exists("Batch", candidate):
+			return candidate
+		seq += 1
+
+
 @frappe.whitelist()
 def create_purchase_receipt(payload: str | dict):
 	_require_authenticated()
@@ -524,9 +579,18 @@ def create_purchase_receipt(payload: str | dict):
 	settings = _get_settings_dict()
 	company = data.get("company") or _get_default_company(settings)
 	currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
-	default_wh = data.get("warehouse") or settings.get("quarantine_warehouse")
+	quarantine_wh = settings.get("quarantine_warehouse")
+	requested_wh = (data.get("warehouse") or "").strip()
+	if quarantine_wh and requested_wh and requested_wh != quarantine_wh:
+		frappe.throw(
+			_(
+				"Nhập kho mới bắt buộc đưa vào Kho Cách Ly '{0}' để chờ kiểm định QC (không được nhập trực tiếp vào '{1}')."
+			).format(quarantine_wh, requested_wh),
+			title=_("Quarantine Receipt Violation"),
+		)
+	default_wh = quarantine_wh or requested_wh
 	if not default_wh:
-		frappe.throw(_("Vui lòng chọn kho nhập hoặc cấu hình Kho Cách Ly trong Pharmacy Settings."))
+		frappe.throw(_("Vui lòng cấu hình Kho Cách Ly trong Pharmacy Settings trước khi nhập kho."))
 
 	supplier = data.get("supplier") or frappe.db.get_value("Supplier", {"disabled": 0}, "name")
 	if not supplier:
@@ -548,38 +612,89 @@ def create_purchase_receipt(payload: str | dict):
 		pr.plc_conversion_rate = 1
 	pr.posting_date = data.get("posting_date") or today()
 
+	created_batches = set()
+	resolved_batches = []
+	today_date = getdate(today())
+
 	for r in rows:
 		item_code = (r.get("item_code") or "").strip()
 		qty = flt(r.get("qty"))
 		if not item_code or qty <= 0:
 			frappe.throw(_("Mỗi dòng nhập kho phải có Mã hàng và Số lượng > 0."))
 		item_meta = frappe.db.get_value(
-			"Item", item_code, ["stock_uom", "has_batch_no", "has_serial_no"], as_dict=True
+			"Item",
+			item_code,
+			["stock_uom", "has_batch_no", "has_serial_no", "shelf_life_in_days"],
+			as_dict=True,
 		)
 		if not item_meta:
 			frappe.throw(_("Không tìm thấy mặt hàng {0}.").format(item_code))
 
 		wh = r.get("warehouse") or default_wh
+		chosen_uom = (r.get("uom") or item_meta.stock_uom or "").strip()
 		rate = flt(r.get("rate"))
 		if rate <= 0:
-			rate = flt(
+			base_rate = flt(
 				frappe.db.get_value(
 					"Item Price", {"item_code": item_code, "price_list": "Standard Buying"}, "price_list_rate"
 				)
 			)
+			rate = base_rate * _get_uom_conversion_factor(item_code, chosen_uom, item_meta.stock_uom)
 
 		entry = {
 			"item_code": item_code,
 			"qty": qty,
-			"uom": r.get("uom") or item_meta.stock_uom,
+			"uom": chosen_uom,
 			"rate": rate,
 			"warehouse": wh,
 		}
 
 		batch_id = (r.get("batch_no") or "").strip()
-		if item_meta.has_batch_no and batch_id:
-			if not frappe.db.exists("Batch", batch_id):
-				exp_date = r.get("expiry_date") or add_days(today(), 365)
+		if cint(item_meta.has_batch_no):
+			if not batch_id:
+				batch_id = _generate_batch_id(item_code, pr.posting_date, reserved=created_batches)
+
+			if frappe.db.exists("Batch", batch_id):
+				existing_batch = frappe.db.get_value(
+					"Batch",
+					batch_id,
+					["item", "pharma_quality_status", "expiry_date"],
+					as_dict=True,
+				)
+				if existing_batch.item != item_code:
+					frappe.throw(
+						_("Mã lô '{0}' thuộc mặt hàng '{1}', không khớp với '{2}'.").format(
+							batch_id, existing_batch.item, item_code
+						)
+					)
+				if existing_batch.pharma_quality_status == "Recalled":
+					frappe.throw(
+						_("Lô '{0}' đã bị thu hồi (Recalled), không thể nhập thêm vào kho.").format(batch_id)
+					)
+				if existing_batch.expiry_date and getdate(existing_batch.expiry_date) <= today_date:
+					frappe.throw(
+						_("Lô '{0}' đã hết hạn sử dụng ({1}), không thể nhập kho.").format(
+							batch_id, existing_batch.expiry_date
+						)
+					)
+			else:
+				raw_exp = (r.get("expiry_date") or "").strip() if isinstance(r.get("expiry_date"), str) else r.get("expiry_date")
+				if raw_exp:
+					exp_date = getdate(raw_exp)
+				elif cint(item_meta.shelf_life_in_days) > 0:
+					exp_date = getdate(add_days(today_date, cint(item_meta.shelf_life_in_days)))
+				else:
+					frappe.throw(
+						_("Vui lòng nhập Hạn sử dụng (Expiry Date) cho lô mới của mặt hàng '{0}'.").format(
+							item_code
+						)
+					)
+				if exp_date <= today_date:
+					frappe.throw(
+						_("Hạn sử dụng của lô mới '{0}' ({1}) phải lớn hơn ngày hôm nay.").format(
+							batch_id, exp_date
+						)
+					)
 				frappe.get_doc(
 					{
 						"doctype": "Batch",
@@ -589,8 +704,11 @@ def create_purchase_receipt(payload: str | dict):
 						"pharma_quality_status": "Quarantine",
 					}
 				).insert(ignore_permissions=True)
+				created_batches.add(batch_id)
+
 			entry["batch_no"] = batch_id
 			entry["use_serial_batch_fields"] = 1
+			resolved_batches.append(batch_id)
 
 		serial_no = (r.get("serial_no") or "").strip()
 		if item_meta.has_serial_no and serial_no:
@@ -603,7 +721,12 @@ def create_purchase_receipt(payload: str | dict):
 	if cint(data.get("submit", 1)):
 		pr.submit()
 
-	return {"name": pr.name, "docstatus": pr.docstatus, "status": pr.status}
+	return {
+		"name": pr.name,
+		"docstatus": pr.docstatus,
+		"status": pr.status,
+		"batches": resolved_batches,
+	}
 
 
 @frappe.whitelist()
@@ -798,6 +921,7 @@ def get_batch_detail(batch_no: str):
 @frappe.whitelist()
 def list_batch_releases(limit: int = 20, start: int = 0):
 	_require_authenticated()
+	frappe.has_permission("Pharma Batch Release", "read", throw=True)
 	page = _paginate(
 		"Pharma Batch Release",
 		fields=["name", "batch_no", "qty", "inspection_notes", "transfer", "docstatus", "owner", "creation"],
@@ -830,8 +954,31 @@ def create_batch_release(batch_no: str, qty: float, inspection_notes: str = ""):
 
 
 @frappe.whitelist()
+def list_quarantine_non_batch_items():
+	_require_authenticated()
+	return _list_quarantine_non_batch_items()
+
+
+@frappe.whitelist()
+def release_non_batch_item(
+	item_code: str,
+	qty: float,
+	inspection_notes: str = "",
+	serial_nos: str | list | None = None,
+):
+	_require_authenticated()
+	return _release_non_batch_item(
+		item_code=item_code,
+		qty=qty,
+		inspection_notes=inspection_notes,
+		serial_nos=serial_nos,
+	)
+
+
+@frappe.whitelist()
 def list_drug_recalls(limit: int = 20, start: int = 0):
 	_require_authenticated()
+	frappe.has_permission("Drug Recall", "read", throw=True)
 	page = _paginate(
 		"Drug Recall",
 		fields=["name", "reason", "approved_by", "docstatus", "owner", "creation"],
@@ -880,7 +1027,38 @@ def create_drug_recall(reason: str, batches: str | list):
 	)
 	doc.insert()
 	doc.submit()
-	return {"name": doc.name, "approved_by": doc.approved_by, "batches_count": len(clean_rows)}
+	return {
+		"name": doc.name,
+		"approved_by": doc.approved_by,
+		"batches_count": len(clean_rows),
+		"transfer": doc.flags.get("recall_transfer"),
+	}
+
+
+@frappe.whitelist()
+def list_disposal_entries():
+	_require_authenticated()
+	return _list_disposal_entries()
+
+
+@frappe.whitelist()
+def dispose_restricted_stock(
+	warehouse: str,
+	item_code: str,
+	qty: float,
+	reason: str,
+	batch_no: str | None = None,
+	serial_nos: str | list | None = None,
+):
+	_require_authenticated()
+	return _dispose_restricted_stock(
+		warehouse=warehouse,
+		item_code=item_code,
+		qty=qty,
+		reason=reason,
+		batch_no=batch_no,
+		serial_nos=serial_nos,
+	)
 
 
 @frappe.whitelist()
@@ -1233,19 +1411,21 @@ def create_sales_invoice(payload: str | dict):
 		if not item_code or qty <= 0:
 			frappe.throw(_("Mỗi dòng bán hàng phải có Mã hàng và Số lượng > 0."))
 		stock_uom = frappe.db.get_value("Item", item_code, "stock_uom") or "Viên"
+		chosen_uom = (r.get("uom") or stock_uom).strip()
 		rate = flt(r.get("rate"))
 		if rate <= 0:
-			rate = flt(
+			base_rate = flt(
 				frappe.db.get_value(
 					"Item Price",
 					{"item_code": item_code, "price_list": "Standard Selling"},
 					"price_list_rate",
 				)
 			)
+			rate = base_rate * _get_uom_conversion_factor(item_code, chosen_uom, stock_uom)
 		entry = {
 			"item_code": item_code,
 			"qty": qty,
-			"uom": r.get("uom") or stock_uom,
+			"uom": chosen_uom,
 			"rate": rate,
 			"warehouse": r.get("warehouse") or default_wh,
 		}
@@ -1281,8 +1461,16 @@ def cancel_sales_invoice(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("cancel")
+	linked_rx = frappe.db.get_value("Prescription", {"sales_invoice": doc.name}, "name")
 	doc.cancel()
-	return {"name": doc.name, "docstatus": doc.docstatus}
+	reopened_rx = None
+	if linked_rx and frappe.db.get_value("Prescription", linked_rx, "status") == "Verified":
+		reopened_rx = linked_rx
+	return {
+		"name": doc.name,
+		"docstatus": doc.docstatus,
+		"reopened_prescription": reopened_rx,
+	}
 
 
 @frappe.whitelist()
@@ -1327,6 +1515,7 @@ def create_sales_return(source_invoice: str, warehouse: str, return_qty_map: str
 @frappe.whitelist()
 def get_pos_catalog():
 	_require_authenticated()
+	frappe.only_for(SELL_ROLES)
 	settings = _get_settings_dict()
 	sales_wh = settings.get("sales_warehouse")
 	items = list_items(limit=100)["items"]
@@ -1366,6 +1555,7 @@ def get_pos_catalog():
 				"item_name": it["item_name"],
 				"item_group": it["item_group"],
 				"stock_uom": it["stock_uom"],
+				"uoms": _normalize_item_uoms(it.get("uoms"), it["stock_uom"]),
 				"sell_rate": flt(it["sell_rate"]),
 				"has_batch_no": cint(it["has_batch_no"]),
 				"has_serial_no": cint(it["has_serial_no"]),
@@ -1463,20 +1653,34 @@ def get_prescription_cart(name: str):
 			)
 			available = len(serials)
 
-		rate = flt(
+		base_rate = flt(
 			frappe.db.get_value(
 				"Item Price",
 				{"item_code": item.item_code, "price_list": "Standard Selling"},
 				"price_list_rate",
 			)
 		)
+		uoms = _normalize_item_uoms(
+			frappe.get_all(
+				"UOM Conversion Detail",
+				filters={"parent": item.item_code, "parenttype": "Item"},
+				fields=["uom", "conversion_factor"],
+				order_by="conversion_factor asc",
+			),
+			meta.stock_uom,
+		)
+		cf = _get_uom_conversion_factor(item.item_code, uom, meta.stock_uom)
+		rate = base_rate * cf
 		rows.append(
 			{
 				"item_code": item.item_code,
 				"item_name": meta.item_name,
 				"uom": uom,
 				"stock_uom": meta.stock_uom,
+				"conversion_factor": cf,
+				"uoms": uoms,
 				"qty": flt(item.prescribed_qty),
+				"base_rate": base_rate,
 				"rate": rate,
 				"is_etc": cint(meta.pharma_is_prescription_drug),
 				"has_batch_no": cint(meta.has_batch_no),
@@ -1555,17 +1759,20 @@ def pos_checkout(
 		meta = (
 			frappe.db.get_value("Item", code, ["stock_uom", "has_serial_no"], as_dict=True) or frappe._dict()
 		)
+		stock_uom = meta.get("stock_uom") or "Viên"
+		chosen_uom = (r.get("uom") or stock_uom).strip()
 		rate = flt(r.get("rate"))
 		if rate <= 0:
-			rate = flt(
+			base_rate = flt(
 				frappe.db.get_value(
 					"Item Price", {"item_code": code, "price_list": "Standard Selling"}, "price_list_rate"
 				)
 			)
+			rate = base_rate * _get_uom_conversion_factor(code, chosen_uom, stock_uom)
 		entry = {
 			"item_code": code,
 			"qty": qty,
-			"uom": r.get("uom") or meta.get("stock_uom") or "Viên",
+			"uom": chosen_uom,
 			"rate": rate,
 			"warehouse": r.get("warehouse") or target_wh,
 		}
@@ -1621,6 +1828,9 @@ def pos_checkout(
 				"item_code": it.item_code,
 				"item_name": it.item_name,
 				"qty": it.qty,
+				"uom": it.uom,
+				"stock_qty": flt(it.stock_qty),
+				"stock_uom": it.stock_uom,
 				"amount": it.amount,
 				"batches": batches_used,
 				"serial_no": it.serial_no or "",
@@ -1659,6 +1869,7 @@ def get_batch_balance_report(
 @frappe.whitelist()
 def get_pharmacy_settings():
 	_require_authenticated()
+	frappe.has_permission("Pharmacy Settings", "read", throw=True)
 	return {
 		"settings": _get_settings_dict(),
 		"warehouses": list_warehouses(),

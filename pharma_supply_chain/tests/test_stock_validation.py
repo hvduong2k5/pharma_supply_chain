@@ -272,9 +272,66 @@ class TestStockValidation(IntegrationTestCase):
 		)
 		self.assertRaisesRegex(frappe.ValidationError, r"(?i)(quarantine|restricted)", pos_inv.insert)
 
+	def _seed_stock_entry_receipt(self, warehouse, batch_id, qty=10):
+		se = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": COMPANY,
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": qty,
+						"basic_rate": 1000,
+						"t_warehouse": warehouse,
+						"batch_no": batch_id,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+		se.insert(ignore_permissions=True)
+		se.submit()
+		return se
+
+	def test_block_purchase_receipt_directly_into_sales_warehouse(self):
+		batch_id = self._create_batch("TPV-LOT-DIRECT-SALES", 90)
+		pr = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"currency": "VND",
+				"posting_date": today(),
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": 5,
+						"rate": 1000,
+						"warehouse": S_WH,
+						"batch_no": batch_id,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)kho cách ly|quarantine", pr.insert)
+
+		from pharma_supply_chain.api.portal import create_purchase_receipt
+
+		with self.assertRaises(frappe.ValidationError):
+			create_purchase_receipt(
+				{
+					"company": COMPANY,
+					"supplier": SUPPLIER,
+					"warehouse": S_WH,
+					"items": [{"item_code": ITEM, "qty": 5, "batch_no": batch_id}],
+				}
+			)
+
 	def test_block_sale_unreleased_hold_recalled_batch(self):
 		batch_id = self._create_batch("TPV-LOT-STAT", 90)
-		self._receive_stock(S_WH, batch_id, 10)
+		self._seed_stock_entry_receipt(S_WH, batch_id, 10)
 
 		# Quarantine in sales warehouse is still blocked
 		si_q = self._make_sales_invoice(S_WH, batch_id, 1)
@@ -292,7 +349,8 @@ class TestStockValidation(IntegrationTestCase):
 
 	def test_block_sale_expired_batch(self):
 		batch_id = self._create_batch("TPV-LOT-EXP", 30)
-		self._receive_stock(S_WH, batch_id, 10)
+		self._receive_stock(Q_WH, batch_id, 10)
+		self._release_batch(batch_id, 10)
 		frappe.db.set_value(
 			"Batch",
 			batch_id,
