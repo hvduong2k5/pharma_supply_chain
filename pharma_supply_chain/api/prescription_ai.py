@@ -17,16 +17,84 @@ from frappe.utils import flt, getdate, today
 
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 
-# Fields returned for every catalog row, in DB-search results and exact lookups.
+# Fields read for every catalog row. Plain column names only — no SQL
+# aliases inside API calls: `name` is mapped to `item_code` in Python
+# (_normalize_item_row), so matching never depends on how a Frappe
+# version spells an aliased select, and no multi-field filter dict is
+# needed to decide whether a row may be sold (see _is_sellable_row).
 _ITEM_FIELDS = [
-	"name as item_code",
+	"name",
 	"item_name",
 	"stock_uom",
 	"has_batch_no",
 	"pharma_active_ingredient",
 	"pharma_strength",
 	"pharma_is_prescription_drug",
+	"disabled",
+	"is_stock_item",
 ]
+
+
+def _row_value(row, key, default=None):
+	"""Read a field from a dict row or an object row (AI-02)."""
+	if row is None:
+		return default
+	if isinstance(row, dict):
+		return row.get(key, default)
+	return getattr(row, key, default)
+
+
+def _normalize_item_row(row):
+	"""Normalize a catalog row to one object shape (AI-02).
+
+	``frappe.get_all``/``get_value`` rows and stubbed rows disagree about
+	whether the code lives under ``item_code`` (aliased select) or ``name``,
+	and about dict vs attribute access. Normalize once here so every
+	caller can rely on ``row.item_code`` and the other fields.
+	"""
+	if not row:
+		return None
+	return frappe._dict(
+		{
+			"item_code": _row_value(row, "item_code") or _row_value(row, "name"),
+			"item_name": _row_value(row, "item_name"),
+			"stock_uom": _row_value(row, "stock_uom"),
+			"has_batch_no": _row_value(row, "has_batch_no"),
+			"pharma_active_ingredient": _row_value(row, "pharma_active_ingredient"),
+			"pharma_strength": _row_value(row, "pharma_strength"),
+			"pharma_is_prescription_drug": _row_value(row, "pharma_is_prescription_drug"),
+			"disabled": _row_value(row, "disabled"),
+			"is_stock_item": _row_value(row, "is_stock_item"),
+		}
+	)
+
+
+def _is_sellable_row(row):
+	"""Disabled items and non-stock items must never match (AI-02).
+
+	A missing flag (e.g. a stubbed row in pure tests) counts as sellable —
+	only an explicit ``disabled`` or ``is_stock_item = 0`` excludes a row.
+	"""
+	if not row:
+		return False
+	if _row_value(row, "disabled"):
+		return False
+	is_stock = _row_value(row, "is_stock_item")
+	if is_stock is not None and not is_stock:
+		return False
+	return True
+
+
+def _fetch_item_row(item_code):
+	"""Fetch one Item row by code, normalized (AI-02).
+
+	Plain scalar name lookup — the simplest ``get_value`` shape — so the
+	result never depends on filter-dict or field-alias handling.
+	"""
+	if not (item_code or "").strip():
+		return None
+	row = frappe.db.get_value("Item", item_code, _ITEM_FIELDS, as_dict=True)
+	return _normalize_item_row(row)
 
 
 def _escape_like(term):
@@ -40,23 +108,30 @@ def _search_items(term, limit=5):
 	Replaces stuffing the whole catalog into the Gemini prompt: only the
 	rows matching this drug name are fetched, at most ``limit`` of them,
 	so prompt size and matching no longer depend on total catalog size.
+
+	Three single-field LIKE queries (name / active ingredient / code),
+	merged and de-duplicated in Python — no ``or_filters`` and no aliased
+	selects, so the search does not depend on how a Frappe version
+	combines OR filters or spells aliases.
 	"""
 	term = (term or "").strip()
 	if not term:
 		return []
 	like = f"%{_escape_like(term)}%"
-	return frappe.get_all(
-		"Item",
-		filters={"disabled": 0, "is_stock_item": 1},
-		or_filters=[
-			["item_name", "like", like],
-			["pharma_active_ingredient", "like", like],
-			["name", "like", like],
-		],
-		fields=_ITEM_FIELDS,
-		limit=limit,
-		order_by="name",
-	)
+	found = {}
+	for field in ("item_name", "pharma_active_ingredient", "name"):
+		rows = frappe.get_all(
+			"Item",
+			filters={field: ["like", like]},
+			fields=_ITEM_FIELDS,
+			limit=limit,
+			order_by="name",
+		)
+		for raw in rows or []:
+			row = _normalize_item_row(raw)
+			if row and row.item_code and _is_sellable_row(row):
+				found.setdefault(row.item_code, row)
+	return [found[code] for code in sorted(found)][:limit]
 
 
 def _match_unique(term, limit=5):
@@ -70,20 +145,19 @@ def _match_unique(term, limit=5):
 	term = (term or "").strip()
 	if not term:
 		return None
-	exact_code = frappe.db.get_value(
-		"Item", {"name": term, "disabled": 0, "is_stock_item": 1}, _ITEM_FIELDS, as_dict=True
-	)
-	if exact_code:
+	exact_code = _fetch_item_row(term)
+	if exact_code and _is_sellable_row(exact_code):
 		return exact_code
 	# OCR names often carry annotations, e.g. "Amoxicillin 500mg (ETC)".
 	cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", term).strip() or term
 	for candidate_term in dict.fromkeys((term, cleaned)):
-		exact = frappe.get_all(
+		rows = frappe.get_all(
 			"Item",
-			filters={"disabled": 0, "is_stock_item": 1, "item_name": candidate_term},
+			filters={"item_name": candidate_term},
 			fields=_ITEM_FIELDS,
 			limit=2,
 		)
+		exact = [r for r in (_normalize_item_row(raw) for raw in rows or []) if _is_sellable_row(r)]
 		if len(exact) == 1:
 			return exact[0]
 		if len(exact) > 1:
@@ -579,14 +653,9 @@ def _run_scan(docname: str):
 			# AI-01: keep the row so the pharmacist can match it by hand,
 			# but flag it instead of silently invoicing a wrong item.
 			unmatched_names.append(entry.get("extracted_drug_name") or _("Unknown Drug"))
-		item_meta = None
-		if matched_code:
-			item_meta = frappe.db.get_value(
-				"Item",
-				matched_code,
-				["item_name", "stock_uom", "pharma_is_prescription_drug"],
-				as_dict=True,
-			)
+		# Item meta via one normalized row lookup (AI-02): plain `name`
+		# lookup, so stock_uom / ETC flag never depend on row shape.
+		item_meta = _fetch_item_row(matched_code) if matched_code else None
 
 		avail_qty, suggested_batch, batch_expiry = (0.0, None, None)
 		reserved_qty = 0.0

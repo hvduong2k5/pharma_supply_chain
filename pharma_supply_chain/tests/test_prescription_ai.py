@@ -49,7 +49,9 @@ R_WH = f"Return - {ABBR}"
 CUSTOMER = "PAI Walk-in Customer"
 
 
-def _row(code, name="", ingredient="", stock_uom="Viên", is_etc=0, strength=""):
+def _row(
+	code, name="", ingredient="", stock_uom="Viên", is_etc=0, strength="", disabled=None, is_stock_item=None
+):
 	return SimpleNamespace(
 		item_code=code,
 		item_name=name,
@@ -57,7 +59,33 @@ def _row(code, name="", ingredient="", stock_uom="Viên", is_etc=0, strength="")
 		stock_uom=stock_uom,
 		pharma_is_prescription_drug=is_etc,
 		pharma_strength=strength,
+		disabled=disabled,
+		is_stock_item=is_stock_item,
 	)
+
+
+class TestNormalizeItemRow(TestCase):
+	"""AI-02: catalog rows are normalized before matching (row-shape bug)."""
+
+	def test_dict_row_maps_name_to_item_code(self):
+		row = pai._normalize_item_row(
+			{"name": "PARA-500", "item_name": "Paracetamol 500mg", "pharma_is_prescription_drug": 0}
+		)
+		self.assertEqual(row.item_code, "PARA-500")
+		self.assertEqual(row.item_name, "Paracetamol 500mg")
+
+	def test_object_row_without_name_keeps_item_code(self):
+		row = pai._normalize_item_row(_row("PARA-500", "Paracetamol 500mg"))
+		self.assertEqual(row.item_code, "PARA-500")
+
+	def test_disabled_row_is_not_sellable(self):
+		self.assertFalse(pai._is_sellable_row(_row("BAD-1", disabled=1)))
+
+	def test_non_stock_row_is_not_sellable(self):
+		self.assertFalse(pai._is_sellable_row(_row("BAD-2", is_stock_item=0)))
+
+	def test_row_with_missing_flags_is_sellable(self):
+		self.assertTrue(pai._is_sellable_row(_row("PARA-500")))
 
 
 class TestMatchUnique(TestCase):
@@ -110,6 +138,15 @@ class TestMatchUnique(TestCase):
 		):
 			self.assertIsNone(_match_unique("Paracetamol"))
 
+	def test_exact_code_disabled_item_falls_through_to_none(self):
+		row = _row("PARA-500", "Paracetamol 500mg", "paracetamol", disabled=1)
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=row),
+			patch.object(pai.frappe, "get_all", return_value=[]),
+			patch.object(pai, "_search_items", return_value=[]),
+		):
+			self.assertIsNone(_match_unique("PARA-500"))
+
 	def test_strips_etc_suffix_before_search(self):
 		row = _row("AMOX-500", "Amoxicillin 500mg", "amoxicillin")
 
@@ -130,19 +167,51 @@ class TestSearchItems(TestCase):
 	def test_uses_like_filters_with_limit(self):
 		row = _row("PARA-500", "Paracetamol 500mg", "paracetamol")
 		with patch.object(pai.frappe, "get_all", return_value=[row]) as mock_get_all:
-			self.assertEqual(_search_items("Paracetamol"), [row])
-		_args, kwargs = mock_get_all.call_args
-		self.assertEqual(kwargs["limit"], 5)
-		self.assertEqual(kwargs["filters"], {"disabled": 0, "is_stock_item": 1})
-		or_filters = kwargs["or_filters"]
-		self.assertIn(["item_name", "like", "%Paracetamol%"], or_filters)
-		self.assertIn(["pharma_active_ingredient", "like", "%Paracetamol%"], or_filters)
-		self.assertIn(["name", "like", "%Paracetamol%"], or_filters)
+			found = _search_items("Paracetamol")
+		self.assertEqual([r.item_code for r in found], ["PARA-500"])
+		# One single-field LIKE query per searchable field, merged in Python
+		# (no or_filters) — each bounded to the same limit.
+		self.assertEqual(mock_get_all.call_count, 3)
+		seen_fields = []
+		for _args, kwargs in mock_get_all.call_args_list:
+			self.assertEqual(kwargs["limit"], 5)
+			self.assertEqual(kwargs["order_by"], "name")
+			filters = kwargs["filters"]
+			self.assertEqual(len(filters), 1)
+			field, (op, like) = next(iter(filters.items()))
+			seen_fields.append(field)
+			self.assertEqual(op, "like")
+			self.assertEqual(like, "%Paracetamol%")
+		self.assertEqual(seen_fields, ["item_name", "pharma_active_ingredient", "name"])
+
+	def test_merges_and_dedupes_across_fields(self):
+		def fake_get_all(doctype, **kwargs):
+			field = next(iter(kwargs["filters"]))
+			if field == "item_name":
+				return [_row("PARA-500", "Paracetamol 500mg", "paracetamol")]
+			if field == "pharma_active_ingredient":
+				return [
+					_row("PARA-500", "Paracetamol 500mg", "paracetamol"),
+					_row("PARA-900", "Paracetamol 900mg", "paracetamol"),
+				]
+			return [_row("PARA-900", "Paracetamol 900mg", "paracetamol")]
+
+		with patch.object(pai.frappe, "get_all", side_effect=fake_get_all):
+			found = _search_items("Paracetamol")
+		self.assertEqual([r.item_code for r in found], ["PARA-500", "PARA-900"])
+
+	def test_excludes_disabled_and_non_stock_rows(self):
+		rows = [
+			_row("BAD-1", "Paracetamol 500mg", "paracetamol", disabled=1),
+			_row("BAD-2", "Paracetamol 500mg", "paracetamol", is_stock_item=0),
+		]
+		with patch.object(pai.frappe, "get_all", return_value=rows):
+			self.assertEqual(_search_items("Paracetamol"), [])
 
 	def test_escapes_like_wildcards(self):
 		with patch.object(pai.frappe, "get_all", return_value=[]) as mock_get_all:
 			_search_items("100%_x")
-		like = mock_get_all.call_args.kwargs["or_filters"][0][2]
+		like = mock_get_all.call_args_list[0].kwargs["filters"]["item_name"][1]
 		self.assertEqual(like, "%100\\%\\_x%")
 
 	def test_empty_term_does_not_query(self):
