@@ -69,6 +69,22 @@
 			show: () => true,
 		},
 		{
+			id: "uoms",
+			section: "Danh mục & Kho / QC",
+			label: "Đơn vị tính (UOM)",
+			crumb: "Quản lý đơn vị tính",
+			icon: "◩",
+			show: (c) => c.can_manage_uoms,
+		},
+		{
+			id: "item-groups",
+			section: "Danh mục & Kho / QC",
+			label: "Nhóm hàng",
+			crumb: "Quản lý nhóm hàng",
+			icon: "◧",
+			show: (c) => c.can_manage_item_groups,
+		},
+		{
 			id: "suppliers",
 			section: "Danh mục & Kho / QC",
 			label: "Nhà cung cấp",

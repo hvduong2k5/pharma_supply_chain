@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, today
 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
+from pharma_supply_chain.api.catalog_masters import ITEM_GROUP_MANAGE_ROLES, UOM_MANAGE_ROLES
 from pharma_supply_chain.api.customers import CUSTOMER_MANAGER_ROLES, CUSTOMER_UPDATE_ROLES
 from pharma_supply_chain.api.prescription_ai import (
 	_count_available_serials,
@@ -255,6 +256,8 @@ def _compute_capabilities(roles):
 		"can_hold_batch": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
 		"can_edit_settings": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
 		"can_manage_items": bool({"Stock Manager", "Item Manager", "System Manager"}.intersection(role_set)),
+		"can_manage_uoms": bool(set(UOM_MANAGE_ROLES).intersection(role_set)),
+		"can_manage_item_groups": bool(set(ITEM_GROUP_MANAGE_ROLES).intersection(role_set)),
 		"can_manage_customers": can_manage_customers,
 		"can_disable_customers": can_disable_customers,
 		"can_manage_suppliers": bool(set(SUPPLIER_MANAGER_ROLES).intersection(role_set)),
@@ -731,6 +734,9 @@ def save_item(payload: str | dict):
 			if uom_name and cf > 0 and uom_name not in seen:
 				doc.append("uoms", {"uom": uom_name, "conversion_factor": cf})
 				seen.add(uom_name)
+
+	if doc.get("pharma_storage_condition") is not None:
+		doc.pharma_storage_condition = " ".join(str(doc.pharma_storage_condition).strip().split())
 
 	if is_existing:
 		doc.save()
