@@ -1065,7 +1065,13 @@ def _mock_scan_result():
 		"3. Amoxicillin 500mg — SL: 20 Viên — Uống 1 viên x 2 lần/ngày sau ăn."
 	)
 	# AI-R1.3 (#54): Never fabricate AI/mock interaction warnings before deterministic rules (#72).
-	return {"raw_text": raw_text, "patient_name": "Nguyễn Văn An (Demo)", "patient_name_confidence": 0.98, "items": items, "interaction_warnings": []}
+	return {
+		"raw_text": raw_text,
+		"patient_name": "Nguyễn Văn An (Demo)",
+		"patient_name_confidence": 0.98,
+		"items": items,
+		"interaction_warnings": [],
+	}
 
 
 def _format_warning_html(operational_notices, etc_items, interaction_status="Not Assessed"):
