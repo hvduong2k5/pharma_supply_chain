@@ -18,11 +18,22 @@ add_to_apps_screen = [
 		"sequence_id": 2,
 	}
 ]
-after_install = "pharma_supply_chain.setup.after_install"
+after_install = [
+	"pharma_supply_chain.setup.after_install",
+	"pharma_supply_chain.clinical_data.migrate_legacy_ingredients",
+]
 after_migrate = "pharma_supply_chain.setup.install_custom_fields"
+
+doctype_js = {
+	"Pharma Active Ingredient": "public/js/clinical_governance.js",
+	"Pharma Mapping Review": "public/js/clinical_governance.js",
+	"Pharma Interaction Evidence": "public/js/clinical_governance.js",
+	"Pharma Interaction Rule": "public/js/clinical_governance.js",
+}
 
 scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
 doc_events = {
+	"Item": {"validate": "pharma_supply_chain.clinical_data.validate_item_ingredients"},
 	"Sales Invoice": {
 		"validate": [
 			"pharma_supply_chain.quality.invoice",

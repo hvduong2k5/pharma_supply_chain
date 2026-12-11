@@ -46,6 +46,8 @@ _ITEM_FIELDS = [
 	"pharma_active_ingredient",
 	"pharma_strength",
 	"pharma_dosage_form",
+	"pharma_manufacturer_name",
+	"pharma_registration_number",
 	"pharma_is_prescription_drug",
 	"disabled",
 	"is_stock_item",
@@ -97,6 +99,8 @@ def _normalize_item_row(row):
 			"pharma_active_ingredient": _row_value(row, "pharma_active_ingredient"),
 			"pharma_strength": _row_value(row, "pharma_strength"),
 			"pharma_dosage_form": _row_value(row, "pharma_dosage_form"),
+			"pharma_manufacturer_name": _row_value(row, "pharma_manufacturer_name"),
+			"pharma_registration_number": _row_value(row, "pharma_registration_number"),
 			"pharma_is_prescription_drug": _row_value(row, "pharma_is_prescription_drug"),
 			"disabled": _row_value(row, "disabled"),
 			"is_stock_item": _row_value(row, "is_stock_item"),
@@ -343,6 +347,36 @@ def _resolve_matched_item(entry):
 			return row.item_code
 	row = _match_unique(entry.get("extracted_drug_name") or "")
 	return row.item_code if row else ""
+
+
+def _drug_info_snapshot(item_meta, matched_code=""):
+	"""Snapshot of site drug information shown beside each scanned row.
+
+	Values come only from the matched Item (site data) at scan time; the
+	normalized-ingredients line uses approved #55 mappings only, so a
+	missing/partial mapping renders as blank rather than guessed text.
+	"""
+	fields = (
+		"pharma_active_ingredient",
+		"pharma_strength",
+		"pharma_dosage_form",
+		"pharma_manufacturer_name",
+		"pharma_registration_number",
+	)
+	info = {field: str(_row_value(item_meta, field) or "") if item_meta else "" for field in fields}
+	info["normalized_ingredients"] = ""
+	if matched_code:
+		try:
+			from pharma_supply_chain.clinical_data import get_item_ingredients
+
+			parts = []
+			for row in get_item_ingredients(matched_code, approved_only=True):
+				name = frappe.db.get_value("Pharma Active Ingredient", row.ingredient, "ingredient_name") or row.ingredient
+				parts.append(f"{name} ({row.strength})" if row.get("strength") else str(name))
+			info["normalized_ingredients"] = "; ".join(parts)
+		except Exception:
+			info["normalized_ingredients"] = ""
+	return info
 
 
 def _valid_fefo_batches(item_code):
@@ -1110,9 +1144,11 @@ def _run_scan(docname: str):
 							).format(matched_code, needed_serials, len(serials))
 						)
 
+		drug_info = _drug_info_snapshot(item_meta, matched_code)
 		doc.append(
 			"items",
 			{
+				**drug_info,
 				"extracted_drug_name": entry.get("extracted_drug_name") or _("Unknown Drug"),
 				"dosage_instruction": entry.get("dosage_instruction") or "",
 				"qty": entry_qty,

@@ -1,0 +1,12 @@
+{
+ "doctype":"Workspace","name":"Clinical Governance","title":"Clinical Governance","label":"Clinical Governance","type":"Workspace","app":"pharma_supply_chain","module":"Pharma Supply Chain","public":1,"standard":1,"icon":"medicine",
+ "roles":[{"role":"System Manager"},{"role":"Pharma Pharmacist"}],
+ "shortcuts":[
+  {"label":"Active Ingredients","type":"DocType","link_to":"Pharma Active Ingredient"},
+  {"label":"Catalog Import Reports","type":"DocType","link_to":"Pharma Catalog Import"},
+  {"label":"Mapping Review Queue","type":"DocType","link_to":"Pharma Mapping Review"},
+  {"label":"Interaction Evidence","type":"DocType","link_to":"Pharma Interaction Evidence"},
+  {"label":"Interaction Rules","type":"DocType","link_to":"Pharma Interaction Rule"}
+ ],
+ "content":"[{\"id\":\"clinical0\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Active Ingredients\",\"col\":4}},{\"id\":\"clinical1\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Catalog Import Reports\",\"col\":4}},{\"id\":\"clinical2\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Mapping Review Queue\",\"col\":4}},{\"id\":\"clinical3\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Interaction Evidence\",\"col\":4}},{\"id\":\"clinical4\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Interaction Rules\",\"col\":4}}]"
+}

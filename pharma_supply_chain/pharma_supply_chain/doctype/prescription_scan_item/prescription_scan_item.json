@@ -11,6 +11,12 @@
   "resolution_status",
   "resolution_reason",
   "candidate_items",
+  "pharma_active_ingredient",
+  "pharma_strength",
+  "pharma_dosage_form",
+  "pharma_manufacturer_name",
+  "pharma_registration_number",
+  "normalized_ingredients",
   "uom",
   "available_qty",
   "reserved_qty",
@@ -68,6 +74,44 @@
    "label": "Match Candidates (JSON)",
    "read_only": 1,
    "description": "Danh sách mã thuốc ứng viên từ tìm kiếm gần đúng (chỉ gợi ý để Dược sĩ chọn tay, không tự động gán)."
+  },
+  {
+   "fieldname": "pharma_active_ingredient",
+   "fieldtype": "Data",
+   "label": "Active Ingredient (Item)",
+   "read_only": 1,
+   "description": "Snapshot từ Item tại thời điểm quét (dữ liệu của site)."
+  },
+  {
+   "fieldname": "pharma_strength",
+   "fieldtype": "Data",
+   "label": "Strength (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pharma_dosage_form",
+   "fieldtype": "Data",
+   "label": "Dosage Form (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pharma_manufacturer_name",
+   "fieldtype": "Data",
+   "label": "Manufacturer (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pharma_registration_number",
+   "fieldtype": "Data",
+   "label": "Registration No. (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "normalized_ingredients",
+   "fieldtype": "Small Text",
+   "label": "Approved Normalized Ingredients",
+   "read_only": 1,
+   "description": "Thành phần chuẩn hóa đã duyệt (#55) tại thời điểm quét; trống nếu chưa có mapping đã duyệt đầy đủ."
   },
   {
    "fieldname": "uom",
