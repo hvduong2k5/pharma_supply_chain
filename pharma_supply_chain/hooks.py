@@ -21,7 +21,10 @@ add_to_apps_screen = [
 after_install = "pharma_supply_chain.setup.after_install"
 after_migrate = "pharma_supply_chain.setup.install_custom_fields"
 
-scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
+scheduler_events = {
+	"daily": ["pharma_supply_chain.alerts.near_expiry"],
+	"cron": {"*/10 * * * *": ["pharma_supply_chain.scan_review.expire_stale_jobs"]},
+}
 doc_events = {
 	"Sales Invoice": {
 		"validate": [

@@ -57,8 +57,10 @@ from pharma_supply_chain.api.prescription_ai import (
 	create_prescription_from_scan,
 	create_sales_invoice_from_scan,
 	get_match_candidates,
-	scan_prescription,
 	unlink_scan_draft_invoice,
+)
+from pharma_supply_chain.api.prescription_ai import (
+	_legacy_scan_prescription as scan_prescription,  # Historical projection/R1 regressions; R3 in test_ocr_review.
 )
 from pharma_supply_chain.intake import (
 	detect_real_mime,

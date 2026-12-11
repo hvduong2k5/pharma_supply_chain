@@ -179,6 +179,24 @@ def _sync_prescription_scan_status(invoice_name: str, target_status: str, clear_
 		updates = {"scan_status": target_status}
 		if clear_invoice:
 			updates["sales_invoice"] = None
+		row = frappe.db.get_value(
+			"Prescription Scan",
+			scan_name,
+			["ocr_attempt", "workflow_state", "prescription", "review_audit"],
+			as_dict=True,
+		)
+		if row and row.ocr_attempt:
+			from pharma_supply_chain.scan_review import audit
+
+			# Trusted financial lifecycle hook: cancellation reopens the linked
+			# prescription, not OCR. Keep its canonical state and audit in sync.
+			state = (
+				target_status
+				if target_status in ("Invoiced", "Invoice Draft")
+				else ("Prescribed" if row.prescription else "Verified")
+			)
+			audit(row, "invoice_lifecycle", row.workflow_state, state)
+			updates.update(workflow_state=state, review_audit=row.review_audit)
 		frappe.db.set_value("Prescription Scan", scan_name, updates)
 
 

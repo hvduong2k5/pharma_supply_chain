@@ -10,6 +10,7 @@ dynamic = ["version"]
 dependencies = [
     # "frappe~=16.0.0" # Installed and managed by bench.
     "openpyxl>=3.1", # Read data/ds-thuoc.xlsx during after_install.
+    "pypdf>=5.0,<7", # Bounded per-page OCR and PDF text-layer extraction.
 ]
 
 [build-system]

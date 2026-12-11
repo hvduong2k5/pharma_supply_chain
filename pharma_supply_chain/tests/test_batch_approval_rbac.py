@@ -8,8 +8,10 @@ from frappe.utils import add_days, today
 
 from pharma_supply_chain.alerts import run_expiry_alert_now
 from pharma_supply_chain.api.prescription_ai import (
+	_legacy_scan_prescription as scan_prescription,
+)
+from pharma_supply_chain.api.prescription_ai import (
 	create_sales_invoice_from_scan,
-	scan_prescription,
 )
 from pharma_supply_chain.batch_actions import (
 	dispose_restricted_stock,

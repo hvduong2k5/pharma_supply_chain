@@ -1298,10 +1298,17 @@ def update_prescription_scan(
 	consent_given: int | None = None,
 	consent_note: str | None = None,
 	partial_sale_reason: str | None = None,
+	expected_modified: str | None = None,
 ):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
 	doc.check_permission("write")
+	if doc.get("ocr_attempt"):
+		from pharma_supply_chain.scan_review import locked_doc
+
+		doc = locked_doc(name, expected_modified)
+		if items is not None and doc.get("workflow_state") != "Matching":
+			frappe.throw(_("Sửa trích xuất qua OCR Review; chọn mã thuốc ở bước Matching."))
 	settings = _get_settings_dict()
 	sales_wh = settings.get("sales_warehouse")
 
@@ -1362,11 +1369,15 @@ def update_prescription_scan(
 			parsed_items = None
 
 	if isinstance(parsed_items, list):
+		original_rows = {row.name: row for row in doc.items}
 		doc.set("items", [])
 		for r in parsed_items:
+			original = original_rows.get(r.get("name")) if doc.get("ocr_attempt") else None
+			if doc.get("ocr_attempt") and not original:
+				frappe.throw(_("Thiếu định danh dòng OCR; tải lại phiên quét."))
 			matched = (r.get("matched_item") or "").strip() or None
 			uom = r.get("uom")
-			qty = flt(r.get("qty")) or 1
+			qty = flt(r.get("qty")) if doc.get("ocr_attempt") else (flt(r.get("qty")) or 1)
 			avail, fefo_batch, fefo_exp = 0.0, None, None
 			is_etc = 0
 			serial_no_str = ""
@@ -1406,6 +1417,23 @@ def update_prescription_scan(
 			doc.append(
 				"items",
 				{
+					**(
+						{
+							key: original.get(key)
+							for key in (
+								"name",
+								"page",
+								"bbox",
+								"field_confidence",
+								"needs_review",
+								"reviewed",
+								"unreadable",
+								"review_reason",
+							)
+						}
+						if original
+						else {}
+					),
 					"extracted_drug_name": extracted_name,
 					"dosage_instruction": r.get("dosage_instruction") or "",
 					"qty": qty,
@@ -1426,12 +1454,16 @@ def update_prescription_scan(
 	return doc.as_dict()
 
 
-@frappe.whitelist()
-def verify_prescription_scan(name: str, verified: int = 1):
+@frappe.whitelist(methods=["POST"])
+def verify_prescription_scan(name: str, verified: int = 1, expected_modified: str | None = None):
 	_require_authenticated()
 	frappe.only_for(["Pharma Pharmacist", "System Manager"])
 	doc = frappe.get_doc("Prescription Scan", name)
 	doc.check_permission("write")
+	if doc.get("ocr_attempt"):
+		from pharma_supply_chain.scan_review import locked_doc
+
+		doc = locked_doc(name, expected_modified)
 	doc.verified_by_pharmacist = 1 if cint(verified) else 0
 	doc.save()
 	return doc.as_dict()

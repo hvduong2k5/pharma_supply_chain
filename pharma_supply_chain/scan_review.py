@@ -1,0 +1,412 @@
+"""R3 state, immutable OCR and review audit. Legacy status is a compatibility projection."""
+
+import json
+import math
+import time
+import uuid
+from contextvars import ContextVar
+
+import frappe
+from frappe import _
+from frappe.utils import add_to_date, cint, flt, now_datetime
+
+from pharma_supply_chain.ocr_pipeline import DATA_VERSION, PROMPT_VERSION, extract_document
+
+INTERNAL = ContextVar("scan_review_internal", default=False)
+STATES = {
+	"Pending": {"Queued", "Cancelled", "Rejected"},
+	"Queued": {"OCR Running", "Failed", "Cancelled"},
+	"OCR Running": {"OCR Review", "Failed", "Cancelled"},
+	"OCR Review": {"Matching", "Cancelled", "Rejected"},
+	"Matching": {"Safety Review", "OCR Review", "Cancelled", "Rejected"},
+	"Safety Review": {"Ready", "OCR Review", "Cancelled", "Rejected"},
+	"Ready": {"Verified", "OCR Review", "Cancelled", "Rejected"},
+	"Verified": {"Prescribed", "Invoice Draft", "Invoiced", "OCR Review"},
+	"Prescribed": {"Invoice Draft", "Invoiced"},
+	"Invoice Draft": {"Invoiced", "Prescribed", "Verified"},
+	"Invoiced": set(),
+	"Failed": {"Queued", "Cancelled", "Rejected"},
+	"Cancelled": set(),
+	"Rejected": set(),
+}
+REVIEW_FIELDS = (
+	"extracted_drug_name",
+	"qty",
+	"dosage_instruction",
+	"reviewed",
+	"unreadable",
+	"review_reason",
+	"matched_item",
+	"resolution_status",
+	"resolution_reason",
+	"uom",
+)
+PROTECTED = (
+	"raw_ocr_text",
+	"ocr_result_json",
+	"review_audit",
+	"ocr_job_token",
+	"ocr_attempt",
+	"ocr_model_version",
+	"ocr_prompt_version",
+	"ocr_data_version",
+)
+
+
+def dumps(value):
+	return json.dumps(value, ensure_ascii=False, default=str, sort_keys=True)
+
+
+def audit(doc, action: str, before=None, after=None):
+	entries = json.loads(doc.get("review_audit") or "[]")
+	entries.append(
+		{
+			"action": action,
+			"actor": frappe.session.user,
+			"time": str(now_datetime()),
+			"attempt": cint(doc.get("ocr_attempt")),
+			"before": before,
+			"after": after,
+		}
+	)
+	doc.review_audit = dumps(entries)
+
+
+def row_signature(doc):
+	return [{key: row.get(key) for key in REVIEW_FIELDS} for row in doc.get("items") or []]
+
+
+def hard_errors(doc, *, matching=False) -> list[str]:
+	errors = []
+	if not doc.get("items"):
+		errors.append("Không có dòng thuốc; cần nhập tay và đối chiếu đơn gốc.")
+	for index, row in enumerate(doc.get("items") or [], 1):
+		if cint(row.get("unreadable")):
+			if not (row.get("review_reason") or "").strip():
+				errors.append(f"Dòng {index}: cần lý do không đọc được.")
+			errors.append(f"Dòng {index}: không đọc được, không thể tiếp tục.")
+		if not (row.get("extracted_drug_name") or "").strip() or flt(row.get("qty")) <= 0:
+			errors.append(f"Dòng {index}: thiếu tên thuốc/số lượng hợp lệ.")
+		if not math.isfinite(flt(row.get("qty"))) or not (row.get("dosage_instruction") or "").strip():
+			errors.append(f"Dòng {index}: số lượng/liều dùng chưa hợp lệ.")
+		if cint(row.get("needs_review")) and not cint(row.get("reviewed")):
+			errors.append(f"Dòng {index}: cần xác nhận trường confidence thấp/thiếu.")
+		if matching and (not row.get("matched_item") and row.get("resolution_status") != "Skipped"):
+			errors.append(f"Dòng {index}: chưa xác định thuốc.")
+	return errors
+
+
+def validate_review(doc, previous):
+	"""Called on every save, including REST/Desk; read_only alone is not a security boundary."""
+	if not INTERNAL.get():
+		for field in PROTECTED:
+			old = previous.get(field) if previous else None
+			if (doc.get(field) or "") != (old or ""):
+				frappe.throw(_("OCR/audit metadata chỉ được ghi bởi hệ thống."), frappe.PermissionError)
+		if (doc.get("workflow_state") or "Pending") != (
+			previous.get("workflow_state") or "Pending" if previous else "Pending"
+		):
+			frappe.throw(_("Dùng API chuyển trạng thái phiên quét."), frappe.PermissionError)
+	if previous and previous.get("ocr_result_json"):
+		# The initial raw extraction is immutable even to internal retry jobs.
+		for field in ("raw_ocr_text", "ocr_result_json"):
+			if doc.get(field) != previous.get(field):
+				frappe.throw(_("Kết quả OCR gốc là bất biến."))
+		if doc.prescription_image != previous.prescription_image:
+			frappe.throw(_("Tạo phiên mới khi thay tệp đơn gốc."))
+		old_rows = previous.get("items") or []
+		if len(old_rows) != len(doc.get("items") or []) or {row.name for row in old_rows} != {
+			row.name for row in doc.get("items") or []
+		}:
+			frappe.throw(_("Không được bỏ/thay dòng OCR; đánh dấu không đọc được hoặc tạo phiên mới."))
+		for index, row in enumerate(doc.get("items") or []):
+			old = old_rows[index] if index < len(old_rows) else None
+			if not INTERNAL.get():
+				if (
+					old
+					and row.get("matched_item") != old.get("matched_item")
+					and previous.get("workflow_state") != "Matching"
+				):
+					frappe.throw(_("Chọn mã thuốc chỉ ở bước Matching."))
+				for field in ("needs_review", "field_confidence", "page", "bbox"):
+					if (row.get(field) or "") != (old.get(field) or "" if old else ""):
+						frappe.throw(_("Không được sửa metadata confidence/trang."))
+				if row.get("reviewed") and (not old or not old.get("reviewed")):
+					frappe.throw(_("Dùng API review để xác nhận dòng thuốc."))
+				if old and any(
+					row.get(k) != old.get(k) for k in ("extracted_drug_name", "qty", "dosage_instruction")
+				):
+					row.reviewed = 0
+					row.needs_review = 1
+			if row.get("unreadable") and not (row.get("review_reason") or "").strip():
+				frappe.throw(_("Không đọc được phải ghi lý do."))
+			if row.get("matched_item") and (
+				row.get("unreadable") or (row.get("needs_review") and not row.get("reviewed"))
+			):
+				frappe.throw(_("Không khớp thuốc trước khi review trường chưa chắc chắn."))
+		if row_signature(doc) != row_signature(previous):
+			if previous.get("workflow_state") in ("Queued", "OCR Running", "Cancelled", "Rejected"):
+				frappe.throw(_("Không sửa phiên đang chạy hoặc đã kết thúc."))
+			audit(doc, "correction", row_signature(previous), row_signature(doc))
+		if doc.verified_by_pharmacist and not previous.verified_by_pharmacist:
+			if doc.get("workflow_state") != "Ready" or hard_errors(doc, matching=True):
+				frappe.throw(_("Hoàn tất OCR, matching và safety review trước khi xác minh."))
+		if previous.verified_by_pharmacist and not doc.verified_by_pharmacist:
+			doc.workflow_state = "OCR Review"
+		elif doc.verified_by_pharmacist:
+			doc.workflow_state = (
+				"Invoiced"
+				if doc.scan_status == "Invoiced"
+				else (
+					"Invoice Draft"
+					if doc.scan_status == "Invoice Draft"
+					else ("Prescribed" if doc.prescription else "Verified")
+				)
+			)
+	if previous and doc.get("workflow_state") != previous.get("workflow_state"):
+		audit(doc, "transition", previous.get("workflow_state"), doc.get("workflow_state"))
+	if previous and previous.get("ocr_attempt"):
+		if doc.prescription_image != previous.prescription_image:
+			frappe.throw(_("Tệp gốc đã khóa khi bắt đầu OCR."))
+		if not INTERNAL.get() and doc.scan_status != previous.scan_status:
+			if not doc.verified_by_pharmacist or not (doc.prescription or doc.sales_invoice):
+				frappe.throw(_("Không được sửa trực tiếp trạng thái OCR."))
+
+
+def save_internal(doc):
+	token = INTERNAL.set(True)
+	try:
+		doc.save()
+	finally:
+		INTERNAL.reset(token)
+
+
+def locked_doc(name: str, expected_modified: str):
+	if not expected_modified:
+		frappe.throw(_("Thiếu phiên bản modified; tải lại phiên quét."))
+	frappe.db.sql("SELECT name FROM `tabPrescription Scan` WHERE name=%s FOR UPDATE", (name,))
+	doc = frappe.get_doc("Prescription Scan", name)
+	doc.check_permission("write")
+	if str(doc.modified) != str(expected_modified):
+		frappe.throw(_("Phiên quét đã thay đổi; tải lại trước khi lưu."), frappe.TimestampMismatchError)
+	return doc
+
+
+def transition(doc, target: str):
+	current = doc.get("workflow_state") or "Pending"
+	if target not in STATES.get(current, set()):
+		frappe.throw(_("Chuyển trạng thái không hợp lệ: {0} → {1}").format(current, target))
+	doc.workflow_state = target
+	if target in ("Queued", "OCR Running"):
+		doc.scan_status = "Processing"
+	elif target in ("Failed", "Cancelled"):
+		doc.scan_status = target
+	elif target == "Rejected":
+		doc.scan_status = "Cancelled"
+	else:
+		doc.scan_status = "Scanned"
+
+
+@frappe.whitelist(methods=["POST"])
+def start_ocr(name: str, expected_modified: str):
+	from pharma_supply_chain.api import prescription_ai as ai
+
+	doc = locked_doc(name, expected_modified)
+	if not ai._ai_scan_enabled():
+		frappe.throw(_("Quét AI đang tắt."))
+	if doc.prescription or doc.sales_invoice or doc.verified_by_pharmacist or doc.get("ocr_result_json"):
+		frappe.throw(_("Phiên đã có kết quả/đơn/hóa đơn; tạo phiên mới để quét lại."))
+	ai.validate_consent(doc.consent_given)
+	ai._check_scan_rate_limit()
+	transition(doc, "Queued")
+	doc.ocr_job_token = str(uuid.uuid4())
+	doc.ocr_attempt = cint(doc.get("ocr_attempt")) + 1
+	doc.ai_scan_error = ""
+	save_internal(doc)
+	try:
+		frappe.enqueue(
+			"pharma_supply_chain.scan_review.run_ocr",
+			queue="long",
+			timeout=1200,
+			enqueue_after_commit=True,
+			name=name,
+			job_token=doc.ocr_job_token,
+			actor=frappe.session.user,
+		)
+	except Exception:
+		transition(doc, "Failed")
+		doc.ai_scan_error = "Không thể xếp hàng OCR. Hãy thử lại."
+		save_internal(doc)
+	return doc.as_dict()
+
+
+def run_ocr(name: str, job_token: str, actor: str):
+	from pharma_supply_chain.api import prescription_ai as ai
+
+	# Frappe's execute_job restores the enqueueing user before calling us.
+	# Never impersonate an actor supplied by a job/API payload.
+	if frappe.session.user != actor:
+		frappe.throw(_("OCR worker actor mismatch."), frappe.PermissionError)
+	started_at = time.monotonic()
+	key = None
+	frappe.db.sql("SELECT name FROM `tabPrescription Scan` WHERE name=%s FOR UPDATE", (name,))
+	doc = frappe.get_doc("Prescription Scan", name)
+	doc.check_permission("write")
+	if doc.get("workflow_state") != "Queued" or doc.ocr_job_token != job_token:
+		return
+	transition(doc, "OCR Running")
+	save_internal(doc)
+	# Worker-only transaction boundary: release the row lock BEFORE remote OCR,
+	# so another HTTP transaction can cancel it. The final write locks/rechecks token.
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit
+	try:
+		if not ai._ai_scan_enabled():
+			raise ValueError("AI disabled")
+		ai.validate_consent(doc.consent_given)
+		settings = ai._get_gemini_settings()
+		data, mime = ai._load_image_bytes(
+			doc.prescription_image, target_doctype="Prescription Scan", target_name=name, settings=settings
+		)
+		key = frappe.conf.get("gemini_api_key") or ai.os.environ.get("GEMINI_API_KEY")
+
+		def adapter(page):
+			if key:
+				return ai._call_gemini_vision(
+					key, page["bytes"], page["mime"], settings, text_layer=page["text_layer"]
+				)
+			# Explicitly labelled demo output, never disguised as actual OCR.
+			return ai._mock_scan_result()
+
+		result = extract_document(data, mime, adapter)
+		error = None
+	except Exception as exc:
+		result = None
+		error = ai._sanitize_ai_error(exc, api_key=key, doc=doc)
+	frappe.db.sql("SELECT name FROM `tabPrescription Scan` WHERE name=%s FOR UPDATE", (name,))
+	doc = frappe.get_doc("Prescription Scan", name)
+	if doc.get("workflow_state") != "OCR Running" or doc.ocr_job_token != job_token:
+		return  # stale/duplicate/cancelled worker cannot publish
+	doc.ai_latency_ms = int((time.monotonic() - started_at) * 1000)
+	if error:
+		transition(doc, "Failed")
+		doc.ai_scan_error = error
+	else:
+		doc.ocr_model_version = settings.get("model") if key else "offline-demo"
+		doc.ai_mode = f"Gemini Live ({doc.ocr_model_version})" if key else "Mock Fallback"
+		doc.ocr_prompt_version = PROMPT_VERSION
+		doc.ocr_data_version = DATA_VERSION
+		doc.raw_ocr_text = result["raw_text"]
+		doc.ocr_result_json = dumps(result)
+		doc.set("items", [])
+		for row in result["items"]:
+			doc.append(
+				"items",
+				{
+					**row,
+					"needs_review": int(row["needs_review"]),
+					"field_confidence": dumps(row["field_confidence"]),
+					"bbox": dumps(row["bbox"]),
+					"matched_item": None,
+					"resolution_status": "Unresolved",
+				},
+			)
+		transition(doc, "OCR Review")
+		audit(
+			doc,
+			"extraction",
+			after={
+				"model": doc.ocr_model_version,
+				"prompt": PROMPT_VERSION,
+				"data": DATA_VERSION,
+				"source_sha256": doc.source_file_sha256,
+			},
+		)
+	save_internal(doc)
+
+
+def expire_stale_jobs():
+	"""Recover jobs lost after transaction commit/worker crash without publishing stale OCR."""
+	cutoff = add_to_date(now_datetime(), minutes=-30)
+	for name in frappe.get_all(
+		"Prescription Scan",
+		filters={"workflow_state": ["in", ["Queued", "OCR Running"]], "modified": ["<", cutoff]},
+		pluck="name",
+	):
+		frappe.db.sql("SELECT name FROM `tabPrescription Scan` WHERE name=%s FOR UPDATE", (name,))
+		doc = frappe.get_doc("Prescription Scan", name)
+		if doc.workflow_state not in ("Queued", "OCR Running") or doc.modified >= cutoff:
+			continue
+		transition(doc, "Failed")
+		doc.ocr_job_token = ""
+		doc.ai_scan_error = "OCR job hết thời gian chờ; có thể thử lại."
+		save_internal(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def review_line(name: str, expected_modified: str, row_name: str, values: str | dict):
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	doc = locked_doc(name, expected_modified)
+	if doc.get("workflow_state") != "OCR Review":
+		frappe.throw(_("Chỉ sửa OCR ở bước OCR Review."))
+	values = json.loads(values) if isinstance(values, str) else values
+	if not isinstance(values, dict) or set(values) - {
+		"extracted_drug_name",
+		"qty",
+		"dosage_instruction",
+		"unreadable",
+		"review_reason",
+	}:
+		frappe.throw(_("Trường review không hợp lệ."))
+	row = next((row for row in doc.items if row.name == row_name), None)
+	if row is None:
+		frappe.throw(_("Dòng thuốc không tồn tại."))
+	for key, value in values.items():
+		if key in ("extracted_drug_name", "dosage_instruction", "review_reason") and (
+			value is not None and (not isinstance(value, str) or len(value) > 2000)
+		):
+			frappe.throw(_("Giá trị review không hợp lệ."))
+		if (
+			key == "qty"
+			and value is not None
+			and (
+				isinstance(value, bool)
+				or not isinstance(value, (int, float))
+				or not math.isfinite(value)
+				or value <= 0
+			)
+		):
+			frappe.throw(_("Số lượng review phải là số dương hữu hạn."))
+		row.set(key, value)
+	if not (row.get("review_reason") or "").strip():
+		frappe.throw(_("Ghi lý do sửa/xác nhận/không đọc được."))
+	row.reviewed = 0 if cint(row.get("unreadable")) else 1
+	row.matched_item = None
+	save_internal(doc)
+	return doc.as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def advance_review(name: str, expected_modified: str, target: str, reason: str = ""):
+	from pharma_supply_chain.api import prescription_ai as ai
+
+	doc = locked_doc(name, expected_modified)
+	if target not in ("Cancelled",):
+		frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	if target not in ("Cancelled", "Rejected", "Matching", "Safety Review", "Ready", "OCR Review"):
+		frappe.throw(_("Trạng thái này chỉ do hệ thống ghi."))
+	if target in ("Cancelled", "Rejected", "Ready") and not reason.strip():
+		frappe.throw(_("Cần lý do/xác nhận rà soát lâm sàng."))
+	if target in ("Matching", "Safety Review", "Ready"):
+		errors = hard_errors(doc, matching=target in ("Safety Review", "Ready"))
+		if errors:
+			frappe.throw("\n".join(errors))
+	transition(doc, target)
+	if target == "Matching":
+		for row in doc.items:
+			row.matched_item = ai._resolve_matched_item(row.as_dict()) or None
+			row.candidate_items = dumps(ai._find_match_candidates(row.extracted_drug_name))
+	if target in ("Cancelled", "Rejected"):
+		doc.ocr_job_token = ""
+	audit(doc, "human_decision", after={"state": target, "reason": reason})
+	save_internal(doc)
+	return doc.as_dict()
