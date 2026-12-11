@@ -408,11 +408,9 @@
 											}
 											const stockNote =
 												ln.item_code && itemObj
-													? `Còn ${PP.fmtNum(
+													? `Tồn kho: ${PP.fmtNum(
 															Number(itemObj.available_qty || 0)
-													  )} ${PP.escape(
-															itemObj.stock_uom || ""
-													  )} khả dụng tại kho bán`
+													  )} ${PP.escape(itemObj.stock_uom || "")}`
 													: "";
 											return `
 										<tr>
@@ -420,6 +418,7 @@
 												<input type="search" class="pp-input sinv-ln-search" data-idx="${idx}" placeholder="Tìm mã, tên, hoạt chất..." value="${PP.escape(
 												rowSearchQueries[idx] || ""
 											)}" />
+												<div class="pp-help sinv-ln-stock" data-idx="${idx}" style="color:#b91c1c;font-weight:700;">${stockNote}</div>
 												<select class="pp-select sinv-ln-item" data-idx="${idx}">
 													<option value="">-- Chọn mặt hàng --</option>
 													${pickerPool
@@ -437,13 +436,12 @@
 																	it.pharma_is_prescription_drug
 																		? " [ETC]"
 																		: ""
-																} (Còn ${PP.fmtNum(
+																} (Tồn kho: ${PP.fmtNum(
 																	Number(it.available_qty || 0)
 																)})</option>`
 														)
 														.join("")}
 												</select>
-												<div class="pp-help sinv-ln-stock" data-idx="${idx}" style="color:#b91c1c;">${stockNote}</div>
 											</td>
 											<td>
 												<input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(
@@ -773,9 +771,9 @@
 					if (note) {
 						note.textContent =
 							item && item.available_qty != null
-								? `Còn ${PP.fmtNum(Number(item.available_qty || 0))} ${
+								? `Tồn kho: ${PP.fmtNum(Number(item.available_qty || 0))} ${
 										item.stock_uom || ""
-								  } khả dụng tại kho bán`
+								  }`
 								: "";
 					}
 				};
@@ -798,7 +796,7 @@
 								it.item_code === current ? "selected" : ""
 							}>${PP.escape(it.item_code)} — ${PP.escape(it.item_name)}${
 								it.pharma_is_prescription_drug ? " [ETC]" : ""
-							} (Còn ${PP.fmtNum(Number(it.available_qty || 0))})</option>`;
+							} (Tồn kho: ${PP.fmtNum(Number(it.available_qty || 0))})</option>`;
 						let html = rows.map(optionHtml).join("");
 						if (
 							current &&

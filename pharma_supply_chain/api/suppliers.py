@@ -379,8 +379,9 @@ def get_supplier(name: str):
 def create_supplier(payload: str | dict):
 	"""Create a standard ERPNext Supplier with duplicate validation and server RBAC."""
 	_require_authenticated()
+	# Role matrix is authoritative (#112): Stock User quick-creates suppliers
+	# on Purchase Receipts even where ERPNext DocPerm create is not granted.
 	frappe.only_for(SUPPLIER_CREATE_ROLES)
-	frappe.has_permission("Supplier", "create", throw=True)
 
 	data = frappe._dict(_parse_json(payload, {}))
 	supplier_name = " ".join((data.get("supplier_name") or "").strip().split())
