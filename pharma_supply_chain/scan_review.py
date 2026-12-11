@@ -40,6 +40,9 @@ REVIEW_FIELDS = (
 	"resolution_status",
 	"resolution_reason",
 	"uom",
+	"match_status",
+	"match_score",
+	"match_reason",
 )
 PROTECTED = (
 	"raw_ocr_text",
@@ -402,9 +405,40 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 			frappe.throw("\n".join(errors))
 	transition(doc, target)
 	if target == "Matching":
+		sales_warehouse = (
+			frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+			if frappe.db.exists("DocType", "Pharmacy Settings")
+			else None
+		)
 		for row in doc.items:
-			row.matched_item = ai._resolve_matched_item(row.as_dict()) or None
-			row.candidate_items = dumps(ai._find_match_candidates(row.extracted_drug_name))
+			# AI-R4.1 (#61): deterministic tier result with status/score/reason.
+			# The legacy resolver stays in the loop for explicit-code rows; a
+			# validated code differing from the engine result is Manual.
+			match_result = ai.match_drug(row.extracted_drug_name, limit=5)
+			resolved_code = ai._resolve_matched_item(row.as_dict()) or match_result["matched_item"]
+			if resolved_code and resolved_code == match_result["matched_item"]:
+				row.matched_item = resolved_code
+				row.match_status = match_result["status"]
+				row.match_score = match_result["score"]
+				row.match_reason = match_result["reason"]
+			elif resolved_code:
+				row.matched_item = resolved_code
+				row.match_status = "Manual"
+				row.match_score = 100
+				row.match_reason = "Explicit item code validated against catalog"
+			else:
+				row.matched_item = None
+				row.match_status = match_result["status"]
+				row.match_score = match_result["score"]
+				row.match_reason = match_result["reason"]
+			row.candidate_items = dumps(match_result["candidates"])
+			if row.matched_item and sales_warehouse:
+				# Snapshot at Matching time; invoice creation revalidates (#62).
+				avail_qty, fefo_batch, fefo_expiry = ai._find_fefo_batch(row.matched_item, sales_warehouse)
+				row.available_qty = avail_qty
+				row.reserved_qty = ai._get_reserved_qty(row.matched_item, sales_warehouse)
+				row.suggested_batch = fefo_batch
+				row.batch_expiry = fefo_expiry
 	if target in ("Cancelled", "Rejected"):
 		doc.ocr_job_token = ""
 	audit(doc, "human_decision", after={"state": target, "reason": reason})

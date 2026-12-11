@@ -1411,9 +1411,28 @@ def update_prescription_scan(
 			)
 			extracted_name = r.get("extracted_drug_name") or matched or _("Unknown Drug")
 			cand_json = ""
+			cands = []
 			if not matched:
 				cands = _find_match_candidates(extracted_name, limit=5)
 				cand_json = json.dumps(cands, ensure_ascii=False) if cands else ""
+			# AI-R4.1 (#61): keep the deterministic result for unchanged rows;
+			# a pharmacist pick at Matching is recorded as Manual.
+			if original and matched == (original.get("matched_item") or None):
+				match_status = original.get("match_status") or ("Exact" if matched else "No Match")
+				match_score = original.get("match_score") or 0
+				match_reason = original.get("match_reason") or ""
+			elif matched:
+				match_status = "Manual"
+				match_score = 100
+				match_reason = "Pharmacist selected at Matching"
+			else:
+				match_status = "Multiple" if len(cands) > 1 else "No Match"
+				match_score = cint(cands[0].get("score")) if cands else 0
+				match_reason = (
+					(cands[0].get("reasons") or [""])[0]
+					if cands
+					else "No catalog item reached the auto-match threshold"
+				)
 			doc.append(
 				"items",
 				{
@@ -1429,6 +1448,9 @@ def update_prescription_scan(
 								"reviewed",
 								"unreadable",
 								"review_reason",
+								"match_status",
+								"match_score",
+								"match_reason",
 							)
 						}
 						if original
@@ -1441,6 +1463,9 @@ def update_prescription_scan(
 					"resolution_status": res_status,
 					"resolution_reason": (r.get("resolution_reason") or "").strip(),
 					"candidate_items": cand_json,
+					"match_status": match_status,
+					"match_score": match_score,
+					"match_reason": match_reason,
 					"uom": uom,
 					"available_qty": avail,
 					"suggested_batch": fefo_batch,

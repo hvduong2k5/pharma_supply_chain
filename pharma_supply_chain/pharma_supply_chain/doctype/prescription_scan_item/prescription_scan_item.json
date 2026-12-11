@@ -18,6 +18,9 @@
   "resolution_status",
   "resolution_reason",
   "candidate_items",
+  "match_status",
+  "match_score",
+  "match_reason",
   "pharma_active_ingredient",
   "pharma_strength",
   "pharma_dosage_form",
@@ -86,6 +89,9 @@
    "read_only": 1,
    "description": "Danh sách mã thuốc ứng viên từ tìm kiếm gần đúng (chỉ gợi ý để Dược sĩ chọn tay, không tự động gán)."
   },
+   {"fieldname": "match_status", "fieldtype": "Select", "label": "Match Status", "options": "Exact\nMultiple\nNo Match\nManual", "default": "No Match", "read_only": 1, "description": "Kết quả deterministic matching (#61) tại thời điểm quét/chọn thuốc."},
+   {"fieldname": "match_score", "fieldtype": "Int", "label": "Match Score", "read_only": 1},
+   {"fieldname": "match_reason", "fieldtype": "Small Text", "label": "Match Reason", "read_only": 1},
   {
    "fieldname": "pharma_active_ingredient",
    "fieldtype": "Data",
