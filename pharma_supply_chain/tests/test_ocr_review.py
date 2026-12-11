@@ -363,6 +363,47 @@ class TestOCRReviewFlow(IntegrationTestCase):
 			assert_scan_ready_for_dispense(self.doc, require_verified=False)
 		self.assertIn("Lý do thay thuốc", str(ctx.exception))
 
+	def test_portal_name_edit_confirms_low_confidence_name(self):
+		# #109/#108: the Portal form edit path also confirms the name
+		# (clears needs_review) with an audit entry, for privileged users.
+		from pharma_supply_chain.api.portal import update_prescription_scan
+
+		self.queue()
+		frappe.db.set_value("Prescription Scan", self.doc.name, "patient_name", "")
+		self.doc.reload()
+		with (
+			patch.object(frappe.db, "commit"),
+			patch(
+				"pharma_supply_chain.api.prescription_ai._get_gemini_settings",
+				return_value={"model": "fixture"},
+			),
+			patch(
+				"pharma_supply_chain.api.prescription_ai._call_gemini_vision",
+				return_value={
+					**extraction(),
+					"patient_name": "Nguyễn Thị B",
+					"patient_name_confidence": 0.5,
+					"patient_name_bbox": [0.1, 0.1, 0.4, 0.2],
+				},
+			),
+			patch.dict(frappe.conf, {"gemini_api_key": "fixture-not-a-secret"}),
+		):
+			review.run_ocr(self.doc.name, self.doc.ocr_job_token, "Administrator")
+		self.doc.reload()
+		self.assertEqual(self.doc.patient_name_needs_review, 1)
+		result = update_prescription_scan(
+			self.doc.name,
+			patient_name="Nguyễn Thị Bích",
+			expected_modified=str(self.doc.modified),
+		)
+		self.assertEqual(result.patient_name, "Nguyễn Thị Bích")
+		self.assertFalse(result.patient_name_needs_review)
+		corrections = [
+			entry for entry in json.loads(result.review_audit) if entry["action"] == "patient_name_correction"
+		]
+		self.assertTrue(corrections)
+		self.assertEqual(corrections[-1]["after"]["patient_name"], "Nguyễn Thị Bích")
+
 	def test_public_scan_api_always_enqueues(self):
 		from pharma_supply_chain.api.prescription_ai import scan_prescription
 
@@ -466,6 +507,18 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.assertTrue(rx_doc.items[0].decided_by)
 		self.assertTrue(rx_doc.items[0].decided_on)
 		self.assertTrue(rx_doc.items[0].source_scan_item)
+		audit_comments = frappe.get_all(
+			"Comment",
+			filters={
+				"reference_doctype": "Prescription",
+				"reference_name": rx["prescription"],
+				"content": ["like", "%Thay thuốc%"],
+			},
+			fields=["content"],
+			limit=5,
+		)
+		self.assertTrue(audit_comments)
+		self.assertIn("ZZQA Test 10mg", audit_comments[0].content)
 
 	def test_patient_name_low_confidence_blocks_until_pharmacist_confirms(self):
 		self.queue()

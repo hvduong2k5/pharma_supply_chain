@@ -1732,9 +1732,28 @@ def _format_skipped_rows_summary(skipped_rows) -> str:
 	return "; ".join(parts)
 
 
+def _row_is_substituted(row):
+	"""True when the dispensed item differs from the deterministic auto-match.
+
+	A Manual pick that lands on the same item the engine auto-matched is
+	still 'Matched' (legacy portal flows record Manual broadly); only a
+	genuinely different dispensed item counts as a substitution (#107).
+	"""
+	if (row.get("match_status") or "").strip() != "Manual":
+		return False
+	matched_code = (row.get("matched_item") or "").strip()
+	if not matched_code:
+		return False
+	try:
+		auto_code = match_drug(row.get("extracted_drug_name") or "", limit=5).get("matched_item")
+	except Exception:
+		return True
+	return auto_code != matched_code
+
+
 def _row_dispense_type(row):
-	"""Matched vs Substituted for #107 traceability (Manual pick = substituted)."""
-	return "Substituted" if (row.get("match_status") or "").strip() == "Manual" else "Matched"
+	"""Matched vs Substituted for #107 traceability."""
+	return "Substituted" if _row_is_substituted(row) else "Matched"
 
 
 def _row_substitution_reason(row):

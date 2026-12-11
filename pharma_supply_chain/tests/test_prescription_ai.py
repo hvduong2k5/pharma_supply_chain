@@ -2802,6 +2802,7 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 					"matched_item": mislead_code,
 					"qty": 5,
 					"dosage_instruction": "Sáng 1 viên",
+					"substitution_reason": "Dược sĩ chọn ứng viên sau khi đối chiếu đơn gốc",
 				},
 				{
 					"extracted_drug_name": "ZZNoStrengthOnlyDrug",

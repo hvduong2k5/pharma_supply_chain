@@ -80,6 +80,7 @@ def assert_scan_ready_for_dispense(scan_doc, *, require_verified: bool = True):
 	unresolved_names = []
 	missing_skip_reason = []
 	missing_substitution_reason = []
+	substitution_cache = {}
 	invalid_items = []
 
 	for row in rows:
@@ -102,7 +103,19 @@ def assert_scan_ready_for_dispense(scan_doc, *, require_verified: bool = True):
 				if (row.get("match_status") or "").strip() == "Manual" and not (
 					(row.get("substitution_reason") or "").strip() or reason
 				):
-					missing_substitution_reason.append(f"{drug_label} → {matched_code}")
+					# Manual picks landing on the deterministic auto-match
+					# are theo đơn, not substitutions (#107).
+					cache_key = (drug_label, matched_code)
+					if cache_key not in substitution_cache:
+						try:
+							from pharma_supply_chain.api.prescription_ai import match_drug
+
+							auto_code = match_drug(drug_label, limit=5).get("matched_item")
+							substitution_cache[cache_key] = auto_code != matched_code
+						except Exception:
+							substitution_cache[cache_key] = True
+					if substitution_cache[cache_key]:
+						missing_substitution_reason.append(f"{drug_label} → {matched_code}")
 			continue
 
 		if status == "Skipped":

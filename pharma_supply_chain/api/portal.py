@@ -1540,6 +1540,8 @@ def update_prescription_scan(
 			frappe.throw(_("Sửa trích xuất qua OCR Review; chọn mã thuốc ở bước Matching."))
 	settings = _get_settings_dict()
 	sales_wh = settings.get("sales_warehouse")
+	before_patient_name = doc.get("patient_name") or ""
+	patient_name_confirmed = False
 
 	if prescription_image is not None:
 		doc.prescription_image = (prescription_image or "").strip() or None
@@ -1553,6 +1555,14 @@ def update_prescription_scan(
 		).strip():
 			frappe.throw(_("Không thể đổi bệnh nhân sau khi đã tạo đơn thuốc hoặc hóa đơn."))
 		doc.patient_name = (patient_name or "").strip()
+		# #109: a pharmacist/manager submitting a name through the portal
+		# form confirms it (flag cleared + audited at save time below).
+		if (
+			doc.get("ocr_attempt")
+			and doc.patient_name
+			and {"Pharma Pharmacist", "System Manager"}.intersection(frappe.get_roles())
+		):
+			patient_name_confirmed = True
 	if consent_given is not None:
 		doc.consent_given = 1 if cint(consent_given) else 0
 	if consent_note is not None:
@@ -1727,7 +1737,19 @@ def update_prescription_scan(
 				},
 			)
 
-	doc.save()
+	if patient_name_confirmed:
+		from pharma_supply_chain.scan_review import audit, save_internal
+
+		doc.patient_name_needs_review = 0
+		audit(
+			doc,
+			"patient_name_correction",
+			{"patient_name": before_patient_name},
+			{"patient_name": doc.patient_name, "reason": "portal_confirm"},
+		)
+		save_internal(doc)
+	else:
+		doc.save()
 	return doc.as_dict()
 
 
