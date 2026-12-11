@@ -31,7 +31,12 @@ from pharma_supply_chain.api.portal import (
 	verify_prescription,
 	verify_prescription_scan,
 )
-from pharma_supply_chain.api.prescription_ai import create_sales_invoice_from_scan, scan_prescription
+from pharma_supply_chain.api.prescription_ai import (
+	_legacy_scan_prescription as scan_prescription,
+)
+from pharma_supply_chain.api.prescription_ai import (
+	create_sales_invoice_from_scan,
+)
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.intake_helpers import create_test_file
 

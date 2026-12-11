@@ -6,6 +6,32 @@ frappe.ui.form.on("Prescription Scan", {
 		frm.set_df_property("items", "read_only", frm.doc.prescription ? 1 : 0);
 
 		if (frm.is_new()) return;
+		frappe.require("/assets/pharma_supply_chain/js/ocr_review.js", () => {
+			const root = frm.fields_dict.ocr_review_panel.$wrapper[0];
+			window.PharmaOCRReview(
+				root,
+				frm.doc,
+				async (method, args) => {
+					const response = await frappe.call({ method, args });
+					return response.message;
+				},
+				() => frm.reload_doc(),
+				canVerify
+			);
+		});
+		if (frm.doc.ocr_attempt) {
+			frm.set_df_property(
+				"items",
+				"read_only",
+				frm.doc.workflow_state === "Matching" ? 0 : 1
+			);
+			frm.set_df_property(
+				"verified_by_pharmacist",
+				"read_only",
+				canVerify && frm.doc.workflow_state === "Ready" ? 0 : 1
+			);
+			if (!frm.doc.verified_by_pharmacist) return;
+		}
 
 		const status = frm.doc.scan_status || "Pending";
 		if (status === "Pending") {
@@ -80,7 +106,7 @@ frappe.ui.form.on("Prescription Scan", {
 			);
 		}
 
-		if (["Pending", "Scanned", "Failed"].includes(frm.doc.scan_status)) {
+		if (!frm.doc.ocr_attempt && ["Scanned"].includes(frm.doc.scan_status)) {
 			const scan_btn = frm.add_custom_button(__("Quét đơn AI"), () => {
 				frappe.call({
 					method: "pharma_supply_chain.api.prescription_ai.scan_prescription",

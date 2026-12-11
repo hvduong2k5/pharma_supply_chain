@@ -971,6 +971,7 @@
 							</div>
 							<div class="pp-panel-body">
 								<div id="scan-detail-msg"></div>
+								<div id="scan-ocr-review"></div>
 								${
 									activeDoc.ai_mode && String(activeDoc.ai_mode).includes("Mock")
 										? `<div class="pp-alert pp-alert-warning" style="margin-bottom:14px;">
@@ -1468,6 +1469,28 @@
 			if (!activeDoc) return;
 
 			const msgBox = document.getElementById("scan-detail-msg");
+			window.PharmaOCRReview(
+				document.getElementById("scan-ocr-review"),
+				activeDoc,
+				PP.call,
+				(doc) => {
+					activeDoc = doc;
+					render();
+				},
+				caps.can_verify_rx
+			);
+			if (activeDoc.ocr_attempt) {
+				container
+					.querySelectorAll(".scan-item-row input, .scan-item-row select")
+					.forEach((input) => {
+						input.disabled =
+							activeDoc.workflow_state !== "Matching" ||
+							input.matches(".scan-in-drug, .scan-in-qty, .scan-in-dose");
+					});
+				document.getElementById("scan-run-ai").disabled = !["Pending", "Failed"].includes(
+					activeDoc.workflow_state
+				);
+			}
 
 			container.querySelectorAll(".scan-pick-cand").forEach((btn) => {
 				btn.onclick = () => {
@@ -1511,6 +1534,7 @@
 						"pharma_supply_chain.api.portal.update_prescription_scan",
 						{
 							name: activeDoc.name,
+							expected_modified: activeDoc.modified,
 							prescription_image: url,
 						}
 					);
@@ -1529,10 +1553,10 @@
 				btn.textContent = "Đang phân tích AI...";
 				msgBox.innerHTML = `<div class="pp-alert pp-alert-info">AI đang đọc đơn thuốc, đối chiếu danh mục hoạt chất và tìm lô FEFO khả dụng...</div>`;
 				try {
-					let res = await PP.call(
-						"pharma_supply_chain.api.prescription_ai.scan_prescription",
-						{ docname: activeDoc.name }
-					);
+					let res = await PP.call("pharma_supply_chain.scan_review.start_ocr", {
+						name: activeDoc.name,
+						expected_modified: activeDoc.modified,
+					});
 					// AI-08: live Gemini runs in a background job — poll every
 					// 2s (max 60s) until the scan is Scanned or Failed.
 					if (res.scan_status === "Processing") {
@@ -1602,7 +1626,15 @@
 			};
 
 			async function saveCurrentEdits() {
-				const editedItems = activeDoc.prescription ? [] : collectEditedItemsFromDom();
+				const editedItems =
+					activeDoc.prescription ||
+					(activeDoc.ocr_attempt && activeDoc.workflow_state !== "Matching")
+						? []
+						: collectEditedItemsFromDom();
+				if (activeDoc.ocr_attempt)
+					editedItems.forEach((row, i) => {
+						row.name = activeDoc.items[i].name;
+					});
 				const cust = document.getElementById("scan-customer").value;
 				const partialReasonEl = document.getElementById("scan-partial-reason");
 				const partialReason = partialReasonEl ? partialReasonEl.value.trim() : "";
@@ -1610,6 +1642,7 @@
 					"pharma_supply_chain.api.portal.update_prescription_scan",
 					{
 						name: activeDoc.name,
+						expected_modified: activeDoc.modified,
 						customer: cust,
 						partial_sale_reason: partialReason,
 						items: editedItems.length ? editedItems : undefined,
@@ -1650,7 +1683,11 @@
 						await saveCurrentEdits();
 						activeDoc = await PP.call(
 							"pharma_supply_chain.api.portal.verify_prescription_scan",
-							{ name: activeDoc.name, verified: 1 }
+							{
+								name: activeDoc.name,
+								verified: 1,
+								expected_modified: activeDoc.modified,
+							}
 						);
 						scans = await PP.list(
 							"pharma_supply_chain.api.portal.list_prescription_scans",
@@ -1675,7 +1712,11 @@
 					try {
 						activeDoc = await PP.call(
 							"pharma_supply_chain.api.portal.verify_prescription_scan",
-							{ name: activeDoc.name, verified: 0 }
+							{
+								name: activeDoc.name,
+								verified: 0,
+								expected_modified: activeDoc.modified,
+							}
 						);
 						scans = await PP.list(
 							"pharma_supply_chain.api.portal.list_prescription_scans",

@@ -33,9 +33,11 @@ from pharma_supply_chain.api.portal import (
 	verify_prescription_scan,
 )
 from pharma_supply_chain.api.prescription_ai import (
+	_legacy_scan_prescription as scan_prescription,
+)
+from pharma_supply_chain.api.prescription_ai import (
 	create_prescription_from_scan,
 	create_sales_invoice_from_scan,
-	scan_prescription,
 )
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
