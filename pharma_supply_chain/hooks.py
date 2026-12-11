@@ -37,8 +37,14 @@ doc_events = {
 		"on_trash": "pharma_supply_chain.dispensing.unlink_draft_invoice",
 	},
 	"POS Invoice": {
-		"validate": "pharma_supply_chain.quality.invoice",
-		"before_submit": "pharma_supply_chain.quality.invoice",
+		"validate": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+		],
+		"before_submit": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+		],
 	},
 	"Delivery Note": {
 		"validate": "pharma_supply_chain.quality.invoice",

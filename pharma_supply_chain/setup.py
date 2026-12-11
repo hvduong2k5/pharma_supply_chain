@@ -38,6 +38,21 @@ EXPECTED_SCAN_INTAKE_FIELDS = (
 	"source_file_sha256",
 	"source_file_owner",
 	"retention_until",
+	"interaction_check_status",
+	"partial_sale_reason",
+)
+EXPECTED_SCAN_ITEM_FIELDS = (
+	"resolution_status",
+	"resolution_reason",
+)
+EXPECTED_PRESCRIPTION_GATE_FIELDS = (
+	"consent_given",
+	"source_scan",
+	"partial_dispense_reason",
+)
+EXPECTED_INVOICE_CUSTOM_FIELDS = (
+	"pharma_prescription",
+	"pharma_partial_sale_reason",
 )
 EXPECTED_ITEM_CUSTOM_FIELDS = (
 	"pharma_active_ingredient",
@@ -134,7 +149,15 @@ def install_custom_fields():
 			"options": "Prescription",
 			"insert_after": "customer",
 			"no_copy": 1,
-		}
+		},
+		{
+			"fieldname": "pharma_partial_sale_reason",
+			"label": "Partial Sale / Omission Reason",
+			"fieldtype": "Small Text",
+			"insert_after": "pharma_prescription",
+			"no_copy": 1,
+			"description": "Bắt buộc ghi lý do khi xuất bán một phần hoặc lược bớt dòng thuốc so với đơn gốc.",
+		},
 	]
 
 	custom_fields_map = {
@@ -144,7 +167,7 @@ def install_custom_fields():
 		"Sales Invoice": invoice_fields,
 	}
 	if frappe.db.exists("DocType", "POS Invoice"):
-		custom_fields_map["POS Invoice"] = [dict(invoice_fields[0])]
+		custom_fields_map["POS Invoice"] = [dict(f) for f in invoice_fields]
 
 	create_custom_fields(custom_fields_map, update=True)
 	setup_pharma_defaults()
@@ -196,6 +219,27 @@ def run_pre_deploy_check():
 	for fieldname in EXPECTED_ITEM_CUSTOM_FIELDS:
 		if fieldname not in item_fields:
 			missing.append(f"Item.{fieldname}")
+
+	scan_item_meta = (
+		frappe.get_meta("Prescription Scan Item")
+		if frappe.db.exists("DocType", "Prescription Scan Item")
+		else None
+	)
+	for fieldname in EXPECTED_SCAN_ITEM_FIELDS:
+		if not scan_item_meta or not scan_item_meta.has_field(fieldname):
+			missing.append(f"Prescription Scan Item.{fieldname}")
+
+	rx_meta = frappe.get_meta("Prescription") if frappe.db.exists("DocType", "Prescription") else None
+	for fieldname in EXPECTED_PRESCRIPTION_GATE_FIELDS:
+		if not rx_meta or not rx_meta.has_field(fieldname):
+			missing.append(f"Prescription.{fieldname}")
+
+	for inv_dt in ("Sales Invoice", "POS Invoice"):
+		if frappe.db.exists("DocType", inv_dt):
+			inv_meta = frappe.get_meta(inv_dt)
+			for fieldname in EXPECTED_INVOICE_CUSTOM_FIELDS:
+				if not inv_meta or not inv_meta.has_field(fieldname):
+					missing.append(f"{inv_dt}.{fieldname}")
 
 	if missing:
 		frappe.throw(

@@ -18,6 +18,8 @@ class PrescriptionScan(Document):
 		previous = self.get_doc_before_save()
 		self._validate_consent(previous)
 		self._validate_private_intake()
+		self._normalize_and_validate_items()
+		self._normalize_interaction_status()
 		self._validate_verification(previous)
 
 	def _validate_consent(self, previous):
@@ -45,6 +47,33 @@ class PrescriptionScan(Document):
 		self.source_file_owner = info.file_owner
 		if not self.retention_until:
 			self.retention_until = compute_retention_until()
+
+	def _normalize_and_validate_items(self):
+		for row in self.get("items") or []:
+			matched = (row.get("matched_item") or "").strip()
+			if matched:
+				row.resolution_status = "Matched"
+				if frappe.db.exists("Item", matched):
+					row.is_prescription_drug = cint(
+						frappe.db.get_value("Item", matched, "pharma_is_prescription_drug")
+					)
+			else:
+				row.is_prescription_drug = 0
+				status = (row.get("resolution_status") or "").strip()
+				if status == "Skipped":
+					if not (row.get("resolution_reason") or "").strip():
+						frappe.throw(
+							_(
+								"Dòng thuốc '{0}' được đánh dấu Bỏ qua (Skipped) bắt buộc phải có lý do rõ ràng."
+							).format(row.get("extracted_drug_name") or _("Unknown Drug")),
+							title=_("Thiếu lý do bỏ qua dòng thuốc"),
+						)
+				else:
+					row.resolution_status = "Unresolved"
+
+	def _normalize_interaction_status(self):
+		if not (self.get("interaction_check_status") or "").strip():
+			self.interaction_check_status = "Not Assessed"
 
 	def _validate_verification(self, previous):
 		old_verified = cint(previous.verified_by_pharmacist) if previous else 0

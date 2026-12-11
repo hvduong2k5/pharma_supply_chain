@@ -372,9 +372,12 @@ class TestPortalAPI(IntegrationTestCase):
 	def test_sales_manager_prescription_read_only_access(self):
 		# Pharmacist creates and verifies a prescription
 		frappe.set_user(PHARMACIST)
+		rx_file = create_test_file(owner=PHARMACIST)
 		created = create_prescription(
 			{
 				"patient_name": "TPA Manager Read Test",
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
 				"items": [{"item_code": ITEM, "prescribed_qty": 5, "uom": "Viên"}],
 			}
 		)
@@ -429,9 +432,12 @@ class TestPortalAPI(IntegrationTestCase):
 		create_batch_release(batch_no=batch_id, qty=20, inspection_notes="Release for cancel test")
 
 		frappe.set_user(PHARMACIST)
+		rx_file = create_test_file(owner=PHARMACIST)
 		rx = create_prescription(
 			{
 				"patient_name": "TPA Cancel Invoice Rx",
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
 				"items": [{"item_code": ITEM, "prescribed_qty": 5, "uom": "Viên"}],
 			}
 		)

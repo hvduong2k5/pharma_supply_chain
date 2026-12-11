@@ -1123,6 +1123,9 @@ def list_prescriptions(status: str = "", available_only: int = 0, limit: int = 2
 			"customer",
 			"prescriber_name",
 			"attachment",
+			"consent_given",
+			"source_scan",
+			"partial_dispense_reason",
 			"status",
 			"verified_by",
 			"verified_on",
@@ -1181,6 +1184,8 @@ def create_prescription(payload: str | dict):
 			"patient_name": (data.get("patient_name") or "").strip(),
 			"prescriber_name": (data.get("prescriber_name") or "").strip(),
 			"attachment": data.get("attachment") or None,
+			"consent_given": 1 if cint(data.get("consent_given")) else 0,
+			"partial_dispense_reason": (data.get("partial_dispense_reason") or "").strip() or None,
 			"customer": data.get("customer") or None,
 			"status": "Pending Verification",
 			"items": rx_rows,
@@ -1198,17 +1203,6 @@ def verify_prescription(name: str):
 	doc.check_permission("write")
 	if not doc.items:
 		frappe.throw(_("Đơn thuốc chưa có dòng thuốc nào."))
-	if doc.attachment and not frappe.db.exists("File", {"file_url": doc.attachment, "is_private": 1}):
-		frappe.throw(_("Tệp đơn thuốc phải là tệp riêng tư (private) và còn tồn tại."))
-	if (
-		cint(frappe.db.get_single_value("Pharmacy Settings", "enforce_verifier_segregation"))
-		and get_etc_items(doc.items)
-		and doc.owner == frappe.session.user
-	):
-		frappe.throw(
-			_("Người tạo đơn không được tự xác minh đơn thuốc kê đơn (ETC). Cần dược sĩ khác kiểm tra."),
-			frappe.PermissionError,
-		)
 	doc.status = "Verified"
 	doc.save()
 	return {
@@ -1236,6 +1230,8 @@ def list_prescription_scans(limit: int = 20, start: int = 0):
 			"source_file_mime",
 			"source_file_size",
 			"retention_until",
+			"interaction_check_status",
+			"partial_sale_reason",
 			"scan_status",
 			"ai_mode",
 			"verified_by_pharmacist",
@@ -1291,6 +1287,7 @@ def update_prescription_scan(
 	items: str | list | None = None,
 	consent_given: int | None = None,
 	consent_note: str | None = None,
+	partial_sale_reason: str | None = None,
 ):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
@@ -1306,6 +1303,8 @@ def update_prescription_scan(
 		doc.consent_given = 1 if cint(consent_given) else 0
 	if consent_note is not None:
 		doc.consent_note = (consent_note or "").strip()
+	if partial_sale_reason is not None:
+		doc.partial_sale_reason = (partial_sale_reason or "").strip()
 
 	parsed_items = _parse_json(items, None)
 	if isinstance(parsed_items, list):
@@ -1315,6 +1314,8 @@ def update_prescription_scan(
 					(r.matched_item or "").strip(),
 					flt(r.qty) or 1,
 					(r.uom or "").strip(),
+					(r.get("resolution_status") or ("Matched" if r.matched_item else "Unresolved")).strip(),
+					(r.get("resolution_reason") or "").strip(),
 				)
 				for r in doc.items
 			]
@@ -1324,7 +1325,22 @@ def update_prescription_scan(
 				uom = (r.get("uom") or "").strip()
 				if not uom and matched and frappe.db.exists("Item", matched):
 					uom = frappe.db.get_value("Item", matched, "stock_uom") or ""
-				incoming_sig.append((matched, flt(r.get("qty")) or 1, uom))
+				res_status = (
+					"Matched"
+					if matched
+					else (
+						"Skipped" if (r.get("resolution_status") or "").strip() == "Skipped" else "Unresolved"
+					)
+				)
+				incoming_sig.append(
+					(
+						matched,
+						flt(r.get("qty")) or 1,
+						uom,
+						res_status,
+						(r.get("resolution_reason") or "").strip(),
+					)
+				)
 			if incoming_sig != existing_sig:
 				frappe.throw(
 					_(
@@ -1367,6 +1383,11 @@ def update_prescription_scan(
 						)
 					if not cint(meta.has_batch_no) and sales_wh:
 						avail = float(_count_available_serials(matched, sales_wh))
+			res_status = (
+				"Matched"
+				if matched
+				else ("Skipped" if (r.get("resolution_status") or "").strip() == "Skipped" else "Unresolved")
+			)
 			doc.append(
 				"items",
 				{
@@ -1374,6 +1395,8 @@ def update_prescription_scan(
 					"dosage_instruction": r.get("dosage_instruction") or "",
 					"qty": qty,
 					"matched_item": matched,
+					"resolution_status": res_status,
+					"resolution_reason": (r.get("resolution_reason") or "").strip(),
 					"uom": uom,
 					"available_qty": avail,
 					"suggested_batch": fefo_batch,
@@ -1512,6 +1535,9 @@ def create_sales_invoice(payload: str | dict):
 		inv.set_warehouse = default_wh
 	if data.get("pharma_prescription"):
 		inv.pharma_prescription = data.get("pharma_prescription")
+	partial_reason = (data.get("pharma_partial_sale_reason") or data.get("partial_sale_reason") or "").strip()
+	if partial_reason:
+		inv.pharma_partial_sale_reason = partial_reason
 
 	for r in rows:
 		item_code = (r.get("item_code") or "").strip()
@@ -1832,6 +1858,7 @@ def pos_checkout(
 	mode_of_payment: str = "Cash",
 	prescription: str = "",
 	warehouse: str = "",
+	partial_sale_reason: str = "",
 ):
 	_require_authenticated()
 	frappe.has_permission("Sales Invoice", "create", throw=True)
@@ -1868,6 +1895,8 @@ def pos_checkout(
 	inv.set_warehouse = target_wh
 	if prescription:
 		inv.pharma_prescription = prescription
+	if (partial_sale_reason or "").strip():
+		inv.pharma_partial_sale_reason = partial_sale_reason.strip()
 
 	pos_profile = frappe.db.get_value("POS Profile", {"company": company, "disabled": 0}, "name")
 	if pos_profile:

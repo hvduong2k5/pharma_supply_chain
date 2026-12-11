@@ -21,8 +21,10 @@
   "ai_mode",
   "ai_scan_error",
   "raw_ocr_text",
+  "interaction_check_status",
   "ai_interaction_warning",
   "items",
+  "partial_sale_reason",
   "verified_by_pharmacist",
   "verified_by",
   "verified_on",
@@ -143,9 +145,18 @@
    "read_only": 1
   },
   {
+   "fieldname": "interaction_check_status",
+   "fieldtype": "Select",
+   "label": "Interaction Check Status",
+   "options": "Not Assessed\nAssessed",
+   "default": "Not Assessed",
+   "read_only": 1,
+   "description": "Trạng thái đánh giá tương tác thuốc tất định (Not Assessed cho đến khi bộ quy tắc tương tác lâm sàng #72 được kích hoạt)."
+  },
+  {
    "fieldname": "ai_interaction_warning",
    "fieldtype": "Text Editor",
-   "label": "AI Clinical & Interaction Warnings",
+   "label": "Clinical & Operational Notices",
    "read_only": 1
   },
   {
@@ -153,6 +164,12 @@
    "fieldtype": "Table",
    "label": "Scanned Items",
    "options": "Prescription Scan Item"
+  },
+  {
+   "fieldname": "partial_sale_reason",
+   "fieldtype": "Small Text",
+   "label": "Partial Sale / Omission Reason",
+   "description": "Lý do bán một phần hoặc bỏ qua dòng thuốc trên đơn (bắt buộc khi hóa đơn/đơn thuốc không bao gồm đủ toàn bộ dòng quét)."
   },
   {
    "fieldname": "verified_by_pharmacist",

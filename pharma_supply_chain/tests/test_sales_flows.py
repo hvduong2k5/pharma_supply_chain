@@ -58,24 +58,27 @@ CUST_PHARMACIST = "tca_pharmacist@example.com"
 CUST_MANAGER = "tca_manager@example.com"
 
 
-def _make_prescription(status):
-	doc = frappe.get_doc(
-		{
-			"doctype": "Prescription",
-			"naming_series": "RX-.YYYY-.#####",
-			"prescription_date": today(),
-			"patient_name": "TSG Test Patient",
-			"status": status,
-			"items": [
-				{
-					"item_code": ETC_ITEM,
-					"prescribed_qty": 10,
-					"uom": "Viên",
-					"instructions": "Uống 2 lần/ngày",
-				}
-			],
-		}
-	)
+def _make_prescription(status, *, with_evidence=True):
+	doc_dict = {
+		"doctype": "Prescription",
+		"naming_series": "RX-.YYYY-.#####",
+		"prescription_date": today(),
+		"patient_name": "TSG Test Patient",
+		"status": status,
+		"items": [
+			{
+				"item_code": ETC_ITEM,
+				"prescribed_qty": 10,
+				"uom": "Viên",
+				"instructions": "Uống 2 lần/ngày",
+			}
+		],
+	}
+	if with_evidence:
+		fdoc = create_test_file(owner=frappe.session.user or "Administrator")
+		doc_dict["attachment"] = fdoc.file_url
+		doc_dict["consent_given"] = 1
+	doc = frappe.get_doc(doc_dict)
 	doc.insert(ignore_permissions=True)
 	return doc
 
@@ -778,12 +781,15 @@ class TestSalesCustomerRequirements(IntegrationTestCase):
 		)
 
 		# ETC POS checkout with Verified prescription returns customer_name and prescription ID
+		rx_file = create_test_file(owner=SCR_PHARMACIST)
 		rx = frappe.get_doc(
 			{
 				"doctype": "Prescription",
 				"naming_series": "RX-.YYYY-.#####",
 				"prescription_date": today(),
 				"patient_name": new_cust["customer_name"],
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
 				"status": "Verified",
 				"items": [
 					{
@@ -1159,12 +1165,15 @@ class TestPrescriptionInvoiceSync(IntegrationTestCase):
 		super().tearDown()
 
 	def _make_rx(self, items, status="Verified"):
+		fdoc = create_test_file(owner=frappe.session.user or "Administrator")
 		rx = frappe.get_doc(
 			{
 				"doctype": "Prescription",
 				"naming_series": "RX-.YYYY-.#####",
 				"prescription_date": today(),
 				"patient_name": "SYNC Patient",
+				"attachment": fdoc.file_url,
+				"consent_given": 1,
 				"status": status,
 				"items": items,
 			}

@@ -15,8 +15,17 @@ from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe import _
 from frappe.utils import cint, flt, getdate, today
 
-from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
-from pharma_supply_chain.dispensing import QTY_TOLERANCE, _fmt_decimal, _stock_quantities_with_uom
+from pharma_supply_chain.api.selling_guard import (
+	assert_prescription_allowed,
+	assert_scan_ready_for_dispense,
+	validate_verified_prescription,
+)
+from pharma_supply_chain.dispensing import (
+	QTY_TOLERANCE,
+	_fmt_decimal,
+	_stock_quantities_with_uom,
+	add_audit_comment,
+)
 from pharma_supply_chain.intake import (
 	validate_and_read_private_prescription_file,
 	validate_consent,
@@ -489,12 +498,12 @@ def _call_gemini_vision(api_key, image_bytes, mime_type, settings=None):
 	"""
 	settings = settings or _get_gemini_settings()
 	prompt = (
-		"Bạn là trợ lý dược sĩ lâm sàng. Hãy đọc ảnh đơn thuốc đính kèm và trích xuất văn bản gốc "
-		"cùng danh sách thuốc thô (tên thuốc, số lượng, hướng dẫn dùng, cảnh báo tương tác).\n"
-		"Chỉ trả về JSON theo schema, KHÔNG tự khớp mã thuốc với danh mục — việc khớp mã do hệ thống thực hiện sau.\n"
+		"Bạn là trợ lý trích xuất đơn thuốc (OCR). Hãy đọc tệp đơn thuốc đính kèm và trích xuất văn bản gốc "
+		"cùng danh sách thuốc thô (tên thuốc, số lượng, hướng dẫn dùng).\n"
+		"KHÔNG đưa ra kết luận hay cảnh báo tương tác thuốc và KHÔNG tự khớp mã thuốc với danh mục — "
+		"việc khớp mã và kiểm tra tương tác lâm sàng do hệ thống và Dược sĩ thực hiện sau.\n"
 		"Trả về DUY NHẤT JSON hợp lệ theo schema:\n"
-		'{"raw_text": "...", "items": [{"extracted_drug_name": "...", "dosage_instruction": "...", '
-		'"qty": 10}], "interaction_warnings": ["..."]}'
+		'{"raw_text": "...", "items": [{"extracted_drug_name": "...", "dosage_instruction": "...", "qty": 10}]}'
 	)
 	payload = {
 		"contents": [
@@ -576,34 +585,43 @@ def _mock_scan_result():
 		"2. Ibuprofen 400mg — SL: 10 Viên — Uống 1 viên sau ăn khi đau.\n"
 		"3. Amoxicillin 500mg — SL: 20 Viên — Uống 1 viên x 2 lần/ngày sau ăn."
 	)
-	warnings = [
-		"Lưu ý phối hợp giảm đau/hạ sốt (Paracetamol + NSAID Ibuprofen): kiểm tra tổng liều Paracetamol trong ngày, uống Ibuprofen sau ăn và thận trọng ở bệnh nhân loét dạ dày hoặc suy thận.",
-		"Phát hiện thuốc kê đơn (ETC): Amoxicillin 500mg — bắt buộc kiểm tra đơn hợp lệ và xác nhận của Dược sĩ trước khi xuất bán.",
-	]
-	return {"raw_text": raw_text, "items": items, "interaction_warnings": warnings}
+	# AI-R1.3 (#54): Never fabricate AI/mock interaction warnings before deterministic rules (#72).
+	return {"raw_text": raw_text, "items": items, "interaction_warnings": []}
 
 
-def _format_warning_html(warnings, etc_items):
-	notes = list(warnings or [])
+def _format_warning_html(operational_notices, etc_items, interaction_status="Not Assessed"):
+	"""Render deterministic interaction status (Not Assessed) plus operational notices only (#54)."""
+	status_text = frappe.utils.escape_html(str(interaction_status or "Not Assessed"))
+	interaction_block = (
+		'<div style="padding:10px 12px;border-left:4px solid #64748b;background:#f8fafc;color:#334155;">'
+		f"<strong>Kiểm tra tương tác thuốc: Chưa được đánh giá ({status_text})</strong>"
+		'<div style="margin-top:4px;font-size:12px;">'
+		"Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt; hệ thống không dùng kết quả AI/mock "
+		"làm cảnh báo tương tác. Không có cảnh báo không đồng nghĩa với an toàn — Dược sĩ bắt buộc tự "
+		"rà soát lâm sàng trước khi xác minh."
+		"</div>"
+		"</div>"
+	)
+
+	notes = [str(w).strip() for w in (operational_notices or []) if str(w or "").strip()]
 	if etc_items:
 		etc_note = _(
-			"Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận trước khi lập hóa đơn."
+			"Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận và Đơn thuốc hợp lệ trước khi lập hóa đơn."
 		).format(", ".join(sorted(set(etc_items))))
 		if etc_note not in notes:
 			notes.append(etc_note)
+
 	if not notes:
-		return (
-			'<div style="padding:10px 12px;border-left:4px solid #16a34a;background:#f0fdf4;color:#166534;">'
-			"<strong>Đánh giá lâm sàng AI:</strong> Không ghi nhận cảnh báo tương tác nghiêm trọng."
-			"</div>"
-		)
+		return interaction_block
+
 	items_html = "".join(f"<li>{frappe.utils.escape_html(str(w))}</li>" for w in notes)
-	return (
-		'<div style="padding:10px 12px;border-left:4px solid #dc2626;background:#fef2f2;color:#991b1b;">'
-		"<strong>⚠️ Cảnh báo Tương tác & Kê đơn (AI):</strong>"
+	operational_block = (
+		'<div style="margin-top:8px;padding:10px 12px;border-left:4px solid #dc2626;background:#fef2f2;color:#991b1b;">'
+		"<strong>⚠️ Cảnh báo vận hành &amp; kê đơn:</strong>"
 		f"<ul style='margin:6px 0 0 18px;'>{items_html}</ul>"
 		"</div>"
 	)
+	return interaction_block + operational_block
 
 
 def _get_gemini_settings():
@@ -860,6 +878,8 @@ def _run_scan(docname: str):
 				"dosage_instruction": entry.get("dosage_instruction") or "",
 				"qty": entry_qty,
 				"matched_item": matched_code or None,
+				"resolution_status": "Matched" if matched_code else "Unresolved",
+				"resolution_reason": "",
 				"uom": uom,
 				"available_qty": avail_qty,
 				"reserved_qty": reserved_qty,
@@ -872,13 +892,21 @@ def _run_scan(docname: str):
 
 	doc.ai_mode = ai_mode
 	doc.raw_ocr_text = result.get("raw_text") or ""
-	warnings = list(result.get("interaction_warnings") or [])
+	# AI-R1.3 (#54): Suppress all model/mock interaction_warnings until deterministic rules (#72) exist.
+	doc.interaction_check_status = "Not Assessed"
+	operational_notices = []
 	if unmatched_names:
-		warnings.append(
-			_("Không khớp được mã thuốc — dược sĩ chọn tay: {0}").format(", ".join(unmatched_names))
+		operational_notices.append(
+			_("Không khớp được mã thuốc — dược sĩ chọn tay hoặc đánh dấu Bỏ qua kèm lý do: {0}").format(
+				", ".join(unmatched_names)
+			)
 		)
-	warnings.extend(short_serial_warnings)
-	doc.ai_interaction_warning = _format_warning_html(warnings, etc_items)
+	operational_notices.extend(short_serial_warnings)
+	doc.ai_interaction_warning = _format_warning_html(
+		operational_notices,
+		etc_items,
+		interaction_status=doc.interaction_check_status,
+	)
 	doc.scan_status = "Scanned"
 	doc.save()
 
@@ -887,17 +915,27 @@ def _run_scan(docname: str):
 		"ai_mode": doc.ai_mode,
 		"items_count": len(doc.items),
 		"scan_status": doc.scan_status,
+		"interaction_check_status": doc.interaction_check_status,
 	}
 
 
-def _create_prescription_record(scan_doc):
+def _format_skipped_rows_summary(skipped_rows) -> str:
+	parts = []
+	for row in skipped_rows or []:
+		name = (row.get("extracted_drug_name") or "").strip() or _("Unknown Drug")
+		reason = (row.get("resolution_reason") or "").strip()
+		parts.append(f"{name}: {reason}" if reason else name)
+	return "; ".join(parts)
+
+
+def _create_prescription_record(scan_doc, partial_sale_reason: str | None = None):
 	if scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription):
 		return scan_doc.prescription
 
+	matched_rows, skipped_rows = assert_scan_ready_for_dispense(scan_doc, require_verified=True)
+
 	rx_items = []
-	for row in scan_doc.items:
-		if not row.matched_item:
-			continue
+	for row in matched_rows:
 		uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
 		rx_items.append(
 			{
@@ -907,13 +945,18 @@ def _create_prescription_record(scan_doc):
 				"instructions": row.dosage_instruction or "",
 			}
 		)
-	if not rx_items:
-		frappe.throw(_("At least one matched Item is required to create a Prescription."))
 
-	attachment = None
-	if scan_doc.prescription_image and scan_doc.prescription_image.startswith("/private/files/"):
-		if frappe.db.exists("File", {"file_url": scan_doc.prescription_image, "is_private": 1}):
-			attachment = scan_doc.prescription_image
+	explicit_reason = (partial_sale_reason or "").strip() or (
+		scan_doc.get("partial_sale_reason") or ""
+	).strip()
+	skip_summary = _format_skipped_rows_summary(skipped_rows)
+	if skipped_rows:
+		if explicit_reason and skip_summary not in explicit_reason:
+			effective_partial_reason = f"{explicit_reason} | {skip_summary}"
+		else:
+			effective_partial_reason = explicit_reason or skip_summary
+	else:
+		effective_partial_reason = explicit_reason
 
 	can_verify = bool({"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()))
 	rx = frappe.get_doc(
@@ -921,8 +964,12 @@ def _create_prescription_record(scan_doc):
 			"doctype": "Prescription",
 			"naming_series": "RX-.YYYY.-.#####",
 			"patient_name": scan_doc.patient_name,
+			"customer": scan_doc.customer or None,
 			"prescription_date": today(),
-			"attachment": attachment,
+			"attachment": scan_doc.prescription_image,
+			"consent_given": 1,
+			"source_scan": scan_doc.name,
+			"partial_dispense_reason": effective_partial_reason or None,
 			"status": "Verified" if can_verify else "Pending Verification",
 			"items": rx_items,
 		}
@@ -930,12 +977,24 @@ def _create_prescription_record(scan_doc):
 	rx.flags.pharma_source_scan = scan_doc.name
 	rx.insert()
 	scan_doc.prescription = rx.name
+	if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
+		scan_doc.partial_sale_reason = effective_partial_reason
 	scan_doc.save()
+
+	if skipped_rows:
+		actor = frappe.session.user or "Administrator"
+		audit_msg = _(
+			"[Bán một phần / Bỏ qua dòng] Tạo đơn thuốc {0} từ phiên quét {1} (người thực hiện: {2}). "
+			"Dòng bỏ qua: {3}. Lý do: {4}"
+		).format(rx.name, scan_doc.name, actor, skip_summary, effective_partial_reason)
+		add_audit_comment("Prescription", rx.name, audit_msg)
+		add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
+
 	return rx.name
 
 
 @frappe.whitelist()
-def create_prescription_from_scan(docname: str):
+def create_prescription_from_scan(docname: str, partial_sale_reason: str = ""):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
 	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
@@ -945,12 +1004,12 @@ def create_prescription_from_scan(docname: str):
 		)
 	if not scan_doc.verified_by_pharmacist:
 		frappe.throw(_("Pharmacist must verify the scanned result before creating a Prescription."))
-	rx_name = _create_prescription_record(scan_doc)
+	rx_name = _create_prescription_record(scan_doc, partial_sale_reason=partial_sale_reason)
 	return {"prescription": rx_name}
 
 
-def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
-	"""Compare Prescription items against matched Prescription Scan items in stock UOM."""
+def _analyze_prescription_vs_scan(rx_items, scan_items) -> dict:
+	"""Compare Prescription items against matched Prescription Scan items in stock UOM (#54)."""
 	rx_totals, rx_uoms = _stock_quantities_with_uom(rx_items, "prescribed_qty")
 	normalized_scan = [
 		frappe._dict(
@@ -964,7 +1023,8 @@ def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
 		if r.get("matched_item")
 	]
 	scan_totals, scan_uoms = _stock_quantities_with_uom(normalized_scan, "qty")
-	diffs = []
+	all_diffs = []
+	omission_diffs = []
 	for item_code in sorted(set(rx_totals) | set(scan_totals)):
 		rx_qty = rx_totals.get(item_code, Decimal("0"))
 		scan_qty = scan_totals.get(item_code, Decimal("0"))
@@ -972,16 +1032,22 @@ def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
 			continue
 		uom = rx_uoms.get(item_code) or scan_uoms.get(item_code) or ""
 		unit = f" {uom}" if uom else ""
-		diffs.append(
-			_("{0} (đơn {1}{2} vs phiên quét {3}{2})").format(
-				item_code, _fmt_decimal(rx_qty), unit, _fmt_decimal(scan_qty)
-			)
+		label = _("{0} (đơn {1}{2} vs phiên quét {3}{2})").format(
+			item_code, _fmt_decimal(rx_qty), unit, _fmt_decimal(scan_qty)
 		)
-	return diffs
+		all_diffs.append(label)
+		if rx_qty + QTY_TOLERANCE < scan_qty:
+			omission_diffs.append(label)
+	return {"all_diffs": all_diffs, "omission_diffs": omission_diffs}
+
+
+def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
+	"""Compare Prescription items against matched Prescription Scan items in stock UOM."""
+	return _analyze_prescription_vs_scan(rx_items, scan_items)["all_diffs"]
 
 
 @frappe.whitelist()
-def create_sales_invoice_from_scan(docname: str):
+def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 	scan_doc = frappe.get_doc("Prescription Scan", docname)
 	scan_doc.check_permission("write")
 	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
@@ -1004,22 +1070,22 @@ def create_sales_invoice_from_scan(docname: str):
 	if not sales_warehouse:
 		frappe.throw(_("Configure Pharmacy Settings first."))
 
-	matched_rows = [row for row in scan_doc.items if row.matched_item]
+	# AI-R1.3 (#54): Unconditionally enforce private evidence, consent, verification,
+	# and zero unresolved rows on EVERY path (even when a Prescription already exists).
+	matched_rows, skipped_rows = assert_scan_ready_for_dispense(scan_doc, require_verified=True)
+	explicit_reason = (partial_sale_reason or "").strip() or (
+		scan_doc.get("partial_sale_reason") or ""
+	).strip()
+
 	has_rx = bool(scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription))
 	if not has_rx:
-		if not matched_rows:
-			frappe.throw(_("No matched items found in Prescription Scan."))
-
-		# AI-01 (fail closed): never invoice a scan that still has unmatched rows —
-		# the pharmacist must match or remove those rows first.
-		unmatched_rows = [row for row in scan_doc.items if not row.matched_item]
-		if unmatched_rows:
-			names = ", ".join(row.extracted_drug_name or _("Unknown Drug") for row in unmatched_rows)
-			frappe.throw(_("Còn dòng thuốc chưa khớp mã hệ thống, không thể tạo hóa đơn: {0}").format(names))
-
-		has_etc = any(row.is_prescription_drug for row in matched_rows)
+		has_etc = any(
+			cint(row.is_prescription_drug)
+			or cint(frappe.get_cached_value("Item", row.matched_item, "pharma_is_prescription_drug"))
+			for row in matched_rows
+		)
 		if has_etc:
-			_create_prescription_record(scan_doc)
+			_create_prescription_record(scan_doc, partial_sale_reason=explicit_reason)
 			has_rx = True
 
 	company = frappe.db.get_value("Warehouse", sales_warehouse, "company")
@@ -1050,17 +1116,43 @@ def create_sales_invoice_from_scan(docname: str):
 	inv.update_stock = 1
 	inv.set_warehouse = sales_warehouse
 
+	partial_audit_parts = []
+	effective_partial_reason = explicit_reason
+	if skipped_rows:
+		skip_summary = _format_skipped_rows_summary(skipped_rows)
+		partial_audit_parts.append(_("Bỏ qua dòng phiên quét: {0}").format(skip_summary))
+		if effective_partial_reason and skip_summary not in effective_partial_reason:
+			effective_partial_reason = f"{effective_partial_reason} | {skip_summary}"
+		elif not effective_partial_reason:
+			effective_partial_reason = skip_summary
+
+	rx = None
 	serial_by_item = {row.matched_item: row.serial_no for row in matched_rows if row.get("serial_no")}
 	if has_rx:
-		rx = frappe.get_doc("Prescription", scan_doc.prescription)
-		if rx.status == "Verified":
-			inv.pharma_prescription = scan_doc.prescription
-		diff = _diff_prescription_vs_scan(rx.items, matched_rows)
-		if diff:
+		rx = validate_verified_prescription(scan_doc.prescription)
+		inv.pharma_prescription = rx.name
+		comparison = _analyze_prescription_vs_scan(rx.items, matched_rows)
+		if comparison["omission_diffs"]:
+			rx_reason = effective_partial_reason or (rx.get("partial_dispense_reason") or "").strip()
+			if not rx_reason:
+				frappe.throw(
+					_(
+						"Đơn thuốc {0} lược bớt hoặc giảm số lượng so với phiên quét {1}: {2}. "
+						"Bắt buộc nhập Lý do bán một phần (partial_sale_reason) để tiếp tục."
+					).format(rx.name, scan_doc.name, "; ".join(comparison["omission_diffs"])),
+					title=_("Thiếu lý do bán một phần"),
+				)
+			effective_partial_reason = rx_reason
+			partial_audit_parts.append(
+				_("Đơn thuốc lược bớt/giảm so với phiên quét: {0}").format(
+					"; ".join(comparison["omission_diffs"])
+				)
+			)
+		elif comparison["all_diffs"]:
 			frappe.msgprint(
 				_(
 					"Đơn thuốc {0} và phiên quét đang khác nhau ở: {1}. Hóa đơn sẽ dùng số liệu của đơn thuốc."
-				).format(rx.name, "; ".join(diff)),
+				).format(rx.name, "; ".join(comparison["all_diffs"])),
 				indicator="orange",
 				alert=True,
 			)
@@ -1101,13 +1193,38 @@ def create_sales_invoice_from_scan(docname: str):
 			)
 			inv.append("items", item_entry)
 
-	assert_prescription_allowed(inv.items, scan_doc.prescription)
+	if effective_partial_reason:
+		inv.pharma_partial_sale_reason = effective_partial_reason
+
+	assert_prescription_allowed(inv.items, inv.get("pharma_prescription"), invoice_name=inv.name)
 	inv.insert()
 	if cint(frappe.db.get_single_value("Pharmacy Settings", "auto_submit_scan_invoice")):
 		inv.submit()
 	scan_doc.sales_invoice = inv.name
 	scan_doc.scan_status = "Invoiced" if inv.docstatus == 1 else "Invoice Draft"
+	if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
+		scan_doc.partial_sale_reason = effective_partial_reason
 	scan_doc.save()
+
+	if partial_audit_parts and effective_partial_reason:
+		actor = frappe.session.user or "Administrator"
+		audit_msg = _(
+			"[Bán một phần / Lược dòng] Tạo hóa đơn {0} từ phiên quét {1} (người lập: {2}). {3}. Lý do: {4}"
+		).format(
+			inv.name,
+			scan_doc.name,
+			actor,
+			"; ".join(partial_audit_parts),
+			effective_partial_reason,
+		)
+		add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
+		if rx:
+			if not (rx.get("partial_dispense_reason") or "").strip():
+				frappe.db.set_value(
+					"Prescription", rx.name, "partial_dispense_reason", effective_partial_reason
+				)
+			add_audit_comment("Prescription", rx.name, audit_msg)
+
 	return {
 		"sales_invoice": inv.name,
 		"prescription": scan_doc.prescription,

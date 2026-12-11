@@ -26,10 +26,14 @@ from frappe.utils import add_days, today
 
 from pharma_supply_chain.api import prescription_ai as pai
 from pharma_supply_chain.api.portal import (
+	create_prescription,
 	create_prescription_scan,
 	get_portal_bootstrap,
+	get_prescription_history,
+	pos_checkout,
 	update_prescription_items,
 	update_prescription_scan,
+	verify_prescription,
 )
 from pharma_supply_chain.api.prescription_ai import (
 	_call_gemini_vision,
@@ -56,8 +60,11 @@ from pharma_supply_chain.intake import (
 	validate_and_read_private_prescription_file,
 )
 from pharma_supply_chain.setup import (
+	EXPECTED_INVOICE_CUSTOM_FIELDS,
 	EXPECTED_PHARMACY_SETTINGS_FIELDS,
+	EXPECTED_PRESCRIPTION_GATE_FIELDS,
 	EXPECTED_SCAN_INTAKE_FIELDS,
+	EXPECTED_SCAN_ITEM_FIELDS,
 	ensure_erpnext_prerequisites,
 	install_custom_fields,
 	run_pre_deploy_check,
@@ -394,7 +401,8 @@ class TestMockScanResult(TestCase):
 		self.assertEqual(by_name["Ibuprofen 400mg"]["qty"], 10)
 		self.assertEqual(by_name["Amoxicillin 500mg (ETC)"]["qty"], 20)
 		self.assertTrue(result["raw_text"])
-		self.assertTrue(result["interaction_warnings"])
+		# AI-R1.3 (#54): Mock must never fabricate clinical interaction warnings.
+		self.assertEqual(result["interaction_warnings"], [])
 
 
 GOOD_JSON = json.dumps(
@@ -443,6 +451,7 @@ class TestCallGeminiVision(TestCase):
 		self.assertNotIn("Danh mục Item ERPNext", prompt)
 		self.assertNotIn("PARA-500", prompt)
 		self.assertNotIn("matched_item", prompt)
+		self.assertNotIn("interaction_warnings", prompt)
 		self.assertEqual(result["items"][0]["extracted_drug_name"], "Paracetamol 500mg")
 
 	def test_retries_on_429_then_success(self):
@@ -612,6 +621,12 @@ class TestPreDeployCheck(TestCase):
 					fields=self.SCAN_INTAKE_FIELDS,
 					scan_options="Pending\nProcessing\nScanned\nFailed\nInvoice Draft\nInvoiced\nCancelled",
 				)
+			if doctype == "Prescription Scan Item":
+				return FakeMeta(fields=EXPECTED_SCAN_ITEM_FIELDS)
+			if doctype == "Prescription":
+				return FakeMeta(fields=EXPECTED_PRESCRIPTION_GATE_FIELDS)
+			if doctype in ("Sales Invoice", "POS Invoice"):
+				return FakeMeta(fields=EXPECTED_INVOICE_CUSTOM_FIELDS)
 			if doctype == "Pharmacy Settings":
 				# Missing every field except the quarantine warehouse.
 				return FakeMeta(fields=("quarantine_warehouse",))
@@ -1112,13 +1127,20 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 		scan = self._make_verified_scan(qty=10)
 		create_prescription_from_scan(scan.name)
 
-		# Simulate stale/drifted qty on scan child row (12 vs Rx 10)
+		# Simulate stale/drifted qty on scan child row (12 vs Rx 10):
+		# AI-R1.3 (#54): Rx dispensing less than scanned qty requires an explicit partial-sale reason.
 		scan.reload()
 		frappe.db.set_value("Prescription Scan Item", scan.items[0].name, "qty", 12)
 
-		inv_res = create_sales_invoice_from_scan(scan.name)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice_from_scan(scan.name)
+
+		inv_res = create_sales_invoice_from_scan(
+			scan.name, partial_sale_reason="Khách chỉ lấy 10 viên theo đơn dược sĩ xác nhận"
+		)
 		inv = frappe.get_doc("Sales Invoice", inv_res["sales_invoice"])
 		self.assertEqual(inv.items[0].qty, 10)
+		self.assertEqual(inv.pharma_partial_sale_reason, "Khách chỉ lấy 10 viên theo đơn dược sĩ xác nhận")
 		inv.submit()
 		scan.reload()
 		self.assertEqual(scan.scan_status, "Invoiced")
@@ -1816,3 +1838,660 @@ class TestPrivatePrescriptionIntake(IntegrationTestCase):
 		frappe.set_user("intake_pharm@example.com")
 		res = scan_prescription(scan_a["name"])
 		self.assertEqual(res["scan_status"], "Scanned")
+
+
+GATE_ETC_ITEM = "PAI-GATE-AMOX"
+GATE_OTC_ITEM = "PAI-GATE-PARA"
+GATE_PHARMACIST = "gate_pharmacist@example.com"
+GATE_SALES_USER = "gate_sales_only@example.com"
+
+
+class TestETCAndUnresolvedRowGates(IntegrationTestCase):
+	"""AI-R1.3 (#54): Hard ETC gate, unresolved-row blocking, partial-sale audit, and Not Assessed interactions."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		if not frappe.db.exists("Company", COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": COMPANY,
+					"abbr": ABBR,
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+
+		for full_name, wh_name, restricted in (
+			(Q_WH, "Quarantine", 1),
+			(S_WH, "Sales", 0),
+			(R_WH, "Return", 1),
+		):
+			_ensure_warehouse_forced(full_name, wh_name, restricted)
+
+		if not frappe.db.exists("Customer", CUSTOMER):
+			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+			terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": CUSTOMER,
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		_ensure_item_forced(
+			GATE_ETC_ITEM,
+			item_name="PAI Gate Amoxicillin 500mg",
+			ingredient="amoxicillin",
+			is_etc=1,
+			has_batch_no=0,
+			has_serial_no=0,
+		)
+		_ensure_item_forced(
+			GATE_OTC_ITEM,
+			item_name="PAI Gate Paracetamol 500mg",
+			ingredient="paracetamol",
+			is_etc=0,
+			has_batch_no=0,
+			has_serial_no=0,
+		)
+
+		se = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": COMPANY,
+				"items": [
+					{
+						"item_code": GATE_ETC_ITEM,
+						"t_warehouse": S_WH,
+						"qty": 200,
+						"uom": "Viên",
+						"basic_rate": 2500,
+					},
+					{
+						"item_code": GATE_OTC_ITEM,
+						"t_warehouse": S_WH,
+						"qty": 200,
+						"uom": "Viên",
+						"basic_rate": 1000,
+					},
+				],
+			}
+		)
+		se.insert(ignore_permissions=True)
+		se.submit()
+
+		for email, first_name, roles in (
+			(GATE_PHARMACIST, "Gate Pharmacist", ["Sales User", "Pharma Pharmacist"]),
+			(GATE_SALES_USER, "Gate Sales User", ["Sales User"]),
+		):
+			if not frappe.db.exists("User", email):
+				u = frappe.new_doc("User")
+				u.email = email
+				u.first_name = first_name
+				u.user_type = "System User"
+				u.send_welcome_email = 0
+				u.insert(ignore_permissions=True)
+			else:
+				u = frappe.get_doc("User", email)
+			u.set("roles", [{"role": r} for r in roles])
+			u.save(ignore_permissions=True)
+
+		if not frappe.db.exists("POS Profile", "PAI Gate POS Profile"):
+			cash_acc = frappe.db.get_value(
+				"Account", {"company": COMPANY, "account_type": "Cash", "is_group": 0}, "name"
+			)
+			exp_acc = frappe.db.get_value(
+				"Account", {"company": COMPANY, "root_type": "Expense", "is_group": 0}, "name"
+			)
+			cc = frappe.db.get_value("Cost Center", {"company": COMPANY, "is_group": 0}, "name")
+			if cash_acc and frappe.db.exists("Mode of Payment", "Cash"):
+				mop = frappe.get_doc("Mode of Payment", "Cash")
+				if not any(a.company == COMPANY for a in mop.accounts):
+					mop.append("accounts", {"company": COMPANY, "default_account": cash_acc})
+					mop.save(ignore_permissions=True)
+			frappe.get_doc(
+				{
+					"doctype": "POS Profile",
+					"name": "PAI Gate POS Profile",
+					"__newname": "PAI Gate POS Profile",
+					"company": COMPANY,
+					"warehouse": S_WH,
+					"currency": "VND",
+					"selling_price_list": "Standard Selling",
+					"update_stock": 1,
+					"write_off_account": exp_acc,
+					"write_off_cost_center": cc,
+					"write_off_limit": 1000,
+					"payments": [{"mode_of_payment": "Cash", "default": 1}],
+					"applicable_for_users": [{"user": "Administrator", "default": 1}],
+				}
+			).insert(ignore_permissions=True)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		_force_pharmacy_settings()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		_force_pharmacy_settings()
+		super().tearDown()
+
+	def _make_rx(self, items, *, status="Verified", attachment=None, consent_given=1):
+		if attachment is None:
+			attachment = create_test_file(owner=frappe.session.user or "Administrator").file_url
+		return frappe.get_doc(
+			{
+				"doctype": "Prescription",
+				"naming_series": "RX-.YYYY-.#####",
+				"prescription_date": today(),
+				"patient_name": "PAI Gate Patient",
+				"customer": CUSTOMER,
+				"attachment": attachment,
+				"consent_given": consent_given,
+				"status": status,
+				"items": items,
+			}
+		).insert(ignore_permissions=True)
+
+	def _make_scan(self, items, *, verified=1):
+		fdoc = create_test_file(owner=frappe.session.user or "Administrator")
+		return frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "PAI Gate Scan Patient",
+				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
+				"scan_status": "Scanned",
+				"verified_by_pharmacist": verified,
+				"items": items,
+			}
+		).insert(ignore_permissions=True)
+
+	def _make_desk_sales_invoice(self, items, *, prescription=None, update_stock=1, partial_reason=None):
+		inv = frappe.get_doc(
+			{
+				"doctype": "Sales Invoice",
+				"company": COMPANY,
+				"customer": CUSTOMER,
+				"currency": "VND",
+				"conversion_rate": 1,
+				"selling_price_list": "Standard Selling",
+				"price_list_currency": "VND",
+				"plc_conversion_rate": 1,
+				"posting_date": today(),
+				"due_date": today(),
+				"update_stock": update_stock,
+				"set_warehouse": S_WH,
+				"pharma_prescription": prescription,
+				"pharma_partial_sale_reason": partial_reason,
+				"items": items,
+			}
+		)
+		return inv
+
+	def test_verified_prescription_blocks_missing_attachment_consent_or_segregation(self):
+		# Missing private attachment -> blocked on direct Verified creation
+		with self.assertRaises(frappe.ValidationError):
+			self._make_rx(
+				[{"item_code": GATE_ETC_ITEM, "prescribed_qty": 5, "uom": "Viên"}],
+				status="Verified",
+				attachment="",
+				consent_given=1,
+			)
+
+		# Missing consent -> blocked on direct Verified creation
+		with self.assertRaises(frappe.ValidationError):
+			self._make_rx(
+				[{"item_code": GATE_ETC_ITEM, "prescribed_qty": 5, "uom": "Viên"}],
+				status="Verified",
+				consent_given=0,
+			)
+
+		# Pending Verification without attachment/consent cannot transition to Verified via Portal or ORM
+		pending = self._make_rx(
+			[{"item_code": GATE_ETC_ITEM, "prescribed_qty": 5, "uom": "Viên"}],
+			status="Pending Verification",
+			attachment="",
+			consent_given=0,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			verify_prescription(pending.name)
+
+		# Sales User cannot verify Prescription even when attachment & consent are valid
+		valid_pending = self._make_rx(
+			[{"item_code": GATE_ETC_ITEM, "prescribed_qty": 5, "uom": "Viên"}],
+			status="Pending Verification",
+		)
+		frappe.set_user(GATE_SALES_USER)
+		rx_doc = frappe.get_doc("Prescription", valid_pending.name)
+		rx_doc.status = "Verified"
+		with self.assertRaises(frappe.PermissionError):
+			rx_doc.save(ignore_permissions=True)
+
+		# Desk/ORM verifier segregation blocks self-verification of ETC Prescription
+		frappe.set_user("Administrator")
+		_force_pharmacy_settings(enforce_verifier_segregation=1)
+		frappe.set_user(GATE_PHARMACIST)
+		rx_file = create_test_file(owner=GATE_PHARMACIST)
+		own_etc_rx = create_prescription(
+			{
+				"patient_name": "Desk Segregation Patient",
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
+				"items": [{"item_code": GATE_ETC_ITEM, "prescribed_qty": 4, "uom": "Viên"}],
+			}
+		)
+		own_doc = frappe.get_doc("Prescription", own_etc_rx["name"])
+		own_doc.status = "Verified"
+		with self.assertRaises(frappe.PermissionError):
+			own_doc.save()
+
+	def test_desk_sales_invoice_and_pos_invoice_enforce_etc_gate_everywhere(self):
+		# 1. Desk Sales Invoice (update_stock=1) with ETC item and NO prescription -> blocked
+		si_no_rx = self._make_desk_sales_invoice(
+			[{"item_code": GATE_ETC_ITEM, "qty": 2, "uom": "Viên", "rate": 3000, "warehouse": S_WH}],
+			prescription=None,
+			update_stock=1,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			si_no_rx.insert(ignore_permissions=True)
+
+		# 2. Desk Sales Invoice (update_stock=0) with ETC item and NO prescription -> STILL blocked!
+		si_no_stock = self._make_desk_sales_invoice(
+			[{"item_code": GATE_ETC_ITEM, "qty": 2, "uom": "Viên", "rate": 3000, "warehouse": S_WH}],
+			prescription=None,
+			update_stock=0,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			si_no_stock.insert(ignore_permissions=True)
+
+		# 3. Desk POS Invoice with ETC item and NO prescription -> blocked!
+		if frappe.db.exists("DocType", "POS Invoice"):
+			pos_inv = frappe.get_doc(
+				{
+					"doctype": "POS Invoice",
+					"company": COMPANY,
+					"customer": CUSTOMER,
+					"pos_profile": "PAI Gate POS Profile",
+					"currency": "VND",
+					"conversion_rate": 1,
+					"selling_price_list": "Standard Selling",
+					"price_list_currency": "VND",
+					"plc_conversion_rate": 1,
+					"posting_date": today(),
+					"due_date": today(),
+					"update_stock": 1,
+					"payments": [{"mode_of_payment": "Cash", "amount": 6000}],
+					"items": [
+						{
+							"item_code": GATE_ETC_ITEM,
+							"qty": 2,
+							"uom": "Viên",
+							"rate": 3000,
+							"warehouse": S_WH,
+						}
+					],
+				}
+			)
+			with self.assertRaises(frappe.ValidationError):
+				pos_inv.insert(ignore_permissions=True)
+
+		# 4. Tampered Verified Prescription (consent or attachment cleared in DB) -> blocked on invoice!
+		tampered_rx = self._make_rx([{"item_code": GATE_ETC_ITEM, "prescribed_qty": 2, "uom": "Viên"}])
+		frappe.db.set_value("Prescription", tampered_rx.name, "consent_given", 0)
+		si_bad_consent = self._make_desk_sales_invoice(
+			[{"item_code": GATE_ETC_ITEM, "qty": 2, "uom": "Viên", "rate": 3000, "warehouse": S_WH}],
+			prescription=tampered_rx.name,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			si_bad_consent.insert(ignore_permissions=True)
+
+		frappe.db.set_value("Prescription", tampered_rx.name, {"consent_given": 1, "attachment": ""})
+		si_bad_att = self._make_desk_sales_invoice(
+			[{"item_code": GATE_ETC_ITEM, "qty": 2, "uom": "Viên", "rate": 3000, "warehouse": S_WH}],
+			prescription=tampered_rx.name,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			si_bad_att.insert(ignore_permissions=True)
+
+		# 5. Valid Verified Prescription (private attachment + consent + pharmacist verification) -> passes!
+		valid_rx = self._make_rx([{"item_code": GATE_ETC_ITEM, "prescribed_qty": 2, "uom": "Viên"}])
+		si_ok = self._make_desk_sales_invoice(
+			[{"item_code": GATE_ETC_ITEM, "qty": 2, "uom": "Viên", "rate": 3000, "warehouse": S_WH}],
+			prescription=valid_rx.name,
+		)
+		si_ok.insert(ignore_permissions=True)
+		si_ok.submit()
+		valid_rx.reload()
+		self.assertEqual(valid_rx.status, "Dispensed")
+		self.assertEqual(valid_rx.sales_invoice, si_ok.name)
+
+	def test_create_prescription_from_scan_blocks_unresolved_row_and_never_skips_silently(self):
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 5,
+					"uom": "Viên",
+				},
+				{
+					"extracted_drug_name": "Unknown Foreign Drug XYZ",
+					"matched_item": None,
+					"qty": 2,
+				},
+			],
+			verified=1,
+		)
+		self.assertEqual(scan.items[1].resolution_status, "Unresolved")
+
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			create_prescription_from_scan(scan.name)
+		self.assertIn("Unknown Foreign Drug XYZ", str(ctx.exception))
+		scan.reload()
+		self.assertFalse(scan.prescription)
+
+		# Tampered scan without consent or attachment also cannot create Prescription
+		clean_scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 5,
+					"uom": "Viên",
+				}
+			],
+			verified=1,
+		)
+		frappe.db.set_value("Prescription Scan", clean_scan.name, "prescription_image", "")
+		with self.assertRaises(frappe.ValidationError):
+			create_prescription_from_scan(clean_scan.name)
+
+	def test_create_invoice_from_scan_blocks_unresolved_row_even_when_prescription_linked(self):
+		# Create a valid scan and a linked Verified Prescription
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+				}
+			],
+			verified=1,
+		)
+		rx_name = create_prescription_from_scan(scan.name)["prescription"]
+		self.assertTrue(rx_name)
+
+		# Simulate an unresolved row remaining on the linked scan (previously bypassed because has_rx=True!)
+		frappe.get_doc(
+			{
+				"doctype": "Prescription Scan Item",
+				"parent": scan.name,
+				"parenttype": "Prescription Scan",
+				"parentfield": "items",
+				"idx": 2,
+				"extracted_drug_name": "Unresolved Mystery Tablet",
+				"matched_item": None,
+				"resolution_status": "Unresolved",
+				"qty": 1,
+			}
+		).db_insert()
+
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			create_sales_invoice_from_scan(scan.name)
+		self.assertIn("Unresolved Mystery Tablet", str(ctx.exception))
+
+	def test_linked_prescription_omitting_scan_row_requires_partial_reason_and_audits(self):
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 6,
+					"uom": "Viên",
+				},
+				{
+					"extracted_drug_name": "Paracetamol 500mg",
+					"matched_item": GATE_OTC_ITEM,
+					"qty": 10,
+					"uom": "Viên",
+				},
+			],
+			verified=1,
+		)
+		rx_name = create_prescription_from_scan(scan.name)["prescription"]
+
+		# Edit Prescription to omit Paracetamol 500mg (keeps only Amoxicillin)
+		update_prescription_items(
+			rx_name,
+			[{"item_code": GATE_ETC_ITEM, "prescribed_qty": 6, "uom": "Viên", "instructions": "Sau ăn"}],
+		)
+
+		# Without partial_sale_reason -> BLOCKED!
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			create_sales_invoice_from_scan(scan.name)
+		self.assertIn(GATE_OTC_ITEM, str(ctx.exception))
+
+		# With explicit partial_sale_reason -> SUCCEEDS and writes audit comments on both docs!
+		reason = "Khách đã có sẵn Paracetamol tại nhà, chỉ mua Amoxicillin theo đơn"
+		res = create_sales_invoice_from_scan(scan.name, partial_sale_reason=reason)
+		inv = frappe.get_doc("Sales Invoice", res["sales_invoice"])
+		self.assertEqual(inv.pharma_partial_sale_reason, reason)
+		self.assertEqual(len(inv.items), 1)
+		self.assertEqual(inv.items[0].item_code, GATE_ETC_ITEM)
+
+		rx = frappe.get_doc("Prescription", rx_name)
+		self.assertEqual(rx.partial_dispense_reason, reason)
+		scan.reload()
+		self.assertEqual(scan.partial_sale_reason, reason)
+
+		rx_history = " ".join(str(h.get("to") or "") for h in get_prescription_history(rx_name))
+		self.assertIn(reason, rx_history)
+		scan_comments = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Prescription Scan", "reference_name": scan.name},
+			pluck="content",
+		)
+		self.assertTrue(any(reason in (c or "") for c in scan_comments))
+
+	def test_explicit_skipped_row_requires_reason_and_audits_partial_sale(self):
+		# Skipped without reason -> blocked on save
+		with self.assertRaises(frappe.ValidationError):
+			self._make_scan(
+				[
+					{
+						"extracted_drug_name": "Amoxicillin 500mg",
+						"matched_item": GATE_ETC_ITEM,
+						"qty": 4,
+						"uom": "Viên",
+					},
+					{
+						"extracted_drug_name": "Imported Vitamin Z",
+						"matched_item": None,
+						"resolution_status": "Skipped",
+						"resolution_reason": "   ",
+						"qty": 1,
+					},
+				],
+				verified=1,
+			)
+
+		# Skipped WITH explicit reason -> succeeds for both Rx and Invoice creation, with audit trail
+		skip_reason = "Thuốc không kinh doanh tại quầy, khách tự mua ngoài"
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+				},
+				{
+					"extracted_drug_name": "Imported Vitamin Z",
+					"matched_item": None,
+					"resolution_status": "Skipped",
+					"resolution_reason": skip_reason,
+					"qty": 1,
+				},
+			],
+			verified=1,
+		)
+		rx_name = create_prescription_from_scan(scan.name)["prescription"]
+		rx = frappe.get_doc("Prescription", rx_name)
+		self.assertEqual(len(rx.items), 1)
+		self.assertEqual(rx.items[0].item_code, GATE_ETC_ITEM)
+		self.assertEqual(rx.source_scan, scan.name)
+		self.assertEqual(rx.consent_given, 1)
+		self.assertEqual(rx.attachment, scan.prescription_image)
+		self.assertIn(skip_reason, rx.partial_dispense_reason or "")
+
+		inv_res = create_sales_invoice_from_scan(scan.name)
+		inv = frappe.get_doc("Sales Invoice", inv_res["sales_invoice"])
+		self.assertIn(skip_reason, inv.pharma_partial_sale_reason or "")
+		inv.submit()
+
+		rx_history = " ".join(str(h.get("to") or "") for h in get_prescription_history(rx_name))
+		self.assertIn(skip_reason, rx_history)
+		self.assertIn("[Bán một phần / Bỏ qua dòng]", rx_history)
+
+	def test_direct_partial_dispense_requires_reason_blocks_over_dispense_and_audits(self):
+		rx = self._make_rx(
+			[
+				{"item_code": GATE_ETC_ITEM, "prescribed_qty": 10, "uom": "Viên"},
+				{"item_code": GATE_OTC_ITEM, "prescribed_qty": 6, "uom": "Viên"},
+			]
+		)
+
+		# 1. Partial dispense without reason -> blocked
+		with self.assertRaises(frappe.ValidationError):
+			pos_checkout(
+				customer=CUSTOMER,
+				warehouse=S_WH,
+				prescription=rx.name,
+				items=[{"item_code": GATE_ETC_ITEM, "qty": 6, "uom": "Viên", "rate": 3000}],
+			)
+
+		# 2. Over-dispense (> prescribed qty) EVEN WITH reason -> STILL blocked!
+		with self.assertRaises(frappe.ValidationError):
+			pos_checkout(
+				customer=CUSTOMER,
+				warehouse=S_WH,
+				prescription=rx.name,
+				partial_sale_reason="Cố tình bán vượt đơn",
+				items=[
+					{"item_code": GATE_ETC_ITEM, "qty": 12, "uom": "Viên", "rate": 3000},
+					{"item_code": GATE_OTC_ITEM, "qty": 6, "uom": "Viên", "rate": 1500},
+				],
+			)
+
+		# 3. Partial dispense WITH explicit reason -> succeeds and logs [Bán một phần] audit comment!
+		partial_reason = "Bệnh nhân chỉ mua trước 6 viên kháng sinh dùng 3 ngày"
+		receipt = pos_checkout(
+			customer=CUSTOMER,
+			warehouse=S_WH,
+			prescription=rx.name,
+			partial_sale_reason=partial_reason,
+			items=[{"item_code": GATE_ETC_ITEM, "qty": 6, "uom": "Viên", "rate": 3000}],
+		)
+		self.assertTrue(receipt["name"])
+		rx.reload()
+		self.assertEqual(rx.status, "Dispensed")
+		self.assertEqual(rx.partial_dispense_reason, partial_reason)
+
+		history_texts = " ".join(str(h.get("to") or "") for h in get_prescription_history(rx.name))
+		self.assertIn("[Bán một phần]", history_texts)
+		self.assertIn(partial_reason, history_texts)
+
+	def test_interaction_warnings_suppressed_and_deterministic_not_assessed(self):
+		# 1. Live Gemini returning fabricated positive interaction_warnings -> suppressed!
+		fdoc1 = create_test_file()
+		scan1 = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "Interaction Suppress Live",
+				"customer": CUSTOMER,
+				"prescription_image": fdoc1.file_url,
+				"consent_given": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		fabricated_live_result = {
+			"raw_text": "1. PAI Gate Paracetamol 500mg x 4",
+			"items": [
+				{
+					"extracted_drug_name": "PAI Gate Paracetamol 500mg",
+					"dosage_instruction": "Uống khi sốt",
+					"qty": 4,
+				}
+			],
+			"interaction_warnings": ["CRITICAL FAKE INTERACTION: deadly combination hallucinated by LLM"],
+		}
+		with (
+			patch.dict(pai.os.environ, {"GEMINI_API_KEY": "test-key"}),
+			patch.object(pai, "_call_gemini_vision", return_value=fabricated_live_result),
+			patch.object(
+				pai,
+				"_match_unique",
+				return_value=_row(GATE_OTC_ITEM, "PAI Gate Paracetamol 500mg", "paracetamol", is_etc=0),
+			),
+		):
+			res1 = _run_scan(scan1.name)
+
+		self.assertEqual(res1["interaction_check_status"], "Not Assessed")
+		scan1.reload()
+		self.assertEqual(scan1.interaction_check_status, "Not Assessed")
+		self.assertIn("Not Assessed", scan1.ai_interaction_warning)
+		self.assertNotIn("CRITICAL FAKE INTERACTION", scan1.ai_interaction_warning)
+		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan1.ai_interaction_warning)
+
+		# 2. Live Gemini returning empty interaction_warnings -> still Not Assessed, NEVER claims safety!
+		fdoc2 = create_test_file()
+		scan2 = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "Interaction Empty Live",
+				"customer": CUSTOMER,
+				"prescription_image": fdoc2.file_url,
+				"consent_given": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		empty_live_result = {
+			"raw_text": "1. PAI Gate Paracetamol 500mg x 2",
+			"items": [{"extracted_drug_name": "PAI Gate Paracetamol 500mg", "qty": 2}],
+			"interaction_warnings": [],
+		}
+		with (
+			patch.dict(pai.os.environ, {"GEMINI_API_KEY": "test-key"}),
+			patch.object(pai, "_call_gemini_vision", return_value=empty_live_result),
+			patch.object(
+				pai,
+				"_match_unique",
+				return_value=_row(GATE_OTC_ITEM, "PAI Gate Paracetamol 500mg", "paracetamol", is_etc=0),
+			),
+		):
+			_run_scan(scan2.name)
+
+		scan2.reload()
+		self.assertEqual(scan2.interaction_check_status, "Not Assessed")
+		self.assertIn("Not Assessed", scan2.ai_interaction_warning)
+		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan2.ai_interaction_warning)
+
+		# Deterministic verification and invoice flow still works cleanly
+		scan1.verified_by_pharmacist = 1
+		scan1.save()
+		inv_res = create_sales_invoice_from_scan(scan1.name)
+		self.assertTrue(inv_res["sales_invoice"])

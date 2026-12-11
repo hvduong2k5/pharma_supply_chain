@@ -55,11 +55,16 @@ def run():
 		inspection_notes="Demo package, batch label and expiry inspected.",
 	).insert()
 	release.submit()
+	from pharma_supply_chain.tests.intake_helpers import create_test_file
+
+	rx_file = create_test_file(filename="demo_rx_flow.png", is_private=1)
 	rx = frappe.get_doc(
 		doctype="Prescription",
 		naming_series="RX-.YYYY.-.#####",
 		patient_name="Demo Patient B",
 		prescription_date=today(),
+		attachment=rx_file.file_url,
+		consent_given=1,
 		status="Pending Verification",
 		items=[dict(item_code=item, uom="Nos", prescribed_qty=3)],
 	).insert()
@@ -71,6 +76,7 @@ def run():
 		customer="Demo Pharmacy Customer",
 		due_date=today(),
 		update_stock=1,
+		pharma_prescription=rx.name,
 		items=[
 			dict(
 				item_code=item,
@@ -83,8 +89,6 @@ def run():
 		],
 	).insert()
 	sale.submit()
-	rx.sales_invoice, rx.status = sale.name, "Dispensed"
-	rx.save()
 	credit = make_return_doc("Sales Invoice", sale.name)
 	credit.update_stock = 1
 	credit.items[0].update(

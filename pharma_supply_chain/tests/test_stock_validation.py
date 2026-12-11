@@ -5,6 +5,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, today
 
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.tests.intake_helpers import create_test_file
 
 COMPANY = "Test Pharma Validation Co"
 ABBR = "TPV"
@@ -460,12 +461,15 @@ class TestStockValidation(IntegrationTestCase):
 		self._receive_stock(Q_WH, batch_id, 10)
 		self._release_batch(batch_id, 10)
 
+		rx_file = create_test_file()
 		rx = frappe.get_doc(
 			{
 				"doctype": "Prescription",
 				"naming_series": "RX-.YYYY.-.#####",
 				"patient_name": "Test Patient RX",
 				"prescription_date": today(),
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
 				"status": "Pending Verification",
 				"items": [{"item_code": ITEM, "prescribed_qty": 2, "uom": "Viên"}],
 			}

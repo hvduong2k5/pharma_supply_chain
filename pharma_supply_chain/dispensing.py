@@ -4,6 +4,8 @@ from decimal import Decimal
 import frappe
 from frappe import _
 
+from pharma_supply_chain.api.selling_guard import validate_verified_prescription
+
 QTY_TOLERANCE = Decimal("0.000001")
 
 
@@ -60,57 +62,114 @@ def quantities(rows, field):
 	return totals
 
 
-def match_invoice(rx, invoice):
-	if invoice.is_return or not invoice.update_stock:
+def add_audit_comment(doctype: str, docname: str | None, message: str):
+	"""Write an audit comment on a Prescription or Prescription Scan record."""
+	if not doctype or not docname or not frappe.db.exists(doctype, docname):
+		return
+	frappe.get_doc(
+		{
+			"doctype": "Comment",
+			"comment_type": "Comment",
+			"reference_doctype": doctype,
+			"reference_name": docname,
+			"comment_email": frappe.session.user or "Administrator",
+			"content": message,
+		}
+	).insert(ignore_permissions=True)
+
+
+def _add_prescription_audit_comment(prescription_name: str, message: str):
+	add_audit_comment("Prescription", prescription_name, message)
+
+
+def match_invoice(rx, invoice) -> dict:
+	"""Compare invoice items against Prescription items in stock UOM (#54).
+
+	- Over-dispensing (inv_qty > rx_qty) and unprescribed items are ALWAYS blocked.
+	- Partial dispensing or omitting prescribed rows (inv_qty < rx_qty) is blocked unless
+	  an explicit non-empty partial-sale reason is recorded on ``invoice.pharma_partial_sale_reason``
+	  or ``rx.partial_dispense_reason`` and at least one prescribed item is dispensed.
+
+	Returns ``{"is_partial": bool, "reason": str, "diffs": list[str]}``.
+	"""
+	if invoice.is_return or (invoice.doctype == "Sales Invoice" and not invoice.update_stock):
 		frappe.throw(_("Select a stock-updating sale."))
 
 	rx_totals, rx_uoms = _stock_quantities_with_uom(rx.items, "prescribed_qty")
 	inv_totals, inv_uoms = _stock_quantities_with_uom(invoice.items, "qty")
 
-	mismatches = []
+	hard_mismatches = []
+	partial_diffs = []
+	dispensed_total = Decimal("0")
+
 	for item_code in sorted(set(rx_totals) | set(inv_totals)):
 		rx_qty = rx_totals.get(item_code, Decimal("0"))
 		inv_qty = inv_totals.get(item_code, Decimal("0"))
+		if item_code in rx_totals:
+			dispensed_total += inv_qty
+
 		if abs(rx_qty - inv_qty) <= QTY_TOLERANCE:
 			continue
+
 		uom = rx_uoms.get(item_code) or inv_uoms.get(item_code) or ""
 		unit = f" {uom}" if uom else ""
-		if item_code not in inv_totals:
-			mismatches.append(
-				_("{0}: đơn kê {1}{2}, hóa đơn thiếu (0{2})").format(item_code, _fmt_decimal(rx_qty), unit)
-			)
-		elif item_code not in rx_totals:
-			mismatches.append(
+
+		if item_code not in rx_totals:
+			hard_mismatches.append(
 				_("{0}: không có trong đơn (0{2}), hóa đơn bán {1}{2}").format(
 					item_code, _fmt_decimal(inv_qty), unit
 				)
 			)
+		elif inv_qty > rx_qty + QTY_TOLERANCE:
+			hard_mismatches.append(
+				_("{0}: đơn kê {1}{2}, hóa đơn bán vượt đơn {3}{2}").format(
+					item_code, _fmt_decimal(rx_qty), unit, _fmt_decimal(inv_qty)
+				)
+			)
+		elif item_code not in inv_totals:
+			partial_diffs.append(
+				_("{0}: đơn kê {1}{2}, hóa đơn thiếu (0{2})").format(item_code, _fmt_decimal(rx_qty), unit)
+			)
 		else:
-			mismatches.append(
+			partial_diffs.append(
 				_("{0}: đơn kê {1}{2}, hóa đơn bán {3}{2}").format(
 					item_code, _fmt_decimal(rx_qty), unit, _fmt_decimal(inv_qty)
 				)
 			)
 
-	if mismatches:
+	if hard_mismatches:
 		frappe.throw(
-			_("Hóa đơn không khớp với đơn thuốc {0}: {1}").format(rx.name, "; ".join(mismatches)),
+			_("Hóa đơn không khớp với đơn thuốc {0}: {1}").format(rx.name, "; ".join(hard_mismatches)),
 			title=_("Lệch số lượng đơn thuốc"),
 		)
+
+	if dispensed_total <= QTY_TOLERANCE:
+		frappe.throw(
+			_("Hóa đơn phải có ít nhất một mặt hàng thuộc đơn thuốc {0}.").format(rx.name),
+			title=_("Lệch số lượng đơn thuốc"),
+		)
+
+	if partial_diffs:
+		reason = (invoice.get("pharma_partial_sale_reason") or "").strip() or (
+			rx.get("partial_dispense_reason") or ""
+		).strip()
+		if not reason:
+			frappe.throw(
+				_(
+					"Hóa đơn không khớp với đơn thuốc {0}: {1}. "
+					"Nếu bán một phần hoặc lược bớt thuốc, bắt buộc ghi Lý do bán một phần."
+				).format(rx.name, "; ".join(partial_diffs)),
+				title=_("Lệch số lượng đơn thuốc"),
+			)
+		return {"is_partial": True, "reason": reason, "diffs": partial_diffs}
+
+	return {"is_partial": False, "reason": "", "diffs": []}
 
 
 def validate_prescription_invoice(doc, method=None):
 	if not doc.get("pharma_prescription") or doc.get("is_return"):
 		return
-	rx = frappe.get_doc("Prescription", doc.pharma_prescription)
-	if rx.status != "Verified" or (rx.sales_invoice and rx.sales_invoice != doc.name):
-		frappe.throw(
-			_(
-				"Đơn thuốc {0} không hợp lệ để xuất bán (trạng thái: {1}). "
-				"Chỉ chấp nhận đơn ở trạng thái Verified chưa sử dụng."
-			).format(rx.name, rx.status),
-			title=_("Đơn thuốc không hợp lệ"),
-		)
+	rx = validate_verified_prescription(doc.pharma_prescription, invoice_name=doc.name)
 	match_invoice(rx, doc)
 
 
@@ -121,21 +180,6 @@ def _sync_prescription_scan_status(invoice_name: str, target_status: str, clear_
 		if clear_invoice:
 			updates["sales_invoice"] = None
 		frappe.db.set_value("Prescription Scan", scan_name, updates)
-
-
-def _add_prescription_audit_comment(prescription_name: str, message: str):
-	if not prescription_name or not frappe.db.exists("Prescription", prescription_name):
-		return
-	frappe.get_doc(
-		{
-			"doctype": "Comment",
-			"comment_type": "Comment",
-			"reference_doctype": "Prescription",
-			"reference_name": prescription_name,
-			"comment_email": frappe.session.user or "Administrator",
-			"content": message,
-		}
-	).insert(ignore_permissions=True)
 
 
 def _resolve_prescription_for_return(doc) -> str | None:
@@ -186,11 +230,30 @@ def dispense(doc, method=None):
 		return
 	if doc.get("pharma_prescription"):
 		rx = frappe.get_doc("Prescription", doc.pharma_prescription, for_update=True)
-		if rx.status != "Verified" or rx.sales_invoice:
-			frappe.throw(_("Select an available verified prescription."))
-		match_invoice(rx, doc)
+		validate_verified_prescription(rx, invoice_name=doc.name)
+		partial_info = match_invoice(rx, doc)
 		rx.status, rx.sales_invoice = "Dispensed", doc.name
+		if partial_info["is_partial"] and not (rx.get("partial_dispense_reason") or "").strip():
+			rx.partial_dispense_reason = partial_info["reason"]
 		rx.save(ignore_permissions=True)
+
+		if partial_info["is_partial"]:
+			actor = frappe.session.user or "Administrator"
+			audit_msg = _(
+				"[Bán một phần] Hóa đơn {0} (người lập: {1}) cấp phát một phần theo đơn {2}: {3}. Lý do: {4}"
+			).format(
+				doc.name,
+				actor,
+				rx.name,
+				"; ".join(partial_info["diffs"]),
+				partial_info["reason"],
+			)
+			_add_prescription_audit_comment(rx.name, audit_msg)
+			linked_scan = rx.get("source_scan") or frappe.db.get_value(
+				"Prescription Scan", {"prescription": rx.name}, "name"
+			)
+			if linked_scan:
+				add_audit_comment("Prescription Scan", linked_scan, audit_msg)
 
 	_sync_prescription_scan_status(doc.name, "Invoiced")
 
