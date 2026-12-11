@@ -68,6 +68,13 @@
    "fieldtype": "Check",
    "default": "0",
    "description": "Tự động Submit hóa đơn bán ngay khi tạo từ Phiên quét AI (mặc định tắt — tạo Hóa đơn nháp để Dược sĩ kiểm tra)."
+  },
+  {
+   "fieldname": "enable_ai_scan",
+   "label": "Enable AI Prescription Scan",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Công tắc dừng khẩn cấp tính năng quét đơn AI (AI-R7.3). Tắt (0) sẽ chặn mọi lần quét mới; luồng nhập tay của dược sĩ không bị ảnh hưởng."
   }
  ],
  "field_order": [
@@ -77,7 +84,8 @@
   "expiry_alert_days",
   "enforce_verifier_segregation",
   "allow_pharmacist_sales_return",
-  "auto_submit_scan_invoice"
+  "auto_submit_scan_invoice",
+  "enable_ai_scan"
  ],
  "track_changes": 1,
  "issingle": 1

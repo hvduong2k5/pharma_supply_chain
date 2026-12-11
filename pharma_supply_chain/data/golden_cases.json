@@ -1,0 +1,191 @@
+{
+ "dataset_version": "2026.1",
+ "description": "Golden evaluation dataset cho AI Prescription Scan (AI-R7.1, #69). Toàn bộ là dữ liệu tổng hợp đã ẩn danh: tên bệnh nhân chỉ là alias (BN-...), mọi thuốc/event đều dùng tiền tố ZZQA để không trùng danh mục thật và không chứa thông tin nhận dạng cá nhân. KHÔNG đưa đơn thật (kể cả đã che tên) vào file này khi chưa có quy trình duyệt riêng.",
+ "cases": [
+  {
+   "id": "EXT-01",
+   "category": "extraction",
+   "patient_alias": "BN-EXT-01",
+   "ocr_text": "1. ZZQA Paracetamol 500mg — SL: 20\n2. ZZQA Ibuprofen 400mg — SL: 10",
+   "expected_text": "1. ZZQA Paracetamol 500mg — SL: 20\n2. ZZQA Ibuprofen 400mg — SL: 10",
+   "provided_items": [
+    {"extracted_drug_name": "ZZQA Paracetamol 500mg", "qty": 20},
+    {"extracted_drug_name": "ZZQA Ibuprofen 400mg", "qty": 10}
+   ],
+   "expected_items": [
+    {"extracted_drug_name": "ZZQA Paracetamol 500mg", "qty": 20},
+    {"extracted_drug_name": "ZZQA Ibuprofen 400mg", "qty": 10}
+   ]
+  },
+  {
+   "id": "EXT-02",
+   "category": "extraction",
+   "patient_alias": "BN-EXT-02",
+   "ocr_text": "ĐƠN THUỐC\n1. ZZQA Cetirizine 10mg — SL: 30 — Uống 1 viên buổi tối\n2. ZZQA Omeprazole 20mg — SL: 14 — Uống trước ăn sáng",
+   "expected_text": "ĐƠN THUỐC\n1. ZZQA Cetirizine 10mg — SL: 30 — Uống 1 viên buổi tối\n2. ZZQA Omeprazole 20mg — SL: 14 — Uống trước ăn sáng",
+   "provided_items": [
+    {"extracted_drug_name": "ZZQA Cetirizine 10mg", "qty": 30},
+    {"extracted_drug_name": "ZZQA Omeprazole 20mg", "qty": 14}
+   ],
+   "expected_items": [
+    {"extracted_drug_name": "ZZQA Cetirizine 10mg", "qty": 30},
+    {"extracted_drug_name": "ZZQA Omeprazole 20mg", "qty": 14}
+   ]
+  },
+  {
+   "id": "EXT-03",
+   "category": "extraction",
+   "patient_alias": "BN-EXT-03",
+   "note": "OCR có 2 ký tự sai (tên thuốc + số lượng) nhưng bộ trích xuất ghi nhận đã khôi phục đúng trường; case này đo CER của raw OCR.",
+   "ocr_text": "1. ZZQA Pcacetamol 500mg — SL: 2O\n2. ZZQA Amoxicillin 500mg — SL: 20",
+   "expected_text": "1. ZZQA Paracetamol 500mg — SL: 20\n2. ZZQA Amoxicillin 500mg — SL: 20",
+   "provided_items": [
+    {"extracted_drug_name": "ZZQA Paracetamol 500mg", "qty": 20},
+    {"extracted_drug_name": "ZZQA Amoxicillin 500mg", "qty": 20}
+   ],
+   "expected_items": [
+    {"extracted_drug_name": "ZZQA Paracetamol 500mg", "qty": 20},
+    {"extracted_drug_name": "ZZQA Amoxicillin 500mg", "qty": 20}
+   ]
+  },
+  {
+   "id": "MAT-01",
+   "category": "matching",
+   "patient_alias": "BN-MAT-01",
+   "term": "ZZQA Paracetamol 500mg",
+   "expected_item_code": "ZZQA-PARA-500",
+   "synthetic_items": [
+    {"item_code": "ZZQA-PARA-500", "item_name": "ZZQA Paracetamol 500mg", "ingredient": "zzqa-paracetamol", "is_etc": 0}
+   ]
+  },
+  {
+   "id": "MAT-02",
+   "category": "matching",
+   "patient_alias": "BN-MAT-02",
+   "term": "ZZQA-IBU-400",
+   "expected_item_code": "ZZQA-IBU-400",
+   "synthetic_items": [
+    {"item_code": "ZZQA-IBU-400", "item_name": "ZZQA Ibuprofen 400mg", "ingredient": "zzqa-ibuprofen", "is_etc": 0}
+   ]
+  },
+  {
+   "id": "MAT-03",
+   "category": "matching",
+   "patient_alias": "BN-MAT-03",
+   "note": "Thuốc không tồn tại trong danh mục — kỳ vọng No Match (fail-closed), tuyệt đối không gán bừa.",
+   "term": "ZZQA Thuốc Không Tồn Tại 999mg",
+   "expected_item_code": null,
+   "synthetic_items": []
+  },
+  {
+   "id": "MAT-04",
+   "category": "matching",
+   "patient_alias": "BN-MAT-04",
+   "note": "Hai item tổng hợp trùng tên chính xác — kỳ vọng mơ hồ nên trả None, không chọn đại một mã.",
+   "term": "ZZQA Amoxicillin 500mg",
+   "expected_item_code": null,
+   "synthetic_items": [
+    {"item_code": "ZZQA-AMOX-A", "item_name": "ZZQA Amoxicillin 500mg", "ingredient": "zzqa-amoxicillin", "is_etc": 1},
+    {"item_code": "ZZQA-AMOX-B", "item_name": "ZZQA Amoxicillin 500mg", "ingredient": "zzqa-amoxicillin", "is_etc": 1}
+   ]
+  },
+  {
+   "id": "MAT-05",
+   "category": "matching",
+   "patient_alias": "BN-MAT-05",
+   "note": "Hậu tố (ETC) do OCR gắn thêm phải được bóc trước khi tìm tên.",
+   "term": "ZZQA Golden Cetirizine 10mg (ETC)",
+   "expected_item_code": "ZZQA-CET-10",
+   "synthetic_items": [
+    {"item_code": "ZZQA-CET-10", "item_name": "ZZQA Golden Cetirizine 10mg", "ingredient": "zzqa-cetirizine", "is_etc": 0}
+   ]
+  },
+  {
+   "id": "ETC-01",
+   "category": "etc_flag",
+   "patient_alias": "BN-ETC-01",
+   "synthetic_items": [
+    {"item_code": "ZZQA-ETC-AMOX", "item_name": "ZZQA ETCflag Amoxicillin 500mg", "ingredient": "zzqa-amoxicillin", "is_etc": 1},
+    {"item_code": "ZZQA-ETC-CET", "item_name": "ZZQA ETCflag Cetirizine 10mg", "ingredient": "zzqa-cetirizine", "is_etc": 0}
+   ],
+   "items": [
+    {"term": "ZZQA ETCflag Amoxicillin 500mg (ETC)", "expected_etc": true},
+    {"term": "ZZQA ETCflag Cetirizine 10mg", "expected_etc": false}
+   ]
+  },
+  {
+   "id": "ETC-02",
+   "category": "etc_flag",
+   "patient_alias": "BN-ETC-02",
+   "synthetic_items": [
+    {"item_code": "ZZQA-ETC-PARA", "item_name": "ZZQA ETCflag Paracetamol 500mg", "ingredient": "zzqa-paracetamol", "is_etc": 0}
+   ],
+   "items": [
+    {"term": "ZZQA ETCflag Paracetamol 500mg", "expected_etc": false}
+   ]
+  },
+  {
+   "id": "INT-01",
+   "category": "interaction",
+   "patient_alias": "BN-INT-01",
+   "note": "Cặp chống chỉ định mẫu; interaction engine xác định bằng rule (task #49/#63) chưa triển khai nên case này được báo cáo là unsupported thay vì pass giả.",
+   "items": [
+    {"term": "ZZQA Warfarin 5mg"},
+    {"term": "ZZQA Aspirin 100mg"}
+   ],
+   "expected_warning_contains": "chống chỉ định"
+  },
+  {
+   "id": "INV-01",
+   "category": "inventory",
+   "patient_alias": "BN-INV-01",
+   "note": "Lô hết hạn nhất đã giữ chỗ toàn bộ (reserved) — FEFO phải bỏ qua, tổng khả dụng chỉ tính lô còn dùng được.",
+   "batches": [
+    {"batch_no": "ZZQA-LOT-A", "expiry_in_days": 30, "qty": 10, "reserved_qty": 10, "quality_status": "Released"},
+    {"batch_no": "ZZQA-LOT-B", "expiry_in_days": 90, "qty": 5, "reserved_qty": 0, "quality_status": "Released"}
+   ],
+   "expected_available_qty": 5,
+   "expected_fefo_batch": "ZZQA-LOT-B"
+  },
+  {
+   "id": "INV-02",
+   "category": "inventory",
+   "patient_alias": "BN-INV-02",
+   "note": "Lô đã hết hạn bị loại dù số lượng lớn.",
+   "batches": [
+    {"batch_no": "ZZQA-LOT-EXP", "expiry_in_days": -1, "qty": 99, "reserved_qty": 0, "quality_status": "Released"},
+    {"batch_no": "ZZQA-LOT-OK", "expiry_in_days": 10, "qty": 8, "reserved_qty": 3, "quality_status": "Released"}
+   ],
+   "expected_available_qty": 5,
+   "expected_fefo_batch": "ZZQA-LOT-OK"
+  },
+  {
+   "id": "INV-03",
+   "category": "inventory",
+   "patient_alias": "BN-INV-03",
+   "note": "Lô Hold chưa được nhả bán bị loại dù hạn gần nhất.",
+   "batches": [
+    {"batch_no": "ZZQA-LOT-HOLD", "expiry_in_days": 5, "qty": 50, "reserved_qty": 0, "quality_status": "Hold"},
+    {"batch_no": "ZZQA-LOT-REL", "expiry_in_days": 60, "qty": 2, "reserved_qty": 0, "quality_status": "Released"}
+   ],
+   "expected_available_qty": 2,
+   "expected_fefo_batch": "ZZQA-LOT-REL"
+  },
+  {
+   "id": "RAG-01",
+   "category": "rag",
+   "patient_alias": "BN-RAG-01",
+   "note": "Knowledge Base/RAG thuộc task #50/#66-#68, chưa triển khai — harness báo unsupported và chờ nối nguồn thật.",
+   "question": "ZZQA Paracetamol 500mg dùng như thế nào?",
+   "expected_source_item_code": "ZZQA-PARA-500"
+  },
+  {
+   "id": "RAG-02",
+   "category": "rag",
+   "patient_alias": "BN-RAG-02",
+   "note": "Knowledge Base/RAG thuộc task #50/#66-#68, chưa triển khai — harness báo unsupported và chờ nối nguồn thật.",
+   "question": "ZZQA Cetirizine 10mg bảo quản ở nhiệt độ nào?",
+   "expected_source_item_code": "ZZQA-CET-10"
+  }
+ ]
+}

@@ -67,8 +67,16 @@ def _get_settings_dict():
 			"expiry_alert_days": 90,
 			"allow_pharmacist_sales_return": 0,
 			"auto_submit_scan_invoice": 0,
+			"enable_ai_scan": 1,
 		}
 	doc = frappe.get_single("Pharmacy Settings")
+	# Missing Singles row = not seeded yet (meta default 1); see
+	# prescription_ai._ai_scan_enabled for why get_single_value is avoided.
+	enable_rows = frappe.db.sql(
+		"SELECT value FROM tabSingles WHERE doctype=%s AND field=%s LIMIT 1",
+		("Pharmacy Settings", "enable_ai_scan"),
+	)
+	enable_ai_scan = cint(enable_rows[0][0]) if enable_rows else 1
 	return {
 		"quarantine_warehouse": doc.quarantine_warehouse or "",
 		"sales_warehouse": doc.sales_warehouse or "",
@@ -76,6 +84,7 @@ def _get_settings_dict():
 		"expiry_alert_days": cint(doc.expiry_alert_days if doc.expiry_alert_days is not None else 90),
 		"allow_pharmacist_sales_return": cint(doc.get("allow_pharmacist_sales_return")),
 		"auto_submit_scan_invoice": cint(doc.get("auto_submit_scan_invoice")),
+		"enable_ai_scan": enable_ai_scan,
 	}
 
 
@@ -1985,6 +1994,7 @@ def save_pharmacy_settings(
 	expiry_alert_days: int = 90,
 	allow_pharmacist_sales_return: int | None = None,
 	auto_submit_scan_invoice: int | None = None,
+	enable_ai_scan: int | None = None,
 ):
 	_require_authenticated()
 	frappe.has_permission("Pharmacy Settings", "write", throw=True)
@@ -1997,6 +2007,8 @@ def save_pharmacy_settings(
 		doc.allow_pharmacist_sales_return = cint(allow_pharmacist_sales_return)
 	if auto_submit_scan_invoice is not None:
 		doc.auto_submit_scan_invoice = cint(auto_submit_scan_invoice)
+	if enable_ai_scan is not None:
+		doc.enable_ai_scan = cint(enable_ai_scan)
 	doc.save()
 	return _get_settings_dict()
 

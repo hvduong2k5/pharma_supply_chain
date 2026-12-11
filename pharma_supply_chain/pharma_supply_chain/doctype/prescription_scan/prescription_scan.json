@@ -10,6 +10,7 @@
   "scan_status",
   "ai_mode",
   "ai_scan_error",
+  "ai_latency_ms",
   "raw_ocr_text",
   "ai_interaction_warning",
   "items",
@@ -59,6 +60,13 @@
    "fieldtype": "Small Text",
    "label": "AI Scan Error",
    "read_only": 1
+  },
+  {
+   "fieldname": "ai_latency_ms",
+   "fieldtype": "Int",
+   "label": "AI Latency (ms)",
+   "read_only": 1,
+   "description": "Thời gian chạy quét gần nhất (ms), phục vụ dashboard độ trễ AI-R7.2. Không chứa dữ liệu bệnh nhân."
   },
   {
    "fieldname": "raw_ocr_text",

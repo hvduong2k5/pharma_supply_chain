@@ -37,6 +37,20 @@ _ITEM_FIELDS = [
 	"is_stock_item",
 ]
 
+# Upload whitelist for prescription images (AI-R7.2). Anything else is
+# treated as "no usable image" (mock/manual path) instead of being sent
+# to the AI provider.
+_ALLOWED_IMAGE_MIME_TYPES = {
+	"image/png",
+	"image/jpeg",
+	"image/jpg",
+	"image/webp",
+	"image/gif",
+	"image/heic",
+	"image/heif",
+	"image/bmp",
+}
+
 
 def _row_value(row, key, default=None):
 	"""Read a field from a dict row or an object row (AI-02)."""
@@ -456,7 +470,9 @@ def _load_image_bytes(file_url):
 	# The path is confined to the site files directory by _safe_site_file_path.
 	with open(path, "rb") as f:  # nosemgrep: frappe-security-file-traversal
 		data = f.read()
-	mime_type = mimetypes.guess_type(path)[0] or "image/png"
+	mime_type = mimetypes.guess_type(path)[0]
+	if mime_type not in _ALLOWED_IMAGE_MIME_TYPES:
+		return None, None
 	return data, mime_type
 
 
@@ -600,6 +616,26 @@ def _format_warning_html(warnings, etc_items):
 	)
 
 
+def _ai_scan_enabled():
+	"""AI kill switch (AI-R7.3): Pharmacy Settings.enable_ai_scan.
+
+	Frappe casts a missing Singles row for a Check field to 0, even when
+	the meta default is 1 — so "no stored row" (site not seeded/migrated
+	yet; see ``setup_pharma_defaults``) means enabled, while an explicit
+	stored 0 stops new scans and manual pharmacist entry keeps working.
+	"""
+	if not frappe.db.exists("DocType", "Pharmacy Settings"):
+		return True
+	# tabSingles has no `creation` column, so query it directly.
+	rows = frappe.db.sql(
+		"SELECT value FROM tabSingles WHERE doctype=%s AND field=%s LIMIT 1",
+		("Pharmacy Settings", "enable_ai_scan"),
+	)
+	if not rows:
+		return True
+	return cint(rows[0][0]) == 1
+
+
 def _get_gemini_settings():
 	"""Gemini settings from site config, then env, then defaults (AI-08).
 
@@ -633,6 +669,9 @@ def _get_gemini_settings():
 		"max_image_mb": _get("gemini_max_image_mb", "GEMINI_MAX_IMAGE_MB", 5, float),
 		"max_retries": _get("gemini_max_retries", "GEMINI_MAX_RETRIES", 3, int),
 		"scans_per_hour": _get("gemini_scans_per_hour", "GEMINI_SCANS_PER_HOUR", 30, int),
+		# Operator-entered estimate (USD per Gemini scan) for the
+		# observability dashboard (AI-R7.2); 0 = not configured.
+		"cost_per_scan_usd": _get("gemini_cost_per_scan_usd", "GEMINI_COST_PER_SCAN_USD", 0.0, float),
 	}
 
 
@@ -714,6 +753,11 @@ def scan_prescription(docname: str):
 	doc = frappe.get_doc("Prescription Scan", docname)
 	doc.check_permission("write")
 
+	if not _ai_scan_enabled():
+		frappe.throw(
+			_("Tính năng quét đơn AI đang tắt trong Pharmacy Settings. Hãy bật lại để quét đơn mới.")
+		)
+
 	settings = _get_gemini_settings()
 	api_key = frappe.conf.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
 	image_bytes, _mime_type = _load_image_bytes(doc.prescription_image)
@@ -750,6 +794,7 @@ def _run_scan(docname: str):
 	instead of silently falling back to mock data.
 	"""
 	doc = frappe.get_doc("Prescription Scan", docname)
+	started_at = time.time()
 	sales_warehouse = (
 		frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
 		if frappe.db.exists("DocType", "Pharmacy Settings")
@@ -769,6 +814,7 @@ def _run_scan(docname: str):
 			result = _call_gemini_vision(api_key, image_bytes, mime_type, settings)
 			ai_mode = f"Gemini Live ({settings.get('model') or 'gemini-2.5-flash'})"
 		except Exception as exc:
+			doc.ai_latency_ms = int((time.time() - started_at) * 1000)
 			_mark_scan_failed(doc, exc)
 			return {
 				"name": doc.name,
@@ -846,6 +892,7 @@ def _run_scan(docname: str):
 		)
 
 	doc.ai_mode = ai_mode
+	doc.ai_latency_ms = int((time.time() - started_at) * 1000)
 	doc.raw_ocr_text = result.get("raw_text") or ""
 	warnings = list(result.get("interaction_warnings") or [])
 	if unmatched_names:

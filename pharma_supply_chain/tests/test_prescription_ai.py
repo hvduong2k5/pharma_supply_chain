@@ -147,6 +147,7 @@ def _force_pharmacy_settings(**overrides):
 		"enforce_verifier_segregation": 0,
 		"allow_pharmacist_sales_return": 0,
 		"auto_submit_scan_invoice": 0,
+		"enable_ai_scan": 1,
 	}
 	values.update(overrides)
 	settings = frappe.get_single("Pharmacy Settings")
@@ -472,6 +473,7 @@ class TestGeminiSettings(TestCase):
 		self.assertEqual(settings["max_image_mb"], 5)
 		self.assertEqual(settings["max_retries"], 3)
 		self.assertEqual(settings["scans_per_hour"], 30)
+		self.assertEqual(settings["cost_per_scan_usd"], 0.0)
 
 	def test_env_overrides(self):
 		env = {
@@ -480,6 +482,7 @@ class TestGeminiSettings(TestCase):
 			"GEMINI_MAX_IMAGE_MB": "2",
 			"GEMINI_MAX_RETRIES": "2",
 			"GEMINI_SCANS_PER_HOUR": "5",
+			"GEMINI_COST_PER_SCAN_USD": "0.25",
 		}
 		with patch.dict(pai.os.environ, env, clear=True):
 			settings = _get_gemini_settings()
@@ -488,6 +491,7 @@ class TestGeminiSettings(TestCase):
 		self.assertEqual(settings["max_image_mb"], 2)
 		self.assertEqual(settings["max_retries"], 2)
 		self.assertEqual(settings["scans_per_hour"], 5)
+		self.assertEqual(settings["cost_per_scan_usd"], 0.25)
 
 	def test_invalid_values_fall_back_to_defaults(self):
 		with patch.dict(pai.os.environ, {"GEMINI_TIMEOUT_SECONDS": "not-a-number"}, clear=True):
@@ -553,6 +557,7 @@ class TestPreDeployCheck(TestCase):
 		"enforce_verifier_segregation",
 		"allow_pharmacist_sales_return",
 		"auto_submit_scan_invoice",
+		"enable_ai_scan",
 	)
 	ITEM_CUSTOM_FIELDS = (
 		"pharma_active_ingredient",
