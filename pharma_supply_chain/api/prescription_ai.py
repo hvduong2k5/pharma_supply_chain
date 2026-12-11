@@ -1508,7 +1508,10 @@ def _run_scan(docname: str):
 		for row in doc.items
 		if row.get("matched_item") and row.get("resolution_status") != "Skipped"
 	]
-	interaction_status, interaction_notices = assess_scan_items(matched_codes)
+	interaction_status, interaction_notices, interaction_findings = assess_scan_items(matched_codes)
+	from pharma_supply_chain.finding_workflow import create_findings_for_scan
+
+	create_findings_for_scan(doc.name, interaction_findings)
 	doc.interaction_check_status = interaction_status
 	operational_notices = []
 	if unmatched_names:
@@ -1525,7 +1528,9 @@ def _run_scan(docname: str):
 		interaction_status=doc.interaction_check_status,
 	)
 	doc.scan_status = "Scanned"
-	doc.save()
+	from pharma_supply_chain.scan_review import save_internal
+
+	save_internal(doc)
 
 	return {
 		"name": doc.name,
@@ -1871,6 +1876,10 @@ def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 			)
 		if not scan_doc.verified_by_pharmacist:
 			frappe.throw(_("Pharmacist verification is required before creating a Sales Invoice."))
+
+		from pharma_supply_chain.finding_workflow import validate_scan_decision_gate
+
+		validate_scan_decision_gate(docname)
 
 		# AI-R1.8 (#76): Check current-read locked row first so overlapping
 		# requests always reuse the Sales Invoice just committed by a peer.

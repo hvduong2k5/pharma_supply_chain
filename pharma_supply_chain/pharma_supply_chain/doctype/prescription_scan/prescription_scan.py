@@ -54,7 +54,7 @@ class PrescriptionScan(Document):
 		self._validate_consent(previous)
 		self._validate_private_intake()
 		self._normalize_and_validate_items()
-		self._normalize_interaction_status()
+		self._validate_interaction_protection()
 		self._validate_verification(previous)
 		# Do not retrofit immutable raw enforcement onto pre-R3 legacy scans.
 		if (
@@ -119,10 +119,32 @@ class PrescriptionScan(Document):
 				else:
 					row.resolution_status = "Unresolved"
 
-	def _normalize_interaction_status(self):
-		# AI-R1.4 (#72): Until deterministic clinical interaction rules exist,
-		# every scan must remain strictly in Not Assessed state.
-		self.interaction_check_status = "Not Assessed"
+	def _validate_interaction_protection(self):
+		# Interaction assessment/summary are system-written (#63/#65). Compare
+		# against the DB row (not in-memory before-save state, which can be
+		# absent for cache-loaded docs) so external saves cannot forge them,
+		# while internal system saves (scan_review.save_internal) pass.
+		if self.is_new():
+			return
+		from pharma_supply_chain.scan_review import INTERNAL
+
+		if INTERNAL.get():
+			return
+		for field in (
+			"interaction_check_status",
+			"ai_interaction_warning",
+			"ai_summary",
+			"ai_summary_citations",
+			"ai_summary_status",
+			"ai_summary_model",
+			"ai_summary_trace",
+		):
+			db_value = frappe.db.get_value("Prescription Scan", self.name, field)
+			if (self.get(field) or "") != (db_value or ""):
+				frappe.throw(
+					_("Kết quả đánh giá tương tác/tóm tắt AI chỉ được ghi bởi hệ thống."),
+					frappe.PermissionError,
+				)
 
 	def _detect_material_changes(self, previous) -> list[str]:
 		if not previous:

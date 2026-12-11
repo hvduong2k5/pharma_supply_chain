@@ -718,6 +718,16 @@
 				scanCustomerState.selectedObj = { name: cust, customer_name: cust };
 			}
 		}
+		let scanFindings = [];
+		async function refreshFindings() {
+			const res = activeName
+				? await PP.call("pharma_supply_chain.finding_workflow.get_scan_findings", {
+						scan: activeName,
+				  }).catch(() => [])
+				: [];
+			scanFindings = Array.isArray(res) ? res : res.items || res.findings || [];
+		}
+		await refreshFindings();
 		syncCustomerStateForActiveDoc();
 
 		function openNewScanModal() {
@@ -1057,6 +1067,106 @@
 										</div>`
 								}
 
+								${(() => {
+									const summaryStatus = activeDoc.ai_summary_status || "";
+									if (!summaryStatus && !(scanFindings && scanFindings.length))
+										return "";
+									let summaryHtml = "";
+									if (summaryStatus === "Valid" && activeDoc.ai_summary) {
+										let cites = [];
+										try {
+											cites = JSON.parse(
+												activeDoc.ai_summary_citations || "[]"
+											);
+										} catch (e) {
+											cites = [];
+										}
+										summaryHtml = `<div class="pp-field" style="margin-bottom:10px;"><label class="pp-label">Tóm tắt AI (đã kiểm chứng trích dẫn)</label><div class="pp-help">${PP.escape(
+											activeDoc.ai_summary
+										)}</div>${
+											cites.length
+												? `<div class="pp-help">Trích dẫn: ${cites
+														.map((c) => PP.escape(c))
+														.join(", ")}</div>`
+												: ""
+										}</div>`;
+									} else if (summaryStatus) {
+										summaryHtml = `<div class="pp-alert pp-alert-warning" style="margin-bottom:10px;">Tóm tắt AI: <strong>${PP.escape(
+											summaryStatus
+										)}</strong>${
+											activeDoc.ai_summary
+												? `<div class="pp-help" style="margin-top:4px;">${PP.escape(
+														activeDoc.ai_summary
+												  )}</div>`
+												: ""
+										}</div>`;
+									}
+									const findingRows = (scanFindings || [])
+										.map((f) => {
+											let evNames = [];
+											try {
+												evNames = JSON.parse(f.evidence_names || "[]");
+											} catch (e) {
+												evNames = [];
+											}
+											const head = `<div><strong>${PP.escape(
+												f.severity
+											)}</strong> — ${PP.escape(
+												f.ingredient_a_name || f.ingredient_a
+											)} + ${PP.escape(
+												f.ingredient_b_name || f.ingredient_b
+											)} <span class="pp-help">(${PP.escape(
+												f.status
+											)})</span></div>`;
+											const rec = `<div class="pp-help">${PP.escape(
+												f.recommendation || ""
+											)}</div>`;
+											const src = `<div class="pp-help">Nguồn: ${PP.escape(
+												f.source || ""
+											)} ${PP.escape(f.source_version || "")}${
+												evNames.length
+													? ` • Evidence: ${evNames
+															.map((e) => PP.escape(e))
+															.join(", ")}`
+													: ""
+											}</div>`;
+											const note = f.acknowledgement_note
+												? `<div class="pp-help">Ghi chú: ${PP.escape(
+														f.acknowledgement_note
+												  )}${
+														f.acknowledged_by
+															? ` — ${PP.escape(f.acknowledged_by)}`
+															: ""
+												  }</div>`
+												: "";
+											let actions = "";
+											if (f.status !== "Resolved") {
+												const ackBtn =
+													f.status === "Open"
+														? `<button type="button" class="pp-btn pp-btn-sm scan-finding-act" data-finding="${PP.escape(
+																f.name
+														  )}" data-action="acknowledge">Xác nhận</button>`
+														: "";
+												const escBtn =
+													f.status !== "Escalated"
+														? `<button type="button" class="pp-btn pp-btn-sm scan-finding-act" data-finding="${PP.escape(
+																f.name
+														  )}" data-action="escalate">Escalate</button>`
+														: "";
+												actions = `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;"><input type="text" class="pp-input scan-finding-note" data-finding="${PP.escape(
+													f.name
+												)}" placeholder="Ghi chú quyết định (bắt buộc)..." style="flex:1;min-width:180px;" />${ackBtn}${escBtn}<button type="button" class="pp-btn pp-btn-sm scan-finding-act" data-finding="${PP.escape(
+													f.name
+												)}" data-action="resolve">Resolved</button></div>`;
+											}
+											return `<div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;margin-bottom:8px;">${head}${rec}${src}${note}${actions}</div>`;
+										})
+										.join("");
+									return `<div style="margin-bottom:16px;"><label class="pp-label">Tương tác thuốc đã duyệt trên đơn này</label>${
+										findingRows ||
+										'<div class="pp-help">Chưa có finding.</div>'
+									}${summaryHtml}<button type="button" class="pp-btn pp-btn-sm" id="scan-summary-btn">Tạo tóm tắt AI</button></div>`;
+								})()}
 								${
 									activeDoc.raw_ocr_text
 										? `
@@ -1506,6 +1616,7 @@
 						{ name: activeName }
 					);
 					syncCustomerStateForActiveDoc();
+					await refreshFindings();
 					render();
 				};
 			});
@@ -1536,6 +1647,52 @@
 				);
 			}
 
+			container.querySelectorAll(".scan-finding-act").forEach((btn) => {
+				btn.onclick = async () => {
+					const fname = btn.getAttribute("data-finding");
+					const action = btn.getAttribute("data-action");
+					const noteInput = container.querySelector(
+						`.scan-finding-note[data-finding="${CSS.escape(fname)}"]`
+					);
+					const note = noteInput ? noteInput.value.trim() : "";
+					if (!note) {
+						PP.toast("Cần ghi chú quyết định cho finding.", "error");
+						return;
+					}
+					try {
+						await PP.call(`pharma_supply_chain.finding_workflow.${action}_finding`, {
+							finding: fname,
+							note,
+						});
+						PP.toast("Đã cập nhật finding.");
+						await refreshFindings();
+						render();
+					} catch (err) {
+						PP.toast(err.message, "error");
+					}
+				};
+			});
+			const summaryBtn = document.getElementById("scan-summary-btn");
+			if (summaryBtn) {
+				summaryBtn.onclick = async () => {
+					try {
+						await PP.call(
+							"pharma_supply_chain.finding_workflow.generate_scan_summary",
+							{
+								scan: activeName,
+							}
+						);
+						activeDoc = await PP.call(
+							"pharma_supply_chain.api.portal.get_prescription_scan",
+							{ name: activeName }
+						);
+						await refreshFindings();
+						render();
+					} catch (err) {
+						PP.toast(err.message, "error");
+					}
+				};
+			}
 			container.querySelectorAll(".scan-pick-cand").forEach((btn) => {
 				btn.onclick = () => {
 					const tr = btn.closest("tr.scan-item-row");

@@ -33,6 +33,11 @@
   "raw_ocr_text",
   "interaction_check_status",
   "ai_interaction_warning",
+  "ai_summary",
+  "ai_summary_citations",
+  "ai_summary_status",
+  "ai_summary_model",
+  "ai_summary_trace",
   "items",
   "partial_sale_reason",
   "verified_by_pharmacist",
@@ -184,6 +189,39 @@
    "fieldtype": "Text Editor",
    "label": "Operational & Dispensing Notices",
    "read_only": 1
+  },
+  {
+   "fieldname": "ai_summary",
+   "fieldtype": "Small Text",
+   "label": "AI Summary (grounded, cited)",
+   "read_only": 1,
+   "description": "Bản tóm tắt do LLM diễn giải từ dữ liệu OCR/matching/tồn kho/finding đã có (#65). Chỉ hiển thị là hợp lệ khi ai_summary_status = Valid."
+  },
+  {
+   "fieldname": "ai_summary_citations",
+   "fieldtype": "Long Text",
+   "label": "AI Summary Citations (JSON)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_summary_status",
+   "fieldtype": "Data",
+   "label": "AI Summary Status",
+   "read_only": 1,
+   "description": "Valid / Rejected - invalid citation / Unavailable. Summary bị Rejected không được dùng làm căn cứ quyết định."
+  },
+  {
+   "fieldname": "ai_summary_model",
+   "fieldtype": "Data",
+   "label": "AI Summary Model",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_summary_trace",
+   "fieldtype": "Long Text",
+   "label": "AI Summary Trace (JSON)",
+   "read_only": 1,
+   "description": "Model/prompt version + rule source versions tại thời điểm tạo tóm tắt (#65 trace)."
   },
   {
    "fieldname": "items",
