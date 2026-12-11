@@ -171,6 +171,16 @@ def validate_review(doc, previous):
 					and previous.get("workflow_state") != "Matching"
 				):
 					frappe.throw(_("Chọn mã thuốc chỉ ở bước Matching."))
+				if old and row.get("matched_item") != old.get("matched_item"):
+					# #106: changing the dispensed item invalidates any prior
+					# assessment/summary; Safety Review must run again.
+					doc.interaction_check_status = "Not Assessed"
+					doc.ai_interaction_warning = ""
+					doc.ai_summary = ""
+					doc.ai_summary_citations = ""
+					doc.ai_summary_status = ""
+					doc.ai_summary_model = ""
+					doc.ai_summary_trace = ""
 				for field in ("needs_review", "field_confidence", "page", "bbox"):
 					if (row.get(field) or "") != (old.get(field) or "" if old else ""):
 						frappe.throw(_("Không được sửa metadata confidence/trang."))

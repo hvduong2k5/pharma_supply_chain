@@ -848,9 +848,8 @@
 				bodyHtml: `
 					<div id="scan-new-err"></div>
 					<div style="display:flex;flex-direction:column;gap:13px;">
-						<div class="pp-field">
-							<label class="pp-label">Họ tên bệnh nhân <span class="pp-req">*</span></label>
-							<input type="text" id="scan-new-patient" class="pp-input" placeholder="Trần Thị Bích" value="Trần Thị Bích" />
+						<div class="pp-help">
+							Tên bệnh nhân sẽ được OCR tự đọc từ đơn sau khi quét; dược sĩ sửa/xác nhận ở bước Kiểm tra OCR nếu thiếu hoặc đọc sai.
 						</div>
 						<div class="pp-field">
 							<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -927,9 +926,7 @@
 							const created = await PP.call(
 								"pharma_supply_chain.api.portal.create_prescription_scan",
 								{
-									patient_name: document
-										.getElementById("scan-new-patient")
-										.value.trim(),
+									patient_name: "",
 									customer: document.getElementById("scan-new-customer").value,
 									prescription_image: modalFileUrl,
 									consent_given: document.getElementById("scan-new-consent")

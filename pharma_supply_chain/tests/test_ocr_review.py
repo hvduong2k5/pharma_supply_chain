@@ -315,6 +315,36 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.queue()
 		self.assertEqual(self.doc.ocr_attempt, 2)
 
+	def test_changing_dispensed_item_invalidates_assessment(self):
+		# #106: a pharmacist drug change at Matching clears any prior
+		# assessment/summary so Safety Review must run again.
+		self.queue()
+		self.run_worker()
+		review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		self.doc.reload()
+		code = "ZZQA-R3-INVALIDATE"
+		if not frappe.db.exists("Item", code):
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": code,
+					"item_name": "ZZQA R3 invalidate 10mg",
+					"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+				}
+			).insert(ignore_permissions=True)
+		self.doc.interaction_check_status = "Assessed"
+		self.doc.ai_summary = "stale summary"
+		review.save_internal(self.doc)
+		self.doc.reload()
+		self.doc.items[0].matched_item = code
+		self.doc.save()
+		self.doc.reload()
+		self.assertEqual(self.doc.items[0].matched_item, code)
+		self.assertEqual(self.doc.interaction_check_status, "Not Assessed")
+		self.assertFalse(self.doc.ai_summary)
+
 	def test_public_scan_api_always_enqueues(self):
 		from pharma_supply_chain.api.prescription_ai import scan_prescription
 
