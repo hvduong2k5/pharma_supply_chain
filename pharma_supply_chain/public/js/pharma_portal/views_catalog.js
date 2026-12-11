@@ -613,15 +613,441 @@
 		renderList();
 	};
 
+	/* 2B. Danh mục: Quản lý Nhà cung cấp (Supplier Master — Managers only, Issue #96) */
+	PP.views.suppliers = async function (container, param = "") {
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
+		if (!caps.can_manage_suppliers) {
+			container.innerHTML = `<div class="pp-alert pp-alert-error">Chỉ Quản lý mới có quyền truy cập màn hình Quản lý Nhà cung cấp.</div>`;
+			return;
+		}
+
+		let query = param || "";
+		let statusFilter = "active";
+		let rows = [];
+		let total = 0;
+		let hasMore = false;
+		let supplierGroups = [];
+
+		async function load(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.suppliers.search_suppliers", {
+				query,
+				limit: 20,
+				offset: append ? rows.length : 0,
+				include_disabled: statusFilter === "" ? 1 : 0,
+				status: statusFilter,
+			});
+			const nextItems = (res && res.items) || [];
+			if (append) {
+				const seen = new Set(rows.map((r) => r.name));
+				rows = [...rows, ...nextItems.filter((r) => !seen.has(r.name))];
+			} else {
+				rows = nextItems;
+			}
+			total = Number((res && res.total) || rows.length);
+			hasMore = Boolean(res && res.has_more);
+			supplierGroups = (res && res.supplier_groups) || supplierGroups;
+		}
+
+		function openSupplierFormModal(sup) {
+			const isEdit = Boolean(sup);
+			const s = sup || {
+				supplier_name: "",
+				supplier_type: "Company",
+				supplier_group: supplierGroups[0] || "",
+				tax_id: "",
+				mobile_no: "",
+				email_id: "",
+				country: "Vietnam",
+			};
+			PP.openModal({
+				title: isEdit ? `Cập nhật Nhà cung cấp — ${s.name}` : "Tạo Nhà cung cấp mới",
+				bodyHtml: `
+					<div id="sup-form-err"></div>
+					<div style="display:flex;flex-direction:column;gap:12px;">
+						<div class="pp-field">
+							<label class="pp-label">Tên nhà cung cấp <span class="pp-req">*</span></label>
+							<input type="text" id="sup-f-name" class="pp-input" value="${PP.escape(
+								s.supplier_name || ""
+							)}" placeholder="VD: Công ty TNHH Dược phẩm An Khang" />
+						</div>
+						<div class="pp-form-grid">
+							<div class="pp-field">
+								<label class="pp-label">Loại nhà cung cấp</label>
+								<select id="sup-f-type" class="pp-select">
+									${["Company", "Individual", "Partnership"]
+										.map(
+											(t) =>
+												`<option value="${t}" ${
+													t === (s.supplier_type || "Company")
+														? "selected"
+														: ""
+												}>${t}</option>`
+										)
+										.join("")}
+								</select>
+							</div>
+							<div class="pp-field">
+								<label class="pp-label">Nhóm nhà cung cấp</label>
+								<select id="sup-f-group" class="pp-select">
+									<option value="">-- Mặc định --</option>
+									${supplierGroups
+										.map(
+											(g) =>
+												`<option value="${PP.escape(g)}" ${
+													g === s.supplier_group ? "selected" : ""
+												}>${PP.escape(g)}</option>`
+										)
+										.join("")}
+								</select>
+							</div>
+						</div>
+						<div class="pp-form-grid">
+							<div class="pp-field">
+								<label class="pp-label">Mã số thuế</label>
+								<input type="text" id="sup-f-tax" class="pp-input pp-mono" value="${PP.escape(
+									s.tax_id || ""
+								)}" placeholder="0301234567" />
+							</div>
+							<div class="pp-field">
+								<label class="pp-label">Số điện thoại</label>
+								<input type="text" id="sup-f-phone" class="pp-input" value="${PP.escape(
+									s.mobile_no || ""
+								)}" placeholder="02838123456" />
+							</div>
+						</div>
+						<div class="pp-form-grid">
+							<div class="pp-field">
+								<label class="pp-label">Email liên hệ</label>
+								<input type="email" id="sup-f-email" class="pp-input" value="${PP.escape(
+									s.email_id || ""
+								)}" placeholder="contact@nhacungcap.vn" />
+							</div>
+							<div class="pp-field">
+								<label class="pp-label">Quốc gia</label>
+								<input type="text" id="sup-f-country" class="pp-input" value="${PP.escape(
+									s.country || "Vietnam"
+								)}" />
+							</div>
+						</div>
+					</div>
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+					<button type="button" class="pp-btn pp-btn-primary" id="sup-f-save">${
+						isEdit ? "Lưu thay đổi" : "＋ Tạo nhà cung cấp"
+					}</button>
+				`,
+				onMount() {
+					const nameEl = document.getElementById("sup-f-name");
+					if (nameEl) nameEl.focus();
+					document.getElementById("sup-f-save").onclick = async () => {
+						const btn = document.getElementById("sup-f-save");
+						const errBox = document.getElementById("sup-form-err");
+						errBox.innerHTML = "";
+						const supplierName = document.getElementById("sup-f-name").value.trim();
+						if (!supplierName) {
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">Tên nhà cung cấp là bắt buộc.</div>`;
+							return;
+						}
+						btn.disabled = true;
+						try {
+							const payload = {
+								supplier_name: supplierName,
+								supplier_type: document.getElementById("sup-f-type").value,
+								supplier_group: document.getElementById("sup-f-group").value,
+								tax_id: document.getElementById("sup-f-tax").value.trim(),
+								mobile_no: document.getElementById("sup-f-phone").value.trim(),
+								email_id: document.getElementById("sup-f-email").value.trim(),
+								country: document.getElementById("sup-f-country").value.trim(),
+							};
+							if (isEdit) {
+								await PP.call(
+									"pharma_supply_chain.api.suppliers.update_supplier",
+									{
+										name: s.name,
+										payload,
+									}
+								);
+								PP.toast(`Đã cập nhật nhà cung cấp ${supplierName}.`);
+							} else {
+								await PP.call(
+									"pharma_supply_chain.api.suppliers.create_supplier",
+									{
+										payload,
+									}
+								);
+								PP.toast(`Đã tạo nhà cung cấp ${supplierName}.`);
+							}
+							PP.closeModal();
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		async function openToggleDisabledModal(sup) {
+			const detail = await PP.call("pharma_supply_chain.api.suppliers.get_supplier", {
+				name: sup.name,
+			}).catch(() => sup);
+			const willDisable = !sup.disabled;
+			const blockers = (detail && detail.open_blockers) || [];
+			const prCount = Number((detail && detail.purchase_receipt_count) || 0);
+
+			PP.openModal({
+				title: willDisable
+					? `Xác nhận ngưng sử dụng — ${sup.supplier_name}`
+					: `Kích hoạt lại — ${sup.supplier_name}`,
+				bodyHtml: `
+					<div id="sup-toggle-err"></div>
+					${
+						willDisable
+							? `
+						<p>Bạn có chắc muốn <strong>ngưng kích hoạt</strong> nhà cung cấp <strong>${PP.escape(
+							sup.supplier_name
+						)}</strong> (<span class="pp-mono">${PP.escape(sup.name)}</span>)?</p>
+						<div class="pp-alert pp-alert-info">
+							Hệ thống chỉ <strong>ngưng sử dụng (disabled = 1)</strong> để bảo toàn lịch sử chứng từ (hiện có <strong>${prCount}</strong> phiếu nhập kho đã ghi sổ), không xóa cứng bản ghi.
+						</div>
+						${
+							blockers.length
+								? `<div class="pp-alert pp-alert-error"><strong>Không thể ngưng kích hoạt ngay:</strong> ${PP.escape(
+										blockers.join("; ")
+								  )}</div>`
+								: ""
+						}`
+							: `<p>Kích hoạt lại nhà cung cấp <strong>${PP.escape(
+									sup.supplier_name
+							  )}</strong> để có thể chọn lại khi lập phiếu nhập kho?</p>`
+					}
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+					<button type="button" class="pp-btn ${
+						willDisable ? "pp-btn-danger" : "pp-btn-primary"
+					}" id="sup-toggle-confirm" ${
+					willDisable && blockers.length ? "disabled" : ""
+				}>${willDisable ? "Ngưng sử dụng" : "Kích hoạt lại"}</button>
+				`,
+				onMount() {
+					const btn = document.getElementById("sup-toggle-confirm");
+					if (!btn) return;
+					btn.onclick = async () => {
+						btn.disabled = true;
+						const errBox = document.getElementById("sup-toggle-err");
+						errBox.innerHTML = "";
+						try {
+							await PP.call(
+								"pharma_supply_chain.api.suppliers.set_supplier_disabled",
+								{
+									name: sup.name,
+									disabled: willDisable ? 1 : 0,
+								}
+							);
+							PP.closeModal();
+							PP.toast(
+								willDisable
+									? `Đã ngưng kích hoạt nhà cung cấp ${sup.supplier_name}.`
+									: `Đã kích hoạt lại nhà cung cấp ${sup.supplier_name}.`
+							);
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		function render() {
+			container.innerHTML = `
+				<div class="pp-page-header">
+					<div>
+						<div class="pp-page-crumb">Danh mục &amp; Kho / QC › Nhà cung cấp</div>
+						<h1 class="pp-page-title">Quản lý Nhà cung cấp (Supplier)</h1>
+						<div class="pp-page-subtitle">Tìm kiếm, tạo mới, cập nhật và ngưng kích hoạt an toàn nhà cung cấp dược phẩm (chỉ Quản lý)</div>
+					</div>
+					<div class="pp-toolbar">
+						<button type="button" class="pp-btn pp-btn-primary" id="sup-new-btn">+ Tạo nhà cung cấp</button>
+					</div>
+				</div>
+
+				<div class="pp-panel">
+					<div class="pp-filter-bar" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+						<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+							<input type="search" id="sup-search-input" class="pp-input" style="min-width:260px;" placeholder="Tìm mã, tên, MST, SĐT hoặc email..." value="${PP.escape(
+								query
+							)}" />
+							<button type="button" class="pp-btn" id="sup-search-btn">Tìm kiếm</button>
+						</div>
+						<div class="pp-tabs">
+							<button type="button" class="pp-tab ${
+								statusFilter === "active" ? "active" : ""
+							}" data-st="active">Đang hoạt động</button>
+							<button type="button" class="pp-tab ${
+								statusFilter === "disabled" ? "active" : ""
+							}" data-st="disabled">Ngưng sử dụng</button>
+							<button type="button" class="pp-tab ${
+								statusFilter === "" ? "active" : ""
+							}" data-st="">Tất cả</button>
+						</div>
+					</div>
+					<div class="pp-table-wrap">
+						<table class="pp-table">
+							<thead>
+								<tr>
+									<th>Mã NCC</th>
+									<th>Tên nhà cung cấp</th>
+									<th>Nhóm / Loại</th>
+									<th>MST &amp; Liên hệ</th>
+									<th>Trạng thái</th>
+									<th style="width:190px;">Thao tác</th>
+								</tr>
+							</thead>
+							<tbody>
+								${
+									rows.length
+										? rows
+												.map(
+													(s, idx) => `
+										<tr>
+											<td class="pp-mono"><strong>${PP.escape(s.name)}</strong></td>
+											<td>
+												<div style="font-weight:600;">${PP.escape(s.supplier_name)}</div>
+												${s.country ? `<div class="pp-help">${PP.escape(s.country)}</div>` : ""}
+											</td>
+											<td>
+												<div>${PP.escape(s.supplier_group || "—")}</div>
+												<div class="pp-help">${PP.escape(s.supplier_type || "Company")}</div>
+											</td>
+											<td>
+												${s.tax_id ? `<div class="pp-mono">MST: ${PP.escape(s.tax_id)}</div>` : ""}
+												<div class="pp-help">${PP.escape(
+													[s.mobile_no, s.email_id]
+														.filter(Boolean)
+														.join(" · ") || "—"
+												)}</div>
+											</td>
+											<td>
+												${
+													s.disabled
+														? `<span class="pp-pill pp-pill-recalled">Ngưng sử dụng</span>`
+														: `<span class="pp-pill pp-pill-released">Đang hoạt động</span>`
+												}
+											</td>
+											<td>
+												<div style="display:flex;gap:6px;flex-wrap:wrap;">
+													<button type="button" class="pp-btn pp-btn-sm sup-edit-btn" data-idx="${idx}">Sửa</button>
+													<button type="button" class="pp-btn pp-btn-sm ${
+														s.disabled ? "" : "pp-btn-danger"
+													} sup-toggle-btn" data-idx="${idx}">${
+														s.disabled
+															? "Kích hoạt lại"
+															: "Ngưng sử dụng"
+													}</button>
+												</div>
+											</td>
+										</tr>`
+												)
+												.join("")
+										: `<tr><td colspan="6" class="pp-empty">Không tìm thấy nhà cung cấp phù hợp.</td></tr>`
+								}
+							</tbody>
+						</table>
+					</div>
+					${
+						hasMore
+							? `<div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--pp-border);">
+								<span class="pp-help">Đang hiển thị <strong>${rows.length}</strong> / ${total} nhà cung cấp</span>
+								<button type="button" class="pp-btn pp-btn-sm" id="sup-more-btn">Tải thêm</button>
+							</div>`
+							: `<div style="padding:10px 16px;border-top:1px solid var(--pp-border);" class="pp-help">Tổng cộng <strong>${total}</strong> nhà cung cấp</div>`
+					}
+				</div>
+			`;
+
+			document.getElementById("sup-new-btn").onclick = () => openSupplierFormModal(null);
+
+			const runSearch = async () => {
+				query = document.getElementById("sup-search-input").value.trim();
+				await load(false);
+				render();
+			};
+			document.getElementById("sup-search-btn").onclick = runSearch;
+			document.getElementById("sup-search-input").onkeydown = (e) => {
+				if (e.key === "Enter") runSearch();
+			};
+
+			container.querySelectorAll(".pp-tab[data-st]").forEach((tab) => {
+				tab.onclick = async () => {
+					statusFilter = tab.getAttribute("data-st") || "";
+					await load(false);
+					render();
+				};
+			});
+
+			const moreBtn = document.getElementById("sup-more-btn");
+			if (moreBtn) {
+				moreBtn.onclick = async () => {
+					moreBtn.disabled = true;
+					await load(true);
+					render();
+				};
+			}
+
+			container.querySelectorAll(".sup-edit-btn").forEach((btn) => {
+				btn.onclick = () =>
+					openSupplierFormModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
+
+			container.querySelectorAll(".sup-toggle-btn").forEach((btn) => {
+				btn.onclick = () =>
+					openToggleDisabledModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
+		}
+
+		await load(false);
+		render();
+	};
+
 	/* 3. Buying / Stock: Phiếu nhập kho (Purchase Receipt -> Kho Cách Ly) */
 	PP.views["purchase-receipts"] = async function (container) {
 		const settings = PP.state.boot.settings || {};
-		const [prs, parties, items, existingBatches] = await Promise.all([
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
+		const [prs, supplierInit, items, existingBatches] = await Promise.all([
 			PP.list("pharma_supply_chain.api.portal.list_purchase_receipts", { limit: 100 }),
-			PP.ensureParties(),
+			PP.call("pharma_supply_chain.api.suppliers.search_suppliers", {
+				query: "",
+				limit: 20,
+				offset: 0,
+				include_disabled: 1,
+			}).catch(() => ({ items: [], total: 0, has_more: false, supplier_groups: [] })),
 			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
 			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }).catch(() => []),
 		]);
+
+		const initialSuppliers = (supplierInit && supplierInit.items) || [];
+		const firstActiveSupplier = initialSuppliers.find((s) => !s.disabled) || null;
+		const prSupplierState = {
+			query: "",
+			items: initialSuppliers,
+			total: Number((supplierInit && supplierInit.total) || initialSuppliers.length),
+			has_more: Boolean(supplierInit && supplierInit.has_more),
+			supplierGroups: (supplierInit && supplierInit.supplier_groups) || [],
+			selected: firstActiveSupplier ? firstActiveSupplier.name : "",
+			selectedObj: firstActiveSupplier,
+		};
+		let prDateDraft = new Date().toISOString().slice(0, 10);
 
 		function suggestExpiryForItem(itemObj) {
 			if (!itemObj || !itemObj.has_batch_no) return "";
@@ -779,17 +1205,32 @@
 					<div class="pp-panel-body">
 						<div class="pp-form-grid-3">
 							<div class="pp-field">
-								<label class="pp-label">Nhà cung cấp (Supplier) <span class="pp-req">*</span></label>
+								<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+									<label class="pp-label">Nhà cung cấp (Supplier) <span class="pp-req">*</span></label>
+									${
+										caps.can_create_supplier
+											? `<button type="button" class="pp-btn pp-btn-sm" id="pr-add-supplier">＋ Tạo NCC</button>`
+											: ""
+									}
+								</div>
+								<div style="display:flex;gap:6px;align-items:center;">
+									<input type="search" id="pr-supplier-search" class="pp-input" placeholder="Tìm mã, tên, MST hoặc SĐT NCC..." value="${PP.escape(
+										prSupplierState.query
+									)}" />
+									<button type="button" class="pp-btn pp-btn-sm" id="pr-supplier-more" style="display:${
+										prSupplierState.has_more ? "inline-flex" : "none"
+									};white-space:nowrap;">Tải thêm</button>
+								</div>
 								<select id="pr-supplier" class="pp-select">
-									${(parties.suppliers || [])
-										.map(
-											(s) =>
-												`<option value="${PP.escape(s.name)}">${PP.escape(
-													s.supplier_name || s.name
-												)}</option>`
-										)
-										.join("")}
+									${PP.renderSupplierOptionsHtml(
+										prSupplierState.items,
+										prSupplierState.selectedObj,
+										prSupplierState.selected
+									)}
 								</select>
+								<div class="pp-help" id="pr-supplier-hint">${PP.escape(
+									PP.supplierPickerHintText(prSupplierState)
+								)}</div>
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Kho tiếp nhận (Bắt buộc — Chuẩn GSP) <span class="pp-req">*</span></label>
@@ -800,9 +1241,7 @@
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Ngày nhập kho</label>
-								<input type="date" id="pr-date" class="pp-input" value="${new Date()
-									.toISOString()
-									.slice(0, 10)}" />
+								<input type="date" id="pr-date" class="pp-input" value="${PP.escape(prDateDraft)}" />
 							</div>
 						</div>
 
@@ -973,6 +1412,10 @@
 		}
 
 		function syncRowsFromDom() {
+			const dateEl = document.getElementById("pr-date");
+			if (dateEl && dateEl.value) prDateDraft = dateEl.value;
+			const supEl = document.getElementById("pr-supplier");
+			if (supEl) prSupplierState.selected = supEl.value;
 			container.querySelectorAll("tr[data-pr-idx]").forEach((tr) => {
 				const i = Number(tr.getAttribute("data-pr-idx"));
 				const uomEl = tr.querySelector(".pr-uom");
@@ -989,6 +1432,25 @@
 		}
 
 		function bindFormEvents() {
+			PP.bindSupplierPicker({
+				searchInputId: "pr-supplier-search",
+				selectId: "pr-supplier",
+				addBtnId: "pr-add-supplier",
+				moreBtnId: "pr-supplier-more",
+				hintId: "pr-supplier-hint",
+				state: prSupplierState,
+				onSelect(val) {
+					prSupplierState.selected = val;
+				},
+			});
+
+			const prDateEl = document.getElementById("pr-date");
+			if (prDateEl) {
+				prDateEl.onchange = () => {
+					prDateDraft = prDateEl.value;
+				};
+			}
+
 			container.querySelectorAll(".pr-item-sel").forEach((sel) => {
 				sel.onchange = () => {
 					syncRowsFromDom();
@@ -1088,6 +1550,16 @@
 
 			document.getElementById("pr-submit-btn").onclick = async () => {
 				syncRowsFromDom();
+				const selectedSupplier =
+					(document.getElementById("pr-supplier") &&
+						document.getElementById("pr-supplier").value) ||
+					"";
+				if (!selectedSupplier) {
+					document.getElementById(
+						"pp-pr-err"
+					).innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn hoặc tạo mới <strong>Nhà cung cấp</strong> trước khi nhập kho.</div>`;
+					return;
+				}
 				const submitBtn = document.getElementById("pr-submit-btn");
 				submitBtn.disabled = true;
 				submitBtn.textContent = "Đang ghi sổ kho...";
@@ -1097,7 +1569,7 @@
 						"pharma_supply_chain.api.portal.create_purchase_receipt",
 						{
 							payload: {
-								supplier: document.getElementById("pr-supplier").value,
+								supplier: selectedSupplier,
 								warehouse: document.getElementById("pr-warehouse").value,
 								posting_date: document.getElementById("pr-date").value,
 								items: rowsDraft,

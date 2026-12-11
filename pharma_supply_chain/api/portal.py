@@ -24,6 +24,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	_validate_serial_qty,
 )
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
+from pharma_supply_chain.api.suppliers import SUPPLIER_MANAGER_ROLES
 from pharma_supply_chain.batch_actions import (
 	dispose_restricted_stock as _dispose_restricted_stock,
 )
@@ -158,12 +159,17 @@ SELL_ROLES = (
 def _compute_capabilities(roles):
 	role_set = set(roles or [])
 	is_admin = "System Manager" in role_set
+	can_create_supplier = False
+	if frappe.has_permission("Supplier", "create"):
+		can_create_supplier = True
 	return {
 		"is_admin": is_admin,
 		"can_manage_qc": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
 		"can_hold_batch": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
 		"can_edit_settings": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
 		"can_manage_items": bool({"Stock Manager", "Item Manager", "System Manager"}.intersection(role_set)),
+		"can_manage_suppliers": bool(set(SUPPLIER_MANAGER_ROLES).intersection(role_set)),
+		"can_create_supplier": can_create_supplier,
 		"can_buy_stock": bool(
 			{
 				"Stock User",
@@ -642,7 +648,22 @@ def create_purchase_receipt(payload: str | dict):
 	if not default_wh:
 		frappe.throw(_("Vui lòng cấu hình Kho Cách Ly trong Pharmacy Settings trước khi nhập kho."))
 
-	supplier = data.get("supplier") or frappe.db.get_value("Supplier", {"disabled": 0}, "name")
+	requested_supplier = (data.get("supplier") or "").strip()
+	if requested_supplier:
+		sup_meta = frappe.db.get_value(
+			"Supplier", requested_supplier, ["name", "supplier_name", "disabled"], as_dict=True
+		)
+		if not sup_meta:
+			frappe.throw(_("Nhà cung cấp {0} không tồn tại.").format(requested_supplier))
+		if cint(sup_meta.disabled):
+			frappe.throw(
+				_("Nhà cung cấp {0} ({1}) đã ngưng hoạt động, không thể lập phiếu nhập kho.").format(
+					sup_meta.supplier_name or sup_meta.name, sup_meta.name
+				)
+			)
+		supplier = sup_meta.name
+	else:
+		supplier = frappe.db.get_value("Supplier", {"disabled": 0}, "name")
 	if not supplier:
 		frappe.throw(_("Vui lòng chọn Nhà cung cấp (Supplier)."))
 

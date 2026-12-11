@@ -61,6 +61,14 @@
 			show: () => true,
 		},
 		{
+			id: "suppliers",
+			section: "Danh mục & Kho / QC",
+			label: "Nhà cung cấp",
+			crumb: "Quản lý nhà cung cấp",
+			icon: "▤",
+			show: (c) => c.can_manage_suppliers,
+		},
+		{
 			id: "purchase-receipts",
 			section: "Danh mục & Kho / QC",
 			label: "Nhập kho",
@@ -603,6 +611,258 @@
 				);
 			};
 		}
+	};
+
+	PP.formatSupplierOptionLabel = function (s) {
+		if (!s) return "";
+		const title = s.supplier_name || s.name;
+		const codePart = s.name && s.name !== title ? ` (${s.name})` : "";
+		const meta = [];
+		if (s.tax_id) meta.push(`MST ${s.tax_id}`);
+		if (s.mobile_no) meta.push(s.mobile_no);
+		const disabledTag = s.disabled ? " [Đã ngưng hoạt động]" : "";
+		return `${title}${codePart}${meta.length ? " — " + meta.join(" · ") : ""}${disabledTag}`;
+	};
+
+	PP.renderSupplierOptionsHtml = function (items, selectedObj, selectedName) {
+		const list = (items || []).slice();
+		if (selectedName && !list.some((s) => s.name === selectedName)) {
+			list.unshift(selectedObj || { name: selectedName, supplier_name: selectedName });
+		}
+		return (
+			`<option value="">-- Chọn nhà cung cấp (bắt buộc) --</option>` +
+			list
+				.map(
+					(s) =>
+						`<option value="${PP.escape(s.name)}" ${
+							s.name === selectedName ? "selected" : ""
+						} ${s.disabled ? "disabled" : ""}>${PP.escape(
+							PP.formatSupplierOptionLabel(s)
+						)}</option>`
+				)
+				.join("")
+		);
+	};
+
+	PP.supplierPickerHintText = function (state) {
+		const shown = (state.items || []).length;
+		const total = Number(state.total || shown);
+		if (total === 0) return "Không tìm thấy nhà cung cấp khớp bộ lọc.";
+		if (total > shown) {
+			return `Hiển thị ${shown}/${total} nhà cung cấp — nhập tên/mã/MST để lọc hoặc bấm Tải thêm.`;
+		}
+		return `Hiển thị ${shown} nhà cung cấp (NCC ngưng hoạt động bị khóa chọn).`;
+	};
+
+	PP.openQuickCreateSupplierModal = function (onCreated, opts = {}) {
+		const groups = (opts && opts.supplierGroups) || [];
+		PP.openModal({
+			title: "Tạo nhanh Nhà cung cấp (Supplier)",
+			bodyHtml: `
+				<div id="sup-qc-err"></div>
+				<div style="display:flex;flex-direction:column;gap:12px;">
+					<div class="pp-field">
+						<label class="pp-label">Tên nhà cung cấp <span class="pp-req">*</span></label>
+						<input type="text" id="sup-qc-name" class="pp-input" placeholder="VD: Công ty TNHH Dược phẩm An Khang" value="${PP.escape(
+							(opts && opts.defaultName) || ""
+						)}" />
+					</div>
+					<div class="pp-form-grid">
+						<div class="pp-field">
+							<label class="pp-label">Loại nhà cung cấp</label>
+							<select id="sup-qc-type" class="pp-select">
+								<option value="Company">Doanh nghiệp (Company)</option>
+								<option value="Individual">Cá nhân (Individual)</option>
+								<option value="Partnership">Hợp danh (Partnership)</option>
+							</select>
+						</div>
+						<div class="pp-field">
+							<label class="pp-label">Nhóm nhà cung cấp</label>
+							<select id="sup-qc-group" class="pp-select">
+								<option value="">-- Mặc định --</option>
+								${groups.map((g) => `<option value="${PP.escape(g)}">${PP.escape(g)}</option>`).join("")}
+							</select>
+						</div>
+					</div>
+					<div class="pp-form-grid">
+						<div class="pp-field">
+							<label class="pp-label">Mã số thuế</label>
+							<input type="text" id="sup-qc-tax" class="pp-input pp-mono" placeholder="0301234567" />
+						</div>
+						<div class="pp-field">
+							<label class="pp-label">Số điện thoại</label>
+							<input type="text" id="sup-qc-phone" class="pp-input" placeholder="02838123456" />
+						</div>
+					</div>
+					<div class="pp-field">
+						<label class="pp-label">Email liên hệ</label>
+						<input type="email" id="sup-qc-email" class="pp-input" placeholder="sales@nhacungcap.vn" />
+					</div>
+				</div>
+			`,
+			footerHtml: `
+				<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+				<button type="button" class="pp-btn pp-btn-primary" id="sup-qc-save">＋ Tạo &amp; Chọn NCC</button>
+			`,
+			onMount() {
+				const nameEl = document.getElementById("sup-qc-name");
+				if (nameEl) nameEl.focus();
+				document.getElementById("sup-qc-save").onclick = async () => {
+					const btn = document.getElementById("sup-qc-save");
+					const errBox = document.getElementById("sup-qc-err");
+					errBox.innerHTML = "";
+					const supplierName = document.getElementById("sup-qc-name").value.trim();
+					if (!supplierName) {
+						errBox.innerHTML = `<div class="pp-alert pp-alert-error">Tên nhà cung cấp là bắt buộc.</div>`;
+						return;
+					}
+					btn.disabled = true;
+					try {
+						const created = await PP.call(
+							"pharma_supply_chain.api.suppliers.create_supplier",
+							{
+								payload: {
+									supplier_name: supplierName,
+									supplier_type: document.getElementById("sup-qc-type").value,
+									supplier_group: document.getElementById("sup-qc-group").value,
+									tax_id: document.getElementById("sup-qc-tax").value.trim(),
+									mobile_no: document
+										.getElementById("sup-qc-phone")
+										.value.trim(),
+									email_id: document.getElementById("sup-qc-email").value.trim(),
+								},
+							}
+						);
+						PP.closeModal();
+						PP.toast(`Đã tạo nhà cung cấp ${created.supplier_name}.`);
+						if (typeof onCreated === "function") onCreated(created);
+					} catch (err) {
+						btn.disabled = false;
+						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
+					}
+				};
+			},
+		});
+	};
+
+	PP.bindSupplierPicker = function ({
+		searchInputId,
+		selectId,
+		addBtnId,
+		moreBtnId,
+		hintId,
+		state,
+		onSelect,
+	}) {
+		const searchEl = document.getElementById(searchInputId);
+		const selectEl = document.getElementById(selectId);
+		const addBtn = document.getElementById(addBtnId);
+		const moreBtn = document.getElementById(moreBtnId);
+		const hintEl = document.getElementById(hintId);
+
+		function updateUi() {
+			if (selectEl) {
+				selectEl.innerHTML = PP.renderSupplierOptionsHtml(
+					state.items,
+					state.selectedObj,
+					state.selected
+				);
+				if (state.selected) selectEl.value = state.selected;
+			}
+			if (hintEl) hintEl.textContent = PP.supplierPickerHintText(state);
+			if (moreBtn) {
+				moreBtn.style.display = state.has_more ? "inline-flex" : "none";
+				moreBtn.disabled = false;
+			}
+		}
+
+		async function fetchPage(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.suppliers.search_suppliers", {
+				query: (state.query || "").trim(),
+				limit: 20,
+				offset: append ? (state.items || []).length : 0,
+				include_disabled: 1,
+			});
+			const nextItems = (res && res.items) || [];
+			if (append) {
+				const seen = new Set((state.items || []).map((s) => s.name));
+				state.items = [
+					...(state.items || []),
+					...nextItems.filter((s) => !seen.has(s.name)),
+				];
+			} else {
+				state.items = nextItems;
+			}
+			state.total = Number((res && res.total) || state.items.length);
+			state.has_more = Boolean(res && res.has_more);
+			if (res && res.supplier_groups) state.supplierGroups = res.supplier_groups;
+			updateUi();
+		}
+
+		let debounceTimer = null;
+		if (searchEl && selectEl) {
+			searchEl.oninput = () => {
+				state.query = searchEl.value;
+				clearTimeout(debounceTimer);
+				debounceTimer = setTimeout(async () => {
+					try {
+						await fetchPage(false);
+					} catch (err) {
+						PP.toast(err.message, "error");
+					}
+				}, 250);
+			};
+		}
+
+		if (moreBtn) {
+			moreBtn.onclick = async () => {
+				moreBtn.disabled = true;
+				try {
+					await fetchPage(true);
+				} catch (err) {
+					moreBtn.disabled = false;
+					PP.toast(err.message, "error");
+				}
+			};
+		}
+
+		if (selectEl) {
+			selectEl.onchange = () => {
+				state.selected = selectEl.value;
+				state.selectedObj =
+					(state.items || []).find((s) => s.name === state.selected) ||
+					(state.selectedObj && state.selectedObj.name === state.selected
+						? state.selectedObj
+						: null);
+				if (typeof onSelect === "function") onSelect(state.selected, state.selectedObj);
+			};
+		}
+
+		if (addBtn && selectEl) {
+			addBtn.onclick = () => {
+				PP.openQuickCreateSupplierModal(
+					(created) => {
+						state.items = [
+							created,
+							...(state.items || []).filter((s) => s.name !== created.name),
+						];
+						state.total = Number(state.total || 0) + 1;
+						state.selected = created.name;
+						state.selectedObj = created;
+						updateUi();
+						if (typeof onSelect === "function") onSelect(created.name, created);
+					},
+					{
+						defaultName: (state.query || "").trim(),
+						supplierGroups: state.supplierGroups || [],
+					}
+				);
+			};
+		}
+
+		updateUi();
 	};
 
 	PP.ensureParties = async function (force = false) {

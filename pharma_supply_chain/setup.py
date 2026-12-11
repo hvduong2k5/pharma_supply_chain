@@ -396,6 +396,14 @@ def setup_pharma_defaults():
 				("Pharma Pharmacist", ("select", "read", "create", "write")),
 			),
 		),
+		(
+			"Supplier",
+			(
+				("Purchase Manager", ("select", "read", "create", "write")),
+				("Stock Manager", ("select", "read", "create", "write")),
+				("Purchase User", ("select", "read", "create")),
+			),
+		),
 	):
 		if frappe.db.exists("DocType", target_dt):
 			from frappe.permissions import add_permission, update_permission_property
@@ -403,9 +411,10 @@ def setup_pharma_defaults():
 			for role, ptypes in role_grants:
 				if not frappe.db.exists("Role", role):
 					continue
+				check_key = "write" if "write" in ptypes else "create"
 				if not frappe.db.exists(
 					"Custom DocPerm",
-					{"parent": target_dt, "role": role, "permlevel": 0, "write": 1},
+					{"parent": target_dt, "role": role, "permlevel": 0, check_key: 1},
 				):
 					add_permission(target_dt, role, 0, ptype="read")
 					for ptype in ptypes:
