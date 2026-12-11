@@ -101,6 +101,83 @@ def _get_sales_return_roles():
 	return roles
 
 
+def _expected_warehouse_company(settings):
+	"""Reference company for sales-warehouse validation (#92): other configured
+	warehouses first, then Global Defaults, then the first Company."""
+	for wh_key in ("quarantine_warehouse", "return_warehouse"):
+		wh = settings.get(wh_key)
+		if wh and frappe.db.exists("Warehouse", wh):
+			comp = frappe.db.get_value("Warehouse", wh, "company")
+			if comp:
+				return comp
+	default_comp = frappe.db.get_single_value("Global Defaults", "default_company")
+	if default_comp and frappe.db.exists("Company", default_comp):
+		return default_comp
+	return frappe.db.get_value("Company", {}, "name")
+
+
+def _warehouse_validation_state(settings=None):
+	"""Describe whether Pharmacy Settings.sales_warehouse is a usable sales
+	warehouse: configured, exists, leaf, same company, not restricted (#92)."""
+	settings = settings or _get_settings_dict()
+	wh = (settings.get("sales_warehouse") or "").strip()
+	state = {"warehouse": wh, "valid": False, "reason": "", "company": None}
+	if not wh:
+		state["reason"] = "Chưa cấu hình kho bán hàng trong Pharmacy Settings."
+		return state
+	if not frappe.db.exists("Warehouse", wh):
+		state["reason"] = f"Kho bán hàng đã cấu hình '{wh}' không tồn tại."
+		return state
+	meta = frappe.get_meta("Warehouse")
+	fields = ["is_group", "company"]
+	optional = {}
+	for fieldname in ("pharma_is_restricted_for_sale", "disabled"):
+		if meta.has_field(fieldname):
+			fields.append(fieldname)
+			optional[fieldname] = True
+	row = frappe.db.get_value("Warehouse", wh, fields, as_dict=True)
+	state["company"] = row.company
+	if cint(row.is_group):
+		state["reason"] = (
+			f"Kho bán hàng đã cấu hình '{wh}' là kho tổng (nhóm), không xuất bán trực tiếp được."
+		)
+	elif optional.get("pharma_is_restricted_for_sale") and cint(row.get("pharma_is_restricted_for_sale")):
+		state["reason"] = f"Kho bán hàng đã cấu hình '{wh}' bị cấm bán."
+	elif optional.get("disabled") and cint(row.get("disabled")):
+		state["reason"] = f"Kho bán hàng đã cấu hình '{wh}' đã bị vô hiệu hóa."
+	else:
+		expected_company = _expected_warehouse_company(settings)
+		if expected_company and row.company != expected_company:
+			state["reason"] = f"Kho bán hàng đã cấu hình '{wh}' thuộc công ty khác ({row.company})."
+		else:
+			state["valid"] = True
+	return state
+
+
+def _require_valid_sales_warehouse(settings=None):
+	state = _warehouse_validation_state(settings)
+	if not state["valid"]:
+		frappe.throw(
+			_(
+				"{0} Quản lý vui lòng mở Cài đặt kho (Pharmacy Settings) để cấu hình kho bán hàng hợp lệ."
+			).format(state["reason"])
+		)
+	return state["warehouse"], state["company"]
+
+
+@frappe.whitelist()
+def get_sales_warehouse_config():
+	"""Current validated sales-warehouse state for the invoice form (#92)."""
+	_require_authenticated()
+	state = _warehouse_validation_state()
+	return {
+		"warehouse": state["warehouse"],
+		"valid": state["valid"],
+		"reason": state["reason"],
+		"company": state["company"],
+	}
+
+
 def _get_default_company(settings=None):
 	settings = settings or _get_settings_dict()
 	for wh_key in ("sales_warehouse", "quarantine_warehouse", "return_warehouse"):
@@ -472,6 +549,16 @@ def list_items(search: str = "", item_group: str = "", limit: int = 20, start: i
 		it["sales_qty"] = bin_qty.get((it.item_code, sales_wh), 0.0)
 		it["quarantine_qty"] = bin_qty.get((it.item_code, quar_wh), 0.0)
 		it["uoms"] = _normalize_item_uoms(uoms.get(it.item_code, []), it.stock_uom)
+		# Sellable availability at the configured sales warehouse (#93):
+		# FEFO batches only (Released, unexpired, physical minus reserved);
+		# serial-managed items count Active serials instead.
+		avail_qty, fefo_batch, _fefo_exp = (0.0, None, None)
+		if sales_wh:
+			avail_qty, fefo_batch, _fefo_exp = _find_fefo_batch(it.item_code, sales_wh)
+			if cint(it.get("has_serial_no")):
+				avail_qty = float(_count_available_serials(it.item_code, sales_wh))
+		it["available_qty"] = flt(avail_qty)
+		it["fefo_batch"] = fefo_batch
 
 	return {
 		"items": items,
@@ -479,6 +566,62 @@ def list_items(search: str = "", item_group: str = "", limit: int = 20, start: i
 		"has_next": start + limit < total,
 		"limit": limit,
 		"start": start,
+	}
+
+
+@frappe.whitelist()
+def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
+	"""Search sellable items with available stock at the configured sales
+	warehouse for the invoice form (#93). Only items with available_qty > 0
+	are returned; paging scans candidates in list_items order (bounded)."""
+	_require_authenticated()
+	sales_wh, _company = _require_valid_sales_warehouse()
+	bounded_limit = min(max(cint(limit) or 20, 1), 50)
+	bounded_start = max(cint(start), 0)
+	need = bounded_start + bounded_limit
+	collected = []
+	scanned = 0
+	offset = 0
+	while offset < 500 and len(collected) < need:
+		page = list_items(search=search, limit=100, start=offset)
+		page_items = page.get("items") or []
+		if not page_items:
+			break
+		for it in page_items:
+			scanned += 1
+			if cint(it.get("disabled")):
+				continue
+			if flt(it.get("available_qty")) <= 0:
+				continue
+			collected.append(
+				{
+					"item_code": it["item_code"],
+					"item_name": it["item_name"],
+					"stock_uom": it["stock_uom"],
+					"sell_rate": flt(it.get("sell_rate")),
+					"uoms": it.get("uoms") or [],
+					"has_batch_no": cint(it.get("has_batch_no")),
+					"has_serial_no": cint(it.get("has_serial_no")),
+					"pharma_active_ingredient": it.get("pharma_active_ingredient") or "",
+					"pharma_strength": it.get("pharma_strength") or "",
+					"pharma_dosage_form": it.get("pharma_dosage_form") or "",
+					"pharma_is_prescription_drug": cint(it.get("pharma_is_prescription_drug")),
+					"available_qty": flt(it.get("available_qty")),
+					"fefo_batch": it.get("fefo_batch"),
+				}
+			)
+			if len(collected) >= need:
+				break
+		offset += len(page_items)
+		if not page.get("has_next"):
+			break
+	return {
+		"items": collected[bounded_start:need],
+		"scanned": scanned,
+		"has_next": len(collected) > need,
+		"warehouse": sales_wh,
+		"limit": bounded_limit,
+		"start": bounded_start,
 	}
 
 
@@ -1602,9 +1745,26 @@ def create_sales_invoice(payload: str | dict):
 	frappe.has_permission("Sales Invoice", "create", throw=True)
 	data = frappe._dict(_parse_json(payload, {}))
 	settings = _get_settings_dict()
-	company = data.get("company") or _get_default_company(settings)
+	# AI-R4 follow-up (#92): invoices may only leave the configured sales
+	# warehouse; a payload naming any other warehouse is rejected outright.
+	sales_wh, sales_company = _require_valid_sales_warehouse(settings)
+	payload_company = (data.get("company") or "").strip()
+	if payload_company and sales_company and payload_company != sales_company:
+		frappe.throw(
+			_("Công ty trên hóa đơn ({0}) không khớp công ty của kho bán hàng đã cấu hình ({1}).").format(
+				payload_company, sales_company
+			)
+		)
+	company = sales_company or payload_company or _get_default_company(settings)
 	currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
-	default_wh = data.get("warehouse") or settings.get("sales_warehouse")
+	payload_wh = (data.get("warehouse") or "").strip()
+	if payload_wh and payload_wh != sales_wh:
+		frappe.throw(
+			_(
+				"Hóa đơn chỉ được xuất từ kho bán hàng đã cấu hình ({0}); kho gửi lên ({1}) bị từ chối."
+			).format(sales_wh, payload_wh)
+		)
+	default_wh = sales_wh
 	customer = (data.get("customer") or "").strip()
 	if not customer:
 		frappe.throw(_("Vui lòng chọn Khách hàng."))
@@ -1641,6 +1801,13 @@ def create_sales_invoice(payload: str | dict):
 		qty = flt(r.get("qty"))
 		if not item_code or qty <= 0:
 			frappe.throw(_("Mỗi dòng bán hàng phải có Mã hàng và Số lượng > 0."))
+		row_wh = (r.get("warehouse") or "").strip()
+		if row_wh and row_wh != sales_wh:
+			frappe.throw(
+				_("Dòng {0} gửi kho ({1}) khác kho bán hàng đã cấu hình ({2}); giao dịch bị từ chối.").format(
+					item_code, row_wh, sales_wh
+				)
+			)
 		stock_uom = frappe.db.get_value("Item", item_code, "stock_uom") or "Viên"
 		chosen_uom = (r.get("uom") or stock_uom).strip()
 		rate = flt(r.get("rate"))
@@ -1658,7 +1825,7 @@ def create_sales_invoice(payload: str | dict):
 			"qty": qty,
 			"uom": chosen_uom,
 			"rate": rate,
-			"warehouse": r.get("warehouse") or default_wh,
+			"warehouse": default_wh,
 		}
 		batch_no = (r.get("batch_no") or "").strip()
 		if batch_no:

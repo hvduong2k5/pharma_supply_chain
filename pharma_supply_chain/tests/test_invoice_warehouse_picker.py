@@ -1,0 +1,457 @@
+"""Issue #92/#93 regression tests: configured sales warehouse only, and
+invoice item search limited to items with sellable available stock.
+
+Fixtures reuse the shared helpers from test_prescription_ai (#52) so item
+and settings state is forced back to known values regardless of site data.
+"""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, flt, now_datetime, today
+
+from pharma_supply_chain.api.portal import (
+	create_sales_invoice,
+	get_sales_warehouse_config,
+	search_invoice_items,
+)
+from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.tests.test_prescription_ai import (
+	COMPANY,
+	CUSTOMER,
+	Q_WH,
+	R_WH,
+	S_WH,
+	_ensure_item_forced,
+	_ensure_warehouse_forced,
+	_force_pharmacy_settings,
+)
+
+OTHER_COMPANY = "ZZ92 Other Company"
+AVAIL_ITEM = "ZZ92-AVAIL"
+SERIAL_ITEM = "ZZ92-SERIAL"
+
+
+def _stock_entry(rows):
+	se = frappe.get_doc(
+		{
+			"doctype": "Stock Entry",
+			"stock_entry_type": "Material Receipt",
+			"company": COMPANY,
+			"items": rows,
+		}
+	)
+	se.insert(ignore_permissions=True)
+	se.submit()
+	return se
+
+
+def _make_batch(batch_id, item_code, expiry_days, quality="Released"):
+	if not frappe.db.exists("Batch", batch_id):
+		frappe.get_doc(
+			{
+				"doctype": "Batch",
+				"batch_id": batch_id,
+				"item": item_code,
+				"expiry_date": add_days(today(), 180),
+			}
+		).insert(ignore_permissions=True)
+	frappe.db.set_value("Batch", batch_id, "pharma_quality_status", quality)
+	frappe.db.set_value("Batch", batch_id, "expiry_date", add_days(today(), expiry_days))
+
+
+class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		# Clean CI sites may lack base fixtures (e.g. Warehouse Type
+		# "Transit") that Company.on_update needs for default warehouses.
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+		if not frappe.db.exists("Company", COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": COMPANY,
+					"abbr": "PAI",
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+		if not frappe.db.exists("Company", OTHER_COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": OTHER_COMPANY,
+					"abbr": "ZO",
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+		for full_name, wh_name, restricted in (
+			(Q_WH, "Quarantine", 1),
+			(S_WH, "Sales", 0),
+			(R_WH, "Return", 1),
+		):
+			_ensure_warehouse_forced(full_name, wh_name, restricted)
+		if not frappe.db.exists("Customer", CUSTOMER):
+			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+			terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": CUSTOMER,
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		_ensure_item_forced(AVAIL_ITEM, item_name="ZZ92 Avail Drug 10mg", ingredient="zz92-avail")
+		_ensure_item_forced("ZZ92-NOSTOCK", item_name="ZZ92 Nostock Drug 10mg", ingredient="zz92-nostock")
+		_ensure_item_forced("ZZ92-QONLY", item_name="ZZ92 Qonly Drug 10mg", ingredient="zz92-qonly")
+		_ensure_item_forced(
+			"ZZ92-HOLD",
+			item_name="ZZ92 Hold Drug 10mg",
+			ingredient="zz92-hold",
+			has_batch_no=1,
+			create_new_batch=0,
+			has_expiry_date=1,
+			shelf_life_in_days=365,
+		)
+		_ensure_item_forced(
+			"ZZ92-EXPIRED",
+			item_name="ZZ92 Expired Drug 10mg",
+			ingredient="zz92-expired",
+			has_batch_no=1,
+			create_new_batch=0,
+			has_expiry_date=1,
+			shelf_life_in_days=365,
+		)
+		_ensure_item_forced(
+			"ZZ92-BATCH",
+			item_name="ZZ92 Batch Drug 10mg",
+			ingredient="zz92-batch",
+			has_batch_no=1,
+			create_new_batch=0,
+			has_expiry_date=1,
+			shelf_life_in_days=365,
+		)
+		_ensure_item_forced(
+			SERIAL_ITEM, item_name="ZZ92 Serial Device", ingredient="zz92-serial", has_serial_no=1
+		)
+
+		_make_batch("ZZ92-LOT-HOLD", "ZZ92-HOLD", 180, quality="Hold")
+		# Expired only after receipt: Stock Entry refuses already-expired batches.
+		_make_batch("ZZ92-LOT-EXP", "ZZ92-EXPIRED", 180, quality="Released")
+		_make_batch("ZZ92-LOT-OK", "ZZ92-BATCH", 180, quality="Released")
+
+		# Receipts are topped up to known levels only, so committed leftovers
+		# from a previous local run cannot duplicate serials or inflate stock.
+		def _bin_qty(code, warehouse):
+			return flt(frappe.db.get_value("Bin", {"item_code": code, "warehouse": warehouse}, "actual_qty"))
+
+		rows = []
+		for code, warehouse, target, extra in (
+			(AVAIL_ITEM, S_WH, 50, {}),
+			("ZZ92-QONLY", Q_WH, 30, {}),
+			("ZZ92-HOLD", S_WH, 20, {"batch_no": "ZZ92-LOT-HOLD", "use_serial_batch_fields": 1}),
+			("ZZ92-EXPIRED", S_WH, 20, {"batch_no": "ZZ92-LOT-EXP", "use_serial_batch_fields": 1}),
+			("ZZ92-BATCH", S_WH, 40, {"batch_no": "ZZ92-LOT-OK", "use_serial_batch_fields": 1}),
+		):
+			missing = target - _bin_qty(code, warehouse)
+			if missing > 0:
+				rows.append(
+					{
+						"item_code": code,
+						"t_warehouse": warehouse,
+						"qty": missing,
+						"uom": "Viên",
+						"basic_rate": 1000,
+						**extra,
+					}
+				)
+		existing_serials = set(
+			frappe.get_all(
+				"Serial No",
+				filters={"name": ["in", ["ZZ92-SN-01", "ZZ92-SN-02", "ZZ92-SN-03"]]},
+				pluck="name",
+				limit=0,
+			)
+			or []
+		)
+		missing_serials = [s for s in ("ZZ92-SN-01", "ZZ92-SN-02", "ZZ92-SN-03") if s not in existing_serials]
+		if missing_serials:
+			rows.append(
+				{
+					"item_code": SERIAL_ITEM,
+					"t_warehouse": S_WH,
+					"qty": len(missing_serials),
+					"uom": "Viên",
+					"basic_rate": 5000,
+					"serial_no": "\n".join(missing_serials),
+					"use_serial_batch_fields": 1,
+				}
+			)
+		if rows:
+			_stock_entry(rows)
+
+		frappe.db.set_value("Batch", "ZZ92-LOT-EXP", "expiry_date", add_days(today(), -5))
+		cls._seed_pagination_items()
+
+	@classmethod
+	def _seed_pagination_items(cls):
+		frappe.db.sql("DELETE FROM `tabBin` WHERE name LIKE 'ZZ92-PG-BIN-%'")
+		now = str(now_datetime())
+		for i in range(1, 106):
+			code = f"ZZ92-PG-{i:03d}"
+			_ensure_item_forced(code, item_name=f"ZZ92 PG Drug {i:03d}", ingredient="zz92-pg")
+			frappe.db.sql(
+				"INSERT INTO `tabBin` (name, creation, modified, modified_by, owner, docstatus,"
+				" idx, item_code, warehouse, actual_qty, reserved_qty, projected_qty, valuation_rate)"
+				" VALUES (%s,%s,%s,%s,%s,0,0,%s,%s,7,0,7,1000)",
+				(f"ZZ92-PG-BIN-{i:03d}", now, now, "Administrator", "Administrator", code, S_WH),
+			)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		_force_pharmacy_settings()
+		self._ensure_fixture_stock()
+
+	def _ensure_fixture_stock(self):
+		# Top fixture stock back up to known levels so each test is
+		# independent of execution order / earlier invoice submissions.
+		rows = []
+		avail = flt(frappe.db.get_value("Bin", {"item_code": AVAIL_ITEM, "warehouse": S_WH}, "actual_qty"))
+		if avail < 50:
+			rows.append(
+				{
+					"item_code": AVAIL_ITEM,
+					"t_warehouse": S_WH,
+					"qty": 50 - avail,
+					"uom": "Viên",
+					"basic_rate": 1000,
+				}
+			)
+		batch_qty = flt(
+			frappe.db.get_value("Bin", {"item_code": "ZZ92-BATCH", "warehouse": S_WH}, "actual_qty")
+		)
+		if batch_qty < 40:
+			rows.append(
+				{
+					"item_code": "ZZ92-BATCH",
+					"t_warehouse": S_WH,
+					"qty": 40 - batch_qty,
+					"uom": "Viên",
+					"basic_rate": 1000,
+					"batch_no": "ZZ92-LOT-OK",
+					"use_serial_batch_fields": 1,
+				}
+			)
+		active_serials = frappe.db.count(
+			"Serial No",
+			{"item_code": SERIAL_ITEM, "warehouse": S_WH, "status": "Active"},
+		)
+		if active_serials < 3:
+			missing = 3 - active_serials
+			serial_names = "\n".join(f"ZZ92-SN-T{frappe.generate_hash(length=4)}-{i}" for i in range(missing))
+			rows.append(
+				{
+					"item_code": SERIAL_ITEM,
+					"t_warehouse": S_WH,
+					"qty": missing,
+					"uom": "Viên",
+					"basic_rate": 5000,
+					"serial_no": serial_names,
+					"use_serial_batch_fields": 1,
+				}
+			)
+		if rows:
+			_stock_entry(rows)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		_force_pharmacy_settings()
+		super().tearDown()
+
+	def _payload(self, **overrides):
+		payload = {
+			"customer": CUSTOMER,
+			"submit": 1,
+			"update_stock": 1,
+			"items": [{"item_code": AVAIL_ITEM, "qty": 2, "uom": "Viên", "rate": 2000}],
+		}
+		payload.update(overrides)
+		return payload
+
+	# --- #92 warehouse configuration ---
+
+	def test_valid_config_and_invoice_uses_configured_warehouse(self):
+		config = get_sales_warehouse_config()
+		self.assertTrue(config["valid"], config)
+		self.assertEqual(config["warehouse"], S_WH)
+		result = create_sales_invoice(self._payload())
+		inv = frappe.get_doc("Sales Invoice", result["name"])
+		self.assertEqual(inv.set_warehouse, S_WH)
+		self.assertEqual(inv.items[0].warehouse, S_WH)
+		self.assertEqual(inv.docstatus, 1)
+
+	def test_payload_other_warehouse_rejected(self):
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice(self._payload(warehouse=Q_WH))
+		row_spoof = self._payload(
+			items=[{"item_code": AVAIL_ITEM, "qty": 1, "uom": "Viên", "rate": 2000, "warehouse": R_WH}]
+		)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice(row_spoof)
+
+	def test_unconfigured_sales_warehouse_blocks_create(self):
+		# Bypass the Settings document validate (mandatory/distinct rules)
+		# to simulate a cleared/misconfigured sales warehouse row.
+		frappe.db.set_single_value("Pharmacy Settings", "sales_warehouse", "")
+		try:
+			config = get_sales_warehouse_config()
+			self.assertFalse(config["valid"])
+			with self.assertRaises(frappe.ValidationError):
+				create_sales_invoice(self._payload())
+			with self.assertRaises(frappe.ValidationError):
+				search_invoice_items(search="ZZ92")
+		finally:
+			_force_pharmacy_settings()
+
+	def _ensure_named_warehouse(self, warehouse_name, company, is_group=0):
+		existing = frappe.db.get_value(
+			"Warehouse", {"warehouse_name": warehouse_name, "company": company}, "name"
+		)
+		if existing:
+			return frappe._dict(name=existing)
+		return frappe.get_doc(
+			{
+				"doctype": "Warehouse",
+				"warehouse_name": warehouse_name,
+				"company": company,
+				"is_group": is_group,
+			}
+		).insert(ignore_permissions=True)
+
+	def test_invalid_sales_warehouse_configs(self):
+		other_wh = self._ensure_named_warehouse("ZZ92 Other Wh", OTHER_COMPANY)
+		group_wh = self._ensure_named_warehouse("ZZ92 Group Wh", COMPANY, is_group=1)
+		for label, wh in (
+			("quarantine", Q_WH),
+			("return", R_WH),
+			("other-company", other_wh.name),
+			("group", group_wh.name),
+		):
+			with self.subTest(config=label):
+				# Bypass Settings validate (distinct-warehouse rules) to
+				# simulate a misconfigured sales warehouse row.
+				frappe.db.set_single_value("Pharmacy Settings", "sales_warehouse", wh)
+				try:
+					config = get_sales_warehouse_config()
+					self.assertFalse(config["valid"], config)
+					with self.assertRaises(frappe.ValidationError):
+						create_sales_invoice(self._payload())
+				finally:
+					_force_pharmacy_settings()
+
+	def test_company_spoof_rejected(self):
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice(self._payload(company=OTHER_COMPANY))
+
+	# --- #93 invoice item search with available stock ---
+
+	def test_search_only_returns_available_stock(self):
+		avail = search_invoice_items(search="ZZ92 Avail", limit=5)
+		self.assertEqual(avail["warehouse"], S_WH)
+		self.assertEqual([row["item_code"] for row in avail["items"]], [AVAIL_ITEM])
+		# Compare against the live Bin quantity: a prior failed-submit test
+		# can leave Bin at an intermediate value despite fixture top-ups.
+		bin_avail = flt(
+			frappe.db.get_value("Bin", {"item_code": AVAIL_ITEM, "warehouse": S_WH}, "actual_qty")
+		)
+		self.assertGreater(bin_avail, 0)
+		self.assertEqual(avail["items"][0]["available_qty"], bin_avail)
+
+		batch = search_invoice_items(search="zz92-batch", limit=5)
+		bin_batch = flt(
+			frappe.db.get_value("Bin", {"item_code": "ZZ92-BATCH", "warehouse": S_WH}, "actual_qty")
+		)
+		self.assertEqual(batch["items"][0]["available_qty"], bin_batch)
+		self.assertEqual(batch["items"][0]["fefo_batch"], "ZZ92-LOT-OK")
+
+		serial = search_invoice_items(search="ZZ92 Serial", limit=5)
+		active_serials = frappe.db.count(
+			"Serial No",
+			{"item_code": SERIAL_ITEM, "warehouse": S_WH, "status": "Active"},
+		)
+		self.assertEqual(serial["items"][0]["available_qty"], float(active_serials))
+		self.assertGreater(active_serials, 0)
+
+		for term in ("ZZ92 Nostock", "ZZ92 Qonly", "ZZ92 Hold", "ZZ92 Expired"):
+			with self.subTest(term=term):
+				self.assertEqual(search_invoice_items(search=term, limit=5)["items"], [])
+
+	def test_search_pagination_beyond_first_100_items(self):
+		page0 = search_invoice_items(search="ZZ92 PG", limit=20, start=0)
+		self.assertEqual(len(page0["items"]), 20)
+		page5 = search_invoice_items(search="ZZ92 PG", limit=20, start=100)
+		self.assertEqual(len(page5["items"]), 5)
+		self.assertFalse(page5["has_next"])
+		self.assertFalse(
+			{row["item_code"] for row in page0["items"]} & {row["item_code"] for row in page5["items"]}
+		)
+
+	def test_disabled_item_with_stock_is_excluded_from_search(self):
+		_ensure_item_forced("ZZ92-DISABLED", item_name="ZZ92 Disabled Drug", ingredient="zz92-disabled")
+		frappe.db.set_value("Item", "ZZ92-DISABLED", "disabled", 1, update_modified=False)
+		now = str(now_datetime())
+		frappe.db.sql(
+			"INSERT INTO `tabBin` (name, creation, modified, modified_by, owner, docstatus,"
+			" idx, item_code, warehouse, actual_qty, reserved_qty, projected_qty, valuation_rate)"
+			" VALUES (%s,%s,%s,%s,%s,0,0,%s,%s,9,0,9,1000)",
+			("ZZ92-DISABLED-BIN", now, now, "Administrator", "Administrator", "ZZ92-DISABLED", S_WH),
+		)
+		result = search_invoice_items(search="ZZ92 Disabled", limit=5)
+		self.assertNotIn("ZZ92-DISABLED", [row["item_code"] for row in result["items"]])
+
+	def test_available_qty_note_fields_do_not_affect_invoice_total(self):
+		payload = self._payload(
+			items=[
+				{
+					"item_code": AVAIL_ITEM,
+					"qty": 2,
+					"uom": "Viên",
+					"rate": 2000,
+					"available_qty": 999,
+					"sales_qty": 999,
+				}
+			]
+		)
+		result = create_sales_invoice(payload)
+		self.assertEqual(flt(result["grand_total"]), 4000.0)
+		inv = frappe.get_doc("Sales Invoice", result["name"])
+		self.assertEqual(len(inv.items), 1)
+
+	def test_create_invoice_rechecks_stock_at_submit(self):
+		payload = self._payload(items=[{"item_code": AVAIL_ITEM, "qty": 60, "uom": "Viên", "rate": 2000}])
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice(payload)
+
+	def test_serial_item_search_and_invoice(self):
+		result = search_invoice_items(search="ZZ92 Serial", limit=5)
+		self.assertEqual(result["items"][0]["available_qty"], 3.0)
+		payload = self._payload(
+			items=[
+				{
+					"item_code": SERIAL_ITEM,
+					"qty": 1,
+					"uom": "Viên",
+					"rate": 5000,
+					"serial_no": "ZZ92-SN-01",
+				}
+			]
+		)
+		created = create_sales_invoice(payload)
+		self.assertEqual(created["docstatus"], 1)

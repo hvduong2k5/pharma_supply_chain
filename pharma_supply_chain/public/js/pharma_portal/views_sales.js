@@ -7,6 +7,14 @@
 		const boot = PP.state.boot;
 		const caps = (boot && boot.capabilities) || {};
 		const settings = (boot && boot.settings) || {};
+		// Fresh validated sales-warehouse state (#92): refreshed on load and
+		// every time the create form opens so config changes never go stale.
+		let salesWhConfig = {
+			warehouse: settings.sales_warehouse || "",
+			valid: !!settings.sales_warehouse,
+			reason: "",
+		};
+		const rowSearchQueries = {};
 
 		let showCreate = false;
 
@@ -34,25 +42,35 @@
 			}).catch(() => []);
 		}
 
-		const [, parties, customerSearchInit, catalogItems, allBatches] = await Promise.all([
-			loadInvoices(),
-			PP.ensureParties(),
-			PP.call("pharma_supply_chain.api.customers.search_customers", {
-				query: "",
-				limit: 20,
-				offset: 0,
-			}),
-			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
-			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
-			loadPrescriptions(),
-		]);
+		const [, parties, customerSearchInit, catalogItems, allBatches, , salesWhCfg] =
+			await Promise.all([
+				loadInvoices(),
+				PP.ensureParties(),
+				PP.call("pharma_supply_chain.api.customers.search_customers", {
+					query: "",
+					limit: 20,
+					offset: 0,
+				}),
+				PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
+				PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
+				loadPrescriptions(),
+				PP.call("pharma_supply_chain.api.portal.get_sales_warehouse_config").catch(
+					() => null
+				),
+			]);
+		if (salesWhCfg) salesWhConfig = salesWhCfg;
 		const itemMap = {};
 		catalogItems.forEach((it) => {
 			itemMap[it.item_code] = it;
 		});
 
 		const firstOtc =
-			catalogItems.find((i) => !i.pharma_is_prescription_drug) || catalogItems[0] || {};
+			catalogItems.find(
+				(i) => !i.pharma_is_prescription_drug && Number(i.available_qty || 0) > 0
+			) ||
+			catalogItems.find((i) => Number(i.available_qty || 0) > 0) ||
+			catalogItems[0] ||
+			{};
 		const sinvCustomerState = {
 			query: "",
 			items: (customerSearchInit && customerSearchInit.items) || [],
@@ -62,7 +80,7 @@
 		};
 		let formHeader = {
 			customer: "",
-			warehouse: settings.sales_warehouse || "",
+			warehouse: salesWhConfig.warehouse || settings.sales_warehouse || "",
 			pharma_prescription: "",
 			submit: true,
 		};
@@ -210,22 +228,22 @@
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Kho xuất hàng <span class="pp-req">*</span></label>
-								<select id="sinv-warehouse" class="pp-select">
-									${warehouses
-										.map(
-											(w) =>
-												`<option value="${PP.escape(w.name)}" ${
-													w.name === formHeader.warehouse
-														? "selected"
-														: ""
-												}>${PP.escape(w.name)} ${
-													w.pharma_is_restricted_for_sale
-														? "(Cấm xuất bán)"
-														: "(Kho thương mại)"
-												}</option>`
-										)
-										.join("")}
-								</select>
+								${
+									salesWhConfig.valid
+										? `<select id="sinv-warehouse" class="pp-select" disabled>
+												<option value="${PP.escape(salesWhConfig.warehouse)}">${PP.escape(
+												salesWhConfig.warehouse
+										  )} (Kho bán hàng đã cấu hình)</option>
+											</select>
+											<div class="pp-help">Chỉ xuất từ kho bán hàng trong Cài đặt kho (Pharmacy Settings).</div>`
+										: `<div class="pp-alert pp-alert-error">${PP.escape(
+												salesWhConfig.reason ||
+													"Chưa cấu hình kho bán hàng hợp lệ."
+										  )} Quản lý vui lòng mở Cài đặt kho (Pharmacy Settings).</div>
+											<select id="sinv-warehouse" class="pp-select" disabled>
+												<option value="">-- Chưa cấu hình kho bán hàng --</option>
+											</select>`
+								}
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Đơn thuốc đính kèm (bắt buộc nếu có thuốc ETC)</label>
@@ -276,12 +294,35 @@
 												ln.uom || (itemObj && itemObj.stock_uom) || "";
 											const cf = PP.getConversionFactor(itemObj, activeUom);
 											const baseUom = (itemObj && itemObj.stock_uom) || "";
+											const pickerPool = catalogItems.filter(
+												(it) => Number(it.available_qty || 0) > 0
+											);
+											if (
+												ln.item_code &&
+												itemObj &&
+												!pickerPool.some(
+													(it) => it.item_code === ln.item_code
+												)
+											) {
+												pickerPool.unshift(itemObj);
+											}
+											const stockNote =
+												ln.item_code && itemObj
+													? `Còn ${PP.fmtNum(
+															Number(itemObj.available_qty || 0)
+													  )} ${PP.escape(
+															itemObj.stock_uom || ""
+													  )} khả dụng tại kho bán`
+													: "";
 											return `
 										<tr>
 											<td>
+												<input type="search" class="pp-input sinv-ln-search" data-idx="${idx}" placeholder="Tìm mã, tên, hoạt chất..." value="${PP.escape(
+												rowSearchQueries[idx] || ""
+											)}" />
 												<select class="pp-select sinv-ln-item" data-idx="${idx}">
 													<option value="">-- Chọn mặt hàng --</option>
-													${catalogItems
+													${pickerPool
 														.map(
 															(it) =>
 																`<option value="${PP.escape(
@@ -296,10 +337,13 @@
 																	it.pharma_is_prescription_drug
 																		? " [ETC]"
 																		: ""
-																}</option>`
+																} (Còn ${PP.fmtNum(
+																	Number(it.available_qty || 0)
+																)})</option>`
 														)
 														.join("")}
 												</select>
+												<div class="pp-help sinv-ln-stock" data-idx="${idx}" style="color:#b91c1c;">${stockNote}</div>
 											</td>
 											<td>
 												<input type="number" min="1" step="any" class="pp-input sinv-ln-qty" data-idx="${idx}" value="${PP.escape(
@@ -376,7 +420,9 @@
 							</label>
 							<div style="display:flex;gap:8px;">
 								<button type="button" class="pp-btn" id="sinv-cancel-btn">Hủy</button>
-								<button type="button" class="pp-btn pp-btn-primary" id="sinv-save-btn">Lưu Hóa đơn bán</button>
+								<button type="button" class="pp-btn pp-btn-primary" id="sinv-save-btn" ${
+									salesWhConfig.valid ? "" : "disabled"
+								}>Lưu Hóa đơn bán</button>
 							</div>
 						</div>
 					</div>
@@ -496,8 +542,19 @@
 				</div>
 			`;
 
-			document.getElementById("sinv-toggle-new").onclick = () => {
+			document.getElementById("sinv-toggle-new").onclick = async () => {
 				showCreate = !showCreate;
+				if (showCreate) {
+					// Re-read the configured warehouse every time the form opens
+					// so a manager config change is never served stale (#92).
+					const cfg = await PP.call(
+						"pharma_supply_chain.api.portal.get_sales_warehouse_config"
+					).catch(() => null);
+					if (cfg) {
+						salesWhConfig = cfg;
+						formHeader.warehouse = cfg.warehouse || "";
+					}
+				}
 				render();
 			};
 
@@ -589,6 +646,72 @@
 					};
 				});
 
+				const updateStockNote = (idx) => {
+					const note = container.querySelector(`.sinv-ln-stock[data-idx="${idx}"]`);
+					const item = itemMap[formLines[idx].item_code];
+					if (note) {
+						note.textContent =
+							item && item.available_qty != null
+								? `Còn ${PP.fmtNum(Number(item.available_qty || 0))} ${
+										item.stock_uom || ""
+								  } khả dụng tại kho bán`
+								: "";
+					}
+				};
+
+				const loadItemOptions = async (idx, query) => {
+					const sel = container.querySelector(`.sinv-ln-item[data-idx="${idx}"]`);
+					if (!sel) return;
+					try {
+						const res = await PP.call(
+							"pharma_supply_chain.api.portal.search_invoice_items",
+							{ search: query, limit: 20, start: 0 }
+						);
+						const rows = (res && res.items) || [];
+						rows.forEach((it) => {
+							itemMap[it.item_code] = it;
+						});
+						const current = formLines[idx].item_code;
+						const optionHtml = (it) =>
+							`<option value="${PP.escape(it.item_code)}" ${
+								it.item_code === current ? "selected" : ""
+							}>${PP.escape(it.item_code)} — ${PP.escape(it.item_name)}${
+								it.pharma_is_prescription_drug ? " [ETC]" : ""
+							} (Còn ${PP.fmtNum(Number(it.available_qty || 0))})</option>`;
+						let html = rows.map(optionHtml).join("");
+						if (
+							current &&
+							itemMap[current] &&
+							!rows.some((r) => r.item_code === current)
+						) {
+							html = optionHtml(itemMap[current]) + html;
+						}
+						sel.innerHTML =
+							`<option value="">-- Chọn mặt hàng --</option>` +
+							(html ||
+								`<option value="" disabled>-- Không có mặt hàng còn tồn --</option>`);
+						updateStockNote(idx);
+					} catch (err) {
+						const note = container.querySelector(`.sinv-ln-stock[data-idx="${idx}"]`);
+						if (note) {
+							note.textContent = "Không tải được danh sách hàng tồn: " + err.message;
+						}
+					}
+				};
+
+				const searchTimers = {};
+				container.querySelectorAll(".sinv-ln-search").forEach((input) => {
+					input.oninput = () => {
+						const idx = Number(input.getAttribute("data-idx"));
+						rowSearchQueries[idx] = input.value;
+						clearTimeout(searchTimers[idx]);
+						searchTimers[idx] = setTimeout(
+							() => loadItemOptions(idx, input.value.trim()),
+							300
+						);
+					};
+				});
+
 				container.querySelectorAll(".sinv-ln-uom").forEach((sel) => {
 					sel.onchange = () => {
 						syncFormState();
@@ -635,6 +758,12 @@
 					const btn = document.getElementById("sinv-save-btn");
 					const errBox = document.getElementById("sinv-form-err");
 					errBox.innerHTML = "";
+					if (!salesWhConfig.valid) {
+						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							salesWhConfig.reason || "Chưa cấu hình kho bán hàng hợp lệ."
+						)} Quản lý vui lòng mở Cài đặt kho (Pharmacy Settings).</div>`;
+						return;
+					}
 					btn.disabled = true;
 					try {
 						const res = await PP.call(
