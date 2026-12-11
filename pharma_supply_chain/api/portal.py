@@ -161,6 +161,7 @@ def _compute_capabilities(roles):
 	return {
 		"is_admin": is_admin,
 		"can_manage_qc": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
+		"can_hold_batch": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
 		"can_edit_settings": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
 		"can_manage_items": bool({"Stock Manager", "Item Manager", "System Manager"}.intersection(role_set)),
 		"can_buy_stock": bool(

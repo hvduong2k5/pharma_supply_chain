@@ -204,11 +204,46 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 		pr.submit()
 		return batch_id
 
-	def test_stock_user_cannot_release_or_hold_batch(self):
+	def test_stock_user_cannot_release_but_can_hold_batch(self):
+		# INV-07: stock keeper may hold (reason mandatory); release stays manager-only.
 		batch_id = self._seed_quarantine_batch("TPR-LOT-USER", 60, 10)
 		frappe.set_user(STOCK_USER)
 		self.assertRaises(frappe.PermissionError, release_batch_from_form, batch_id, 5, "Attempt")
-		self.assertRaises(frappe.PermissionError, hold_batch, batch_id, "Attempt hold")
+		self.assertRaises(frappe.ValidationError, hold_batch, batch_id, "   ")
+		hold_res = hold_batch(batch_id, "Nghi ngờ cảm quan")
+		self.assertEqual(hold_res["status"], "Hold")
+		batch_doc = frappe.get_doc("Batch", batch_id)
+		self.assertEqual(batch_doc.pharma_quality_status, "Hold")
+		self.assertEqual(batch_doc.pharma_hold_reason, "Nghi ngờ cảm quan")
+		self.assertEqual(batch_doc.pharma_approved_by, STOCK_USER)
+		self.assertIsNotNone(batch_doc.pharma_approved_on)
+
+	def test_stock_user_hold_transfers_sales_stock_to_quarantine(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-USER2", 60, 10)
+		frappe.set_user(STOCK_MGR)
+		release_batch_from_form(batch_id, 10, "Released for hold transfer")
+		frappe.set_user(STOCK_USER)
+		hold_res = hold_batch(batch_id, "Kiểm tra lại cảm quan")
+		self.assertEqual(hold_res["status"], "Hold")
+		self.assertTrue(hold_res["transfer"])
+		self.assertEqual(hold_res["transferred_qty"], 10)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=S_WH), 0)
+		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=ITEM, warehouse=Q_WH), 10)
+
+	def test_stock_user_cannot_hold_recalled_batch(self):
+		batch_id = self._seed_quarantine_batch("TPR-LOT-USER-REC", 60, 10)
+		frappe.set_user(STOCK_MGR)
+		recall = frappe.get_doc(
+			{
+				"doctype": "Drug Recall",
+				"reason": "Supplier recall notice",
+				"batches": [{"item_code": ITEM, "batch_no": batch_id}],
+			}
+		)
+		recall.insert()
+		recall.submit()
+		frappe.set_user(STOCK_USER)
+		self.assertRaises(frappe.ValidationError, hold_batch, batch_id, "Attempt hold recalled")
 
 	def test_stock_manager_release_and_hold_audit_trail(self):
 		batch_id = self._seed_quarantine_batch("TPR-LOT-MGR", 60, 10)

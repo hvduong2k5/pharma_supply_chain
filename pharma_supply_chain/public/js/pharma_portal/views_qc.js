@@ -397,7 +397,9 @@
 			const b = detail.batch;
 			const st = b.pharma_quality_status;
 			const canRelease = caps.can_manage_qc && ["Quarantine", "Hold"].includes(st);
-			const canHold = caps.can_manage_qc && ["Quarantine", "Released"].includes(st);
+			const canHold =
+				(caps.can_hold_batch ?? caps.can_manage_qc) &&
+				["Quarantine", "Released"].includes(st);
 			const restrictedBalances = (detail.balances || []).filter(
 				(w) =>
 					(w.role_tag === "Quarantine" || w.role_tag === "Return") &&
