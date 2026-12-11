@@ -661,11 +661,13 @@ def _call_gemini_vision(api_key, image_bytes, mime_type, settings=None):
 	model = settings.get("model") or "gemini-2.5-flash"
 	timeout = settings.get("timeout_seconds") or 25
 	max_attempts = max(1, int(settings.get("max_retries") or 3))
-	url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+	# AI-R1.7 (#75): Never place API credentials in the query string — use provider header.
+	url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+	headers = {"x-goog-api-key": api_key}
 	last_exc = None
 	for attempt in range(max_attempts):
 		try:
-			resp = requests.post(url, json=payload, timeout=timeout)
+			resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
 		except requests.RequestException as exc:
 			last_exc = exc
 			if attempt < max_attempts - 1:
@@ -877,13 +879,61 @@ def _check_scan_rate_limit():
 		frappe.logger("pharma_ai").warning(f"Rate-limit check skipped (cache unavailable): {exc}")
 
 
-def _mark_scan_failed(doc, exc):
-	"""Record a failed live-AI scan visibly instead of swallowing it (AI-08)."""
+_QUERY_SECRET_RE = re.compile(r"([?&](?:key|api_key|apikey|token|access_token)=)[^&\s'\"#<>]+", re.IGNORECASE)
+_HEADER_SECRET_RE = re.compile(
+	r"((?:x-goog-api-key|authorization)\s*[:=]\s*)(?:Bearer\s+)?[^\s,'\";\n\r\}]+",
+	re.IGNORECASE,
+)
+_GOOGLE_KEY_RE = re.compile(r"AIza[0-9A-Za-z\-_]{16,}")
+_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
+_INLINE_DATA_RE = re.compile(r'(["\']?data["\']?\s*:\s*["\'])[A-Za-z0-9+/=\s]{64,}(["\'])')
+_LONG_B64_RE = re.compile(r"[A-Za-z0-9+/]{120,}={0,2}")
+
+
+def _sanitize_ai_error(exc, *, api_key: str | None = None, doc=None) -> str:
+	"""Redact API keys, auth headers, URL secrets, image blobs, and patient PII before logging (#75)."""
+	text = str(exc or "Unknown AI error")
+
+	secrets = []
+	for candidate in (
+		api_key,
+		(getattr(frappe, "conf", None) or {}).get("gemini_api_key"),
+		os.environ.get("GEMINI_API_KEY"),
+	):
+		if candidate and isinstance(candidate, str) and candidate.strip():
+			secrets.append(candidate.strip())
+	for secret in sorted(set(secrets), key=len, reverse=True):
+		text = text.replace(secret, "[REDACTED_KEY]")
+
+	text = _QUERY_SECRET_RE.sub(r"\1[REDACTED_KEY]", text)
+	text = _HEADER_SECRET_RE.sub(r"\1[REDACTED_KEY]", text)
+	text = _GOOGLE_KEY_RE.sub("[REDACTED_KEY]", text)
+	text = _BEARER_RE.sub("Bearer [REDACTED_KEY]", text)
+	text = _INLINE_DATA_RE.sub(r"\1[REDACTED_DATA]\2", text)
+	text = _LONG_B64_RE.sub("[REDACTED_DATA]", text)
+
+	if doc is not None:
+		for fieldname, token in (
+			("patient_name", "[REDACTED_PATIENT]"),
+			("customer", "[REDACTED_CUSTOMER]"),
+			("prescription_image", "[REDACTED_FILE]"),
+			("raw_ocr_text", "[REDACTED_OCR]"),
+		):
+			val = (doc.get(fieldname) or "").strip() if isinstance(doc.get(fieldname), str) else ""
+			if len(val) >= 2:
+				text = text.replace(val, token)
+
+	return text[:500]
+
+
+def _mark_scan_failed(doc, exc, *, api_key: str | None = None):
+	"""Record a failed live-AI scan visibly with redacted error text (AI-08, #75)."""
+	safe_msg = _sanitize_ai_error(exc, api_key=api_key, doc=doc)
 	doc.scan_status = "Failed"
-	doc.ai_scan_error = str(exc)[:1000]
+	doc.ai_scan_error = safe_msg
 	doc.ai_mode = "Gemini Failed"
 	doc.save()
-	frappe.log_error(message=str(exc), title="Gemini Prescription Scan Failed")
+	frappe.log_error(message=safe_msg, title="Gemini Prescription Scan Failed")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -948,7 +998,8 @@ def scan_prescription(docname: str):
 			)
 		except Exception as exc:
 			# Queue unavailable: run inline so the scan still completes.
-			frappe.logger("pharma_ai").warning(f"Enqueue failed, running scan inline: {exc}")
+			safe_exc = _sanitize_ai_error(exc, api_key=api_key, doc=doc)
+			frappe.logger("pharma_ai").warning(f"Enqueue failed, running scan inline: {safe_exc}")
 			return _run_scan(docname)
 		return {"name": doc.name, "ai_mode": "", "items_count": 0, "scan_status": "Processing"}
 
@@ -993,7 +1044,7 @@ def _run_scan(docname: str):
 			ai_mode = f"Gemini Live ({settings.get('model') or 'gemini-2.5-flash'})"
 		except Exception as exc:
 			doc.ai_latency_ms = int((time.time() - started_at) * 1000)
-			_mark_scan_failed(doc, exc)
+			_mark_scan_failed(doc, exc, api_key=api_key)
 			return {
 				"name": doc.name,
 				"ai_mode": doc.ai_mode,

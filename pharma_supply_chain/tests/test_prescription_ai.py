@@ -50,6 +50,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	_mock_scan_result,
 	_resolve_matched_item,
 	_run_scan,
+	_sanitize_ai_error,
 	_search_items,
 	_validate_image_size,
 	create_prescription_from_scan,
@@ -511,12 +512,47 @@ class TestCallGeminiVision(TestCase):
 			result = _call_gemini_vision("k", b"img-bytes", "image/png", SETTINGS)
 		args, kwargs = mock_post.call_args
 		self.assertIn("gemini-2.5-flash", args[0])
+		self.assertNotIn("?key=", args[0])
+		self.assertEqual(kwargs["headers"].get("x-goog-api-key"), "k")
 		prompt = kwargs["json"]["contents"][0]["parts"][0]["text"]
 		self.assertNotIn("Danh mục Item ERPNext", prompt)
 		self.assertNotIn("PARA-500", prompt)
 		self.assertNotIn("matched_item", prompt)
 		self.assertNotIn("interaction_warnings", prompt)
 		self.assertEqual(result["items"][0]["extracted_drug_name"], "Paracetamol 500mg")
+
+	def test_api_key_sent_via_header_never_in_url(self):
+		"""AI-R1.7 (#75): Gemini API key must be sent in x-goog-api-key header, never URL query string."""
+		secret_key = "AIzaSySecretKey1234567890abcdef"
+		resp = FakeResp(200, GOOD_ENVELOPE)
+		with (
+			patch.object(pai.requests, "post", return_value=resp) as mock_post,
+			patch.object(pai.time, "sleep"),
+		):
+			_call_gemini_vision(secret_key, b"img-bytes", "image/png", SETTINGS)
+		args, kwargs = mock_post.call_args
+		self.assertNotIn(secret_key, args[0])
+		self.assertNotIn("key=", args[0].lower())
+		self.assertEqual(kwargs["headers"]["x-goog-api-key"], secret_key)
+
+	def test_sanitize_ai_error_redacts_keys_urls_headers_base64_and_patient_pii(self):
+		"""AI-R1.7 (#75): Error sanitizer strips credentials, image data, and patient PII."""
+		secret = "AIzaSyTestSecret9999888877776666"
+		b64_blob = "A" * 160
+		raw_exc = RuntimeError(
+			f"HTTP 500 for https://generativelanguage.googleapis.com/v1beta?key={secret} "
+			f"x-goog-api-key: {secret} Authorization: Bearer tok12345 "
+			f"patient=Nguyen Van Bi Mat data={b64_blob}"
+		)
+		fake_doc = frappe._dict({"patient_name": "Nguyen Van Bi Mat", "customer": "CUST-SECRET"})
+		cleaned = _sanitize_ai_error(raw_exc, api_key=secret, doc=fake_doc)
+		self.assertNotIn(secret, cleaned)
+		self.assertNotIn("tok12345", cleaned)
+		self.assertNotIn("Nguyen Van Bi Mat", cleaned)
+		self.assertNotIn(b64_blob, cleaned)
+		self.assertIn("[REDACTED_KEY]", cleaned)
+		self.assertIn("[REDACTED_PATIENT]", cleaned)
+		self.assertIn("[REDACTED_DATA]", cleaned)
 
 	def test_retries_on_429_then_success(self):
 		responses = [FakeResp(429), FakeResp(200, GOOD_ENVELOPE)]
@@ -2897,3 +2933,53 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		scan.patient_name = "Edit While Draft Linked"
 		with self.assertRaises(frappe.ValidationError):
 			scan.save()
+
+	def test_gemini_failure_redacts_api_key_and_patient_data_from_scan_and_error_log(self):
+		"""AI-R1.7 (#75): Failed scan fields and Error Log never expose API key, image data, or patient PII."""
+		secret_key = "AIzaSyLeakCheckSecret001122334455"
+		patient_pii = "Tran Thi Rieng Tu"
+		b64_chunk = "B" * 150
+		fdoc = create_test_file()
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": patient_pii,
+				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		before_logs = set(
+			frappe.get_all("Error Log", filters={"method": "Gemini Prescription Scan Failed"}, pluck="name")
+		)
+		leaky_exc = requests.HTTPError(
+			f"500 Server Error for url: https://generativelanguage.googleapis.com/v1beta?key={secret_key} "
+			f"patient={patient_pii} payload={b64_chunk}"
+		)
+		with (
+			patch.dict(pai.os.environ, {"GEMINI_API_KEY": secret_key}),
+			patch.object(pai, "_call_gemini_vision", side_effect=leaky_exc),
+		):
+			res = _run_scan(scan.name)
+
+		self.assertEqual(res["scan_status"], "Failed")
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Failed")
+		self.assertNotIn(secret_key, scan.ai_scan_error or "")
+		self.assertNotIn(patient_pii, scan.ai_scan_error or "")
+		self.assertNotIn(b64_chunk, scan.ai_scan_error or "")
+		self.assertIn("[REDACTED_KEY]", scan.ai_scan_error or "")
+
+		after_logs = frappe.get_all(
+			"Error Log",
+			filters={"method": "Gemini Prescription Scan Failed"},
+			fields=["name", "error"],
+		)
+		new_logs = [row for row in after_logs if row.name not in before_logs]
+		self.assertTrue(new_logs, "Expected Error Log entry for failed scan")
+		for log_row in new_logs:
+			body = log_row.error or ""
+			self.assertNotIn(secret_key, body)
+			self.assertNotIn(patient_pii, body)
+			self.assertNotIn(b64_chunk, body)
