@@ -61,7 +61,17 @@ def validate_governance(doc, content_fields):
 	if before and old_status in ("Approved", "Retired"):
 
 		def content(value):
-			return [row.as_dict() for row in value] if isinstance(value, list) else value
+			if not isinstance(value, list):
+				return "" if value is None else str(value)
+			volatile = {"name", "creation", "modified", "modified_by", "owner"}
+			return [
+				{
+					key: ("" if val is None else str(val))
+					for key, val in row.as_dict().items()
+					if key not in volatile and not key.startswith("_")
+				}
+				for row in value
+			]
 
 		if any(content(doc.get(field)) != content(before.get(field)) for field in content_fields):
 			frappe.throw(_("Reviewed clinical content is immutable; create a new version."))
