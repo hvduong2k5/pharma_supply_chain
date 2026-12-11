@@ -16,6 +16,7 @@ import io
 import re
 
 import frappe
+from frappe import _
 
 from pharma_supply_chain.clinical_data import normalize_term, require_reviewer
 
@@ -91,7 +92,7 @@ def extract_rows(pdf_bytes):
 	try:
 		import pdfplumber
 	except ImportError:
-		frappe.throw("Cần pdfplumber để trích xuất PDF danh mục tương tác của Bộ Y tế.")
+		frappe.throw(_("Cần pdfplumber để trích xuất PDF danh mục tương tác của Bộ Y tế."))
 	rows, rejects, previous = [], [], None
 	with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
 		for page_no, page in enumerate(pdf.pages, start=1):
@@ -333,9 +334,9 @@ def import_moh_rows(
 			)
 		processed += 1
 		if commit_batches and processed % batch_size == 0:
-			frappe.db.commit()
+			frappe.db.commit()  # nosemgrep
 	if commit_batches:
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep
 	return report
 
 

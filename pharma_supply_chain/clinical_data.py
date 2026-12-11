@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
@@ -28,7 +29,7 @@ class PharmaActiveIngredient(Document):
 		self.normalized_name = normalize_term(self.ingredient_name)
 		self.normalized_key = hashlib.sha256(self.normalized_name.encode()).hexdigest()
 		if not self.normalized_name:
-			frappe.throw("Ingredient name is required.")
+			frappe.throw(_("Ingredient name is required."))
 		terms = {normalize_term(v) for v in (self.synonyms or "").splitlines() if normalize_term(v)}
 		terms.discard(self.normalized_name)
 		self.synonyms = "\n".join(sorted(terms))
@@ -39,7 +40,7 @@ class PharmaActiveIngredient(Document):
 			if other.name != self.name and (
 				{self.normalized_name, *terms} & {other.normalized_name, *(other.synonyms or "").splitlines()}
 			):
-				frappe.throw("Ingredient name or synonym is already assigned to another ingredient.")
+				frappe.throw(_("Ingredient name or synonym is already assigned to another ingredient."))
 		validate_governance(self, ("ingredient_name", "normalized_name", "synonyms"))
 
 
@@ -56,18 +57,18 @@ def validate_governance(doc, content_fields):
 		"Retired": {"Retired"},
 	}
 	if status not in allowed.get(old_status, set()):
-		frappe.throw("Invalid clinical review transition.")
+		frappe.throw(_("Invalid clinical review transition."))
 	if before and old_status in ("Approved", "Retired"):
 
 		def content(value):
 			return [row.as_dict() for row in value] if isinstance(value, list) else value
 
 		if any(content(doc.get(field)) != content(before.get(field)) for field in content_fields):
-			frappe.throw("Reviewed clinical content is immutable; create a new version.")
+			frappe.throw(_("Reviewed clinical content is immutable; create a new version."))
 	if status != old_status and status in ("Approved", "Rejected", "Retired"):
 		require_reviewer()
 		if not (doc.review_notes or "").strip():
-			frappe.throw("A clinical review decision requires review notes.")
+			frappe.throw(_("A clinical review decision requires review notes."))
 		doc.reviewed_by = frappe.session.user
 		doc.reviewed_on = now_datetime()
 	else:
@@ -144,7 +145,7 @@ def validate_item_ingredients(doc, method=None):
 			require_reviewer()
 	for row in doc.get("pharma_ingredients") or []:
 		if row.ingredient in seen:
-			frappe.throw("An Item cannot contain the same normalized ingredient twice.")
+			frappe.throw(_("An Item cannot contain the same normalized ingredient twice."))
 		seen.add(row.ingredient)
 		old = old_rows.get(row.ingredient)
 		unchanged = old and all(
@@ -156,7 +157,7 @@ def validate_item_ingredients(doc, method=None):
 		elif row.review_status == "Approved":
 			require_reviewer()
 			if frappe.db.get_value("Pharma Active Ingredient", row.ingredient, "status") != "Approved":
-				frappe.throw("Only an approved ingredient can be mapped as Approved.")
+				frappe.throw(_("Only an approved ingredient can be mapped as Approved."))
 			row.reviewed_by, row.reviewed_on = frappe.session.user, now_datetime()
 		else:
 			row.reviewed_by, row.reviewed_on = None, None

@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 from pharma_supply_chain.catalog_import import CATALOG_FILE, _drug_rows
@@ -53,7 +54,7 @@ class PharmaCatalogImport(Document):
 	def validate(self):
 		require_reviewer()
 		if not self.is_new():
-			frappe.throw("Import reports are immutable; import a new source version.")
+			frappe.throw(_("Import reports are immutable; import a new source version."))
 
 
 class PharmaMappingReview(Document):
@@ -67,7 +68,7 @@ class PharmaMappingReview(Document):
 			or self.source_checksum != batch.source_checksum
 			or self.source_version != batch.source_version
 		):
-			frappe.throw("Mapping provenance must match its import batch.")
+			frappe.throw(_("Mapping provenance must match its import batch."))
 		if before:
 			for field in (
 				"import_batch",
@@ -81,7 +82,7 @@ class PharmaMappingReview(Document):
 				"candidates",
 			):
 				if self.get(field) != before.get(field):
-					frappe.throw("Source provenance is immutable.")
+					frappe.throw(_("Source provenance is immutable."))
 		validate_governance(self, ("item", "components", "composition_confirmed"))
 		for row in self.components or []:
 			# Mapping audit is minted by the Item hook only when actually applied.
@@ -89,14 +90,14 @@ class PharmaMappingReview(Document):
 			row.reviewed_by = row.reviewed_on = None
 		if self.status == "Approved":
 			if not self.item or not self.components or not self.composition_confirmed:
-				frappe.throw("Confirm the full source composition and select an Item before approval.")
+				frappe.throw(_("Confirm the full source composition and select an Item before approval."))
 			seen = set()
 			for row in self.components:
 				if (
 					row.ingredient in seen
 					or frappe.db.get_value("Pharma Active Ingredient", row.ingredient, "status") != "Approved"
 				):
-					frappe.throw("Every component must be unique and refer to an approved ingredient.")
+					frappe.throw(_("Every component must be unique and refer to an approved ingredient."))
 				seen.add(row.ingredient)
 
 	def on_update(self):
@@ -107,7 +108,7 @@ class PharmaMappingReview(Document):
 		item.check_permission("write")
 		if any(row.review_status == "Approved" for row in item.get("pharma_ingredients") or []):
 			frappe.throw(
-				"An approved mapping already exists; retire/review it explicitly before replacement."
+				_("An approved mapping already exists; retire/review it explicitly before replacement.")
 			)
 		item.set("pharma_ingredients", [])
 		for row in self.components:
@@ -223,7 +224,7 @@ def import_catalog_mappings(
 		try:
 			components = parse_composition(row[13], row[8])
 		except ValueError as exc:
-			components, error = [], "; ".join(filter(None, (error, str(exc))))
+			components, error = [], "; ".join(part for part in (error, str(exc)) if part)
 		queue = frappe.get_doc(
 			{
 				"doctype": "Pharma Mapping Review",
@@ -273,7 +274,7 @@ def import_catalog_mappings(
 		if ambiguous:
 			queue.set("components", [])
 			queue.parse_error = "; ".join(
-				filter(None, (error, "Ambiguous ingredient synonym; manual review required"))
+				part for part in (error, "Ambiguous ingredient synonym; manual review required") if part
 			)
 			error = queue.parse_error
 		queue.insert()
@@ -290,7 +291,7 @@ def import_catalog_mappings(
 		)
 		processed += 1
 		if commit_batches and processed % batch_size == 0:
-			frappe.db.commit()
+			frappe.db.commit()  # nosemgrep
 	report.sort(key=lambda entry: entry["row"])
 	# Internal finalization only; external report ORM saves are prohibited.
 	frappe.db.set_value(
@@ -304,5 +305,5 @@ def import_catalog_mappings(
 		},
 	)
 	if commit_batches:
-		frappe.db.commit()
+		frappe.db.commit()  # nosemgrep
 	return frappe.get_doc("Pharma Catalog Import", key).as_dict()

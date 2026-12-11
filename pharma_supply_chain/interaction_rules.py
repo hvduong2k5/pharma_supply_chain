@@ -5,6 +5,7 @@ import json
 from urllib.parse import urlparse
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate, today
 
@@ -37,12 +38,12 @@ class PharmaInteractionEvidence(Document):
 
 	def validate(self):
 		if self.source_url and urlparse(self.source_url).scheme not in ("https", "http"):
-			frappe.throw("Evidence URL must be HTTP(S); no automatic fetching is performed.")
+			frappe.throw(_("Evidence URL must be HTTP(S); no automatic fetching is performed."))
 		if not all(
 			str(self.get(field) or "").strip()
 			for field in ("citation", "source", "source_version", "excerpt")
 		):
-			frappe.throw("Evidence requires a citation, source, version and supporting excerpt.")
+			frappe.throw(_("Evidence requires a citation, source, version and supporting excerpt."))
 		validate_governance(self, EVIDENCE_FIELDS)
 
 
@@ -57,24 +58,24 @@ class PharmaInteractionRule(Document):
 
 	def validate(self):
 		if self.ingredient_a == self.ingredient_b:
-			frappe.throw("Interaction rules require two distinct ingredients.")
+			frappe.throw(_("Interaction rules require two distinct ingredients."))
 		self.ingredient_a, self.ingredient_b = sorted((self.ingredient_a, self.ingredient_b))
 		self.rule_key = stable_key([self.ingredient_a, self.ingredient_b, self.source, self.source_version])
 		if not self.evidence:
-			frappe.throw("Every interaction rule must link supporting evidence, including drafts.")
+			frappe.throw(_("Every interaction rule must link supporting evidence, including drafts."))
 		if self.effective_to and getdate(self.effective_to) < getdate(self.effective_from):
-			frappe.throw("Effective end date cannot precede start date.")
+			frappe.throw(_("Effective end date cannot precede start date."))
 		if len({row.evidence for row in self.evidence}) != len(self.evidence):
-			frappe.throw("Duplicate evidence links are not allowed.")
+			frappe.throw(_("Duplicate evidence links are not allowed."))
 		validate_governance(self, RULE_FIELDS)
 		if self.status == "Approved":
 			for ingredient in (self.ingredient_a, self.ingredient_b):
 				if frappe.db.get_value("Pharma Active Ingredient", ingredient, "status") != "Approved":
-					frappe.throw("Rule approval requires approved ingredients.")
+					frappe.throw(_("Rule approval requires approved ingredients."))
 			for row in self.evidence:
 				doc = frappe.get_doc("Pharma Interaction Evidence", row.evidence)
 				if not is_audited_approval(doc):
-					frappe.throw("Rule approval requires approved, audited evidence.")
+					frappe.throw(_("Rule approval requires approved, audited evidence."))
 
 
 def is_audited_approval(doc):
@@ -129,7 +130,7 @@ def export_rules():
 	rules, evidence = [], {}
 	for name in frappe.get_list("Pharma Interaction Rule", pluck="name", limit=201, order_by="name asc"):
 		if len(rules) == 200:
-			frappe.throw("Export is limited to 200 rules; use Desk Data Export for larger catalogs.")
+			frappe.throw(_("Export is limited to 200 rules; use Desk Data Export for larger catalogs."))
 		doc = frappe.get_doc("Pharma Interaction Rule", name)
 		doc.check_permission("read")
 		row = {field: doc.get(field) for field in RULE_FIELDS if field != "evidence"}
@@ -148,25 +149,25 @@ def export_rules():
 
 
 @frappe.whitelist()
-def import_rules(payload):
+def import_rules(payload: str | dict):
 	"""JSON round trip always stages Draft; never trusts imported status or audit."""
 	require_reviewer()
 	if isinstance(payload, str):
 		if len(payload) > 2_000_000:
-			frappe.throw("Rule import exceeds the 2 MB limit.")
+			frappe.throw(_("Rule import exceeds the 2 MB limit."))
 		payload = json.loads(payload)
 	if not isinstance(payload, dict) or payload.get("schema") != EXCHANGE_SCHEMA:
-		frappe.throw("Unsupported clinical exchange schema.")
+		frappe.throw(_("Unsupported clinical exchange schema."))
 	rules, sources = payload.get("rules"), payload.get("evidence")
 	if not isinstance(rules, list) or not isinstance(sources, dict) or len(rules) > 200 or len(sources) > 400:
-		frappe.throw("Invalid or oversized clinical import.")
+		frappe.throw(_("Invalid or oversized clinical import."))
 	# Savepoint protects bench callers that catch exceptions; no partial clinical import.
 	frappe.db.savepoint("clinical_rule_import")
 	try:
 		links = {}
 		for key, values in sources.items():
 			if not isinstance(values, dict) or set(values) - set(EVIDENCE_FIELDS):
-				frappe.throw("Unknown evidence fields (imported audit/status is prohibited).")
+				frappe.throw(_("Unknown evidence fields (imported audit/status is prohibited)."))
 			doc = frappe.get_doc({"doctype": "Pharma Interaction Evidence", **values, "status": "Draft"})
 			doc.autoname()
 			if not frappe.db.exists(doc.doctype, doc.name):
@@ -174,17 +175,17 @@ def import_rules(payload):
 			else:
 				existing = frappe.get_doc(doc.doctype, doc.name)
 				if any(str(existing.get(f) or "") != str(doc.get(f) or "") for f in EVIDENCE_FIELDS):
-					frappe.throw("Evidence identity collision; create a distinct source version.")
+					frappe.throw(_("Evidence identity collision; create a distinct source version."))
 			links[key] = doc.name
 		report = []
 		for values in rules:
 			if not isinstance(values, dict) or set(values) - {*RULE_FIELDS, "exported_status"}:
-				frappe.throw("Unknown rule fields (imported audit/status is prohibited).")
+				frappe.throw(_("Unknown rule fields (imported audit/status is prohibited)."))
 			data = {field: values.get(field) for field in RULE_FIELDS if field != "evidence"}
 			for field in ("ingredient_a", "ingredient_b"):
 				data[field] = resolve_ingredient(data[field])
 				if not data[field]:
-					frappe.throw("Resolve canonical ingredients before importing rules.")
+					frappe.throw(_("Resolve canonical ingredients before importing rules."))
 			data["evidence"] = [{"evidence": links[key]} for key in values.get("evidence", [])]
 			doc = frappe.get_doc({"doctype": "Pharma Interaction Rule", **data, "status": "Draft"})
 			doc.autoname()
@@ -202,7 +203,7 @@ def import_rules(payload):
 						else str(doc.get(field) or "")
 					)
 					if old != new:
-						frappe.throw("Rule version already exists with different content.")
+						frappe.throw(_("Rule version already exists with different content."))
 				report.append({"rule": doc.name, "outcome": "Unchanged"})
 			else:
 				doc.insert()
