@@ -121,8 +121,7 @@ def install_custom_fields():
 		{
 			"fieldname": "pharma_storage_condition",
 			"label": "Storage Condition",
-			"fieldtype": "Select",
-			"options": "\nAmbient\nCool (15-25 C)\nRefrigerated (2-8 C)\nFrozen\nProtect from Light",
+			"fieldtype": "Data",
 		},
 		{"fieldname": "pharma_manufacturer_name", "label": "Manufacturer", "fieldtype": "Data"},
 		{
@@ -405,6 +404,21 @@ def setup_pharma_defaults():
 				("Purchase User", ("select", "read", "create")),
 			),
 		),
+		(
+			"UOM",
+			(
+				("Stock User", ("select", "read", "create", "write", "delete")),
+				("Stock Manager", ("select", "read", "create", "write", "delete")),
+				("Item Manager", ("select", "read", "create", "write", "delete")),
+			),
+		),
+		(
+			"Item Group",
+			(
+				("Stock Manager", ("select", "read", "create", "write", "delete")),
+				("Item Manager", ("select", "read", "create", "write", "delete")),
+			),
+		),
 	):
 		if frappe.db.exists("DocType", target_dt):
 			from frappe.permissions import add_permission, update_permission_property
@@ -412,7 +426,7 @@ def setup_pharma_defaults():
 			for role, ptypes in role_grants:
 				if not frappe.db.exists("Role", role):
 					continue
-				check_key = "write" if "write" in ptypes else "create"
+				check_key = "delete" if "delete" in ptypes else ("write" if "write" in ptypes else "create")
 				if not frappe.db.exists(
 					"Custom DocPerm",
 					{"parent": target_dt, "role": role, "permlevel": 0, check_key: 1},

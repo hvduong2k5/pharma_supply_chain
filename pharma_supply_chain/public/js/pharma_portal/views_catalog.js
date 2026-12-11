@@ -442,7 +442,7 @@
 			});
 		}
 
-		function openItemModal(item) {
+		async function openItemModal(item) {
 			const isEdit = Boolean(item);
 			const ro = caps.can_manage_items ? "" : "disabled";
 			const it = item || {
@@ -478,9 +478,93 @@
 				"Frozen",
 				"Protect from Light",
 			];
+			const curStorage = (it.pharma_storage_condition || "").trim();
+			const isCustomStorage = Boolean(curStorage) && !storageOpts.includes(curStorage);
 			const uomSummary = (it.uoms || [])
 				.map((u) => `${u.uom} = ${u.conversion_factor}`)
 				.join(" · ");
+
+			const [groupInit, uomInit] = await Promise.all([
+				PP.call("pharma_supply_chain.api.catalog_masters.search_item_groups", {
+					query: "",
+					limit: 20,
+					offset: 0,
+					leaf_only: 1,
+				}).catch(() => ({
+					items: (parties.item_groups || []).map((g) => ({
+						name: g,
+						item_group_name: g,
+					})),
+					total: (parties.item_groups || []).length,
+					has_more: false,
+				})),
+				PP.call("pharma_supply_chain.api.catalog_masters.search_uoms", {
+					query: "",
+					limit: 20,
+					offset: 0,
+				}).catch(() => ({
+					items: (parties.uoms || ["Viên", "Vỉ", "Hộp", "Cái"]).map((u) => ({
+						name: u,
+						uom_name: u,
+					})),
+					total: (parties.uoms || []).length,
+					has_more: false,
+				})),
+			]);
+
+			const groupState = {
+				query: "",
+				items: (groupInit && groupInit.items) || [],
+				total: Number((groupInit && groupInit.total) || 0),
+				has_more: Boolean(groupInit && groupInit.has_more),
+				selected: it.item_group || "",
+			};
+			const uomState = {
+				query: "",
+				items: (uomInit && uomInit.items) || [],
+				total: Number((uomInit && uomInit.total) || 0),
+				has_more: Boolean(uomInit && uomInit.has_more),
+				selected: it.stock_uom || "Viên",
+			};
+
+			function renderGroupOpts() {
+				const list = groupState.items.slice();
+				if (groupState.selected && !list.some((g) => g.name === groupState.selected)) {
+					list.unshift({
+						name: groupState.selected,
+						item_group_name: groupState.selected,
+					});
+				}
+				if (!list.length)
+					return `<option value="">-- Không tìm thấy nhóm hàng --</option>`;
+				return list
+					.map(
+						(g) =>
+							`<option value="${PP.escape(g.name)}" ${
+								g.name === groupState.selected ? "selected" : ""
+							}>${PP.escape(g.item_group_name || g.name)}</option>`
+					)
+					.join("");
+			}
+
+			function renderUomOpts() {
+				const list = uomState.items.slice();
+				if (uomState.selected && !list.some((u) => u.name === uomState.selected)) {
+					list.unshift({ name: uomState.selected, uom_name: uomState.selected });
+				}
+				if (!list.length) return `<option value="">-- Không tìm thấy ĐVT --</option>`;
+				return list
+					.map(
+						(u) =>
+							`<option value="${PP.escape(u.name)}" ${
+								u.name === uomState.selected ? "selected" : ""
+							}>${PP.escape(u.uom_name || u.name)}</option>`
+					)
+					.join("");
+			}
+
+			const canCreateGroup = Boolean(caps.can_manage_item_groups && !ro);
+			const canCreateUom = Boolean(caps.can_manage_uoms && !isEdit && !ro);
 
 			PP.openModal({
 				title: isEdit
@@ -501,31 +585,82 @@
 							<input id="f-item-name" class="pp-input" value="${PP.escape(it.item_name)}" ${ro} />
 						</div>
 						<div class="pp-field">
-							<label class="pp-label">Nhóm hàng (Item Group)</label>
+							<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+								<label class="pp-label">Nhóm hàng (Item Group)</label>
+								${
+									canCreateGroup
+										? `<button type="button" class="pp-btn pp-btn-sm" id="f-ig-toggle-qc">＋ Tạo nhóm</button>`
+										: ""
+								}
+							</div>
+							${
+								!ro
+									? `<div style="display:flex;gap:4px;margin-bottom:4px;">
+										<input type="search" id="f-ig-search" class="pp-input" placeholder="Tìm nhóm hàng..." />
+										<button type="button" class="pp-btn pp-btn-sm" id="f-ig-more" style="display:${
+											groupState.has_more ? "inline-flex" : "none"
+										};white-space:nowrap;">Tải thêm</button>
+									</div>`
+									: ""
+							}
 							<select id="f-item-group" class="pp-select" ${ro}>
-								${(parties.item_groups || [])
-									.map(
-										(g) =>
-											`<option value="${PP.escape(g)}" ${
-												g === it.item_group ? "selected" : ""
-											}>${PP.escape(g)}</option>`
-									)
-									.join("")}
+								${renderGroupOpts()}
 							</select>
+							<div class="pp-help" id="f-ig-hint">Hiển thị ${groupState.items.length}/${
+					groupState.total
+				} nhóm hàng</div>
+							${
+								canCreateGroup
+									? `<div id="f-ig-qc-box" style="display:none;margin-top:6px;padding:8px;border:1px solid var(--pp-border);border-radius:8px;background:var(--pp-bg);">
+										<div style="display:flex;gap:6px;">
+											<input type="text" id="f-ig-qc-name" class="pp-input" placeholder="Nhập tên nhóm hàng mới..." />
+											<button type="button" class="pp-btn pp-btn-sm pp-btn-primary" id="f-ig-qc-save">Lưu</button>
+											<button type="button" class="pp-btn pp-btn-sm" id="f-ig-qc-cancel">Hủy</button>
+										</div>
+										<div id="f-ig-qc-err" class="pp-help" style="color:var(--pp-danger);margin-top:4px;"></div>
+									</div>`
+									: ""
+							}
 						</div>
 						<div class="pp-field">
-							<label class="pp-label">ĐVT tồn kho (Stock UOM)</label>
+							<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+								<label class="pp-label">ĐVT tồn kho (Stock UOM)</label>
+								${
+									canCreateUom
+										? `<button type="button" class="pp-btn pp-btn-sm" id="f-uom-toggle-qc">＋ Tạo ĐVT</button>`
+										: ""
+								}
+							</div>
+							${
+								!isEdit && !ro
+									? `<div style="display:flex;gap:4px;margin-bottom:4px;">
+										<input type="search" id="f-uom-search" class="pp-input" placeholder="Tìm đơn vị tính..." />
+										<button type="button" class="pp-btn pp-btn-sm" id="f-uom-more" style="display:${
+											uomState.has_more ? "inline-flex" : "none"
+										};white-space:nowrap;">Tải thêm</button>
+									</div>`
+									: ""
+							}
 							<select id="f-item-uom" class="pp-select" ${isEdit ? "disabled" : ro}>
-								${(parties.uoms || ["Viên", "Vỉ", "Hộp", "Cái"])
-									.map(
-										(u) =>
-											`<option value="${PP.escape(u)}" ${
-												u === it.stock_uom ? "selected" : ""
-											}>${PP.escape(u)}</option>`
-									)
-									.join("")}
+								${renderUomOpts()}
 							</select>
-							${uomSummary ? `<div class="pp-help">Quy đổi hiện tại: ${PP.escape(uomSummary)}</div>` : ""}
+							<div class="pp-help" id="f-uom-hint">${
+								uomSummary
+									? `Quy đổi hiện tại: ${PP.escape(uomSummary)}`
+									: `Hiển thị ${uomState.items.length}/${uomState.total} đơn vị tính`
+							}</div>
+							${
+								canCreateUom
+									? `<div id="f-uom-qc-box" style="display:none;margin-top:6px;padding:8px;border:1px solid var(--pp-border);border-radius:8px;background:var(--pp-bg);">
+										<div style="display:flex;gap:6px;">
+											<input type="text" id="f-uom-qc-name" class="pp-input" placeholder="Nhập tên ĐVT mới (VD: Tuýp, Lọ)..." />
+											<button type="button" class="pp-btn pp-btn-sm pp-btn-primary" id="f-uom-qc-save">Lưu</button>
+											<button type="button" class="pp-btn pp-btn-sm" id="f-uom-qc-cancel">Hủy</button>
+										</div>
+										<div id="f-uom-qc-err" class="pp-help" style="color:var(--pp-danger);margin-top:4px;"></div>
+									</div>`
+									: ""
+							}
 						</div>
 						<div class="pp-field">
 							<label class="pp-label">Hoạt chất (pharma_active_ingredient)</label>
@@ -565,13 +700,19 @@
 									.map(
 										(o) =>
 											`<option value="${PP.escape(o)}" ${
-												o === (it.pharma_storage_condition || "")
+												!isCustomStorage && o === curStorage
 													? "selected"
 													: ""
 											}>${PP.escape(o || "— Chọn —")}</option>`
 									)
 									.join("")}
+								<option value="__other__" ${isCustomStorage ? "selected" : ""}>Khác (Nhập tay)...</option>
 							</select>
+							<input type="text" id="f-item-storage-other" class="pp-input" style="margin-top:6px;display:${
+								isCustomStorage ? "block" : "none"
+							};" placeholder="Nhập mô tả điều kiện bảo quản (VD: Bảo quản dưới 30°C, tránh ẩm)..." value="${PP.escape(
+					isCustomStorage ? curStorage : ""
+				)}" ${ro} />
 						</div>
 						<div class="pp-field">
 							<label class="pp-label">Nhà sản xuất</label>
@@ -616,11 +757,260 @@
 					}
 				`,
 				onMount() {
+					const storageSel = document.getElementById("f-item-storage");
+					const storageOther = document.getElementById("f-item-storage-other");
+					if (storageSel && storageOther) {
+						storageSel.onchange = () => {
+							const isOther = storageSel.value === "__other__";
+							storageOther.style.display = isOther ? "block" : "none";
+							if (isOther) storageOther.focus();
+						};
+					}
+
+					// Searchable Item Group picker + inline quick-create
+					const igSearch = document.getElementById("f-ig-search");
+					const igSel = document.getElementById("f-item-group");
+					const igMore = document.getElementById("f-ig-more");
+					const igHint = document.getElementById("f-ig-hint");
+					async function loadGroups(append = false) {
+						const res = await PP.call(
+							"pharma_supply_chain.api.catalog_masters.search_item_groups",
+							{
+								query: groupState.query.trim(),
+								limit: 20,
+								offset: append ? groupState.items.length : 0,
+								leaf_only: 1,
+							}
+						);
+						const next = (res && res.items) || [];
+						if (append) {
+							const seen = new Set(groupState.items.map((g) => g.name));
+							groupState.items = [
+								...groupState.items,
+								...next.filter((g) => !seen.has(g.name)),
+							];
+						} else {
+							groupState.items = next;
+						}
+						groupState.total = Number((res && res.total) || groupState.items.length);
+						groupState.has_more = Boolean(res && res.has_more);
+						if (igSel) {
+							igSel.innerHTML = renderGroupOpts();
+							if (groupState.selected) igSel.value = groupState.selected;
+						}
+						if (igHint) {
+							igHint.textContent =
+								groupState.total === 0
+									? `Không tìm thấy nhóm hàng khớp "${groupState.query}".`
+									: `Hiển thị ${groupState.items.length}/${groupState.total} nhóm hàng`;
+						}
+						if (igMore) {
+							igMore.style.display = groupState.has_more ? "inline-flex" : "none";
+							igMore.disabled = false;
+						}
+					}
+					if (igSel) {
+						igSel.onchange = () => {
+							groupState.selected = igSel.value;
+						};
+					}
+					if (igSearch) {
+						let t = null;
+						igSearch.oninput = () => {
+							groupState.query = igSearch.value;
+							clearTimeout(t);
+							t = setTimeout(() => loadGroups(false).catch(() => {}), 250);
+						};
+					}
+					if (igMore) {
+						igMore.onclick = () => {
+							igMore.disabled = true;
+							loadGroups(true).catch(() => {
+								igMore.disabled = false;
+							});
+						};
+					}
+					const igToggleQc = document.getElementById("f-ig-toggle-qc");
+					const igQcBox = document.getElementById("f-ig-qc-box");
+					if (igToggleQc && igQcBox) {
+						igToggleQc.onclick = () => {
+							const show = igQcBox.style.display === "none";
+							igQcBox.style.display = show ? "block" : "none";
+							if (show) {
+								const inp = document.getElementById("f-ig-qc-name");
+								if (inp) {
+									inp.value = groupState.query.trim();
+									inp.focus();
+								}
+							}
+						};
+						document.getElementById("f-ig-qc-cancel").onclick = () => {
+							igQcBox.style.display = "none";
+						};
+						document.getElementById("f-ig-qc-save").onclick = async () => {
+							const errEl = document.getElementById("f-ig-qc-err");
+							const inp = document.getElementById("f-ig-qc-name");
+							const name = inp.value.trim();
+							errEl.textContent = "";
+							if (!name) {
+								errEl.textContent = "Vui lòng nhập tên nhóm hàng.";
+								return;
+							}
+							try {
+								const created = await PP.call(
+									"pharma_supply_chain.api.catalog_masters.create_item_group",
+									{ payload: { item_group_name: name } }
+								);
+								groupState.items = [
+									created,
+									...groupState.items.filter((g) => g.name !== created.name),
+								];
+								groupState.total += 1;
+								groupState.selected = created.name;
+								if (igSel) {
+									igSel.innerHTML = renderGroupOpts();
+									igSel.value = created.name;
+								}
+								if (igHint)
+									igHint.textContent = `Hiển thị ${groupState.items.length}/${groupState.total} nhóm hàng`;
+								igQcBox.style.display = "none";
+								PP.toast(`Đã tạo nhóm hàng ${created.item_group_name}.`);
+							} catch (err) {
+								errEl.textContent = err.message;
+							}
+						};
+					}
+
+					// Searchable UOM picker + inline quick-create
+					const uomSearch = document.getElementById("f-uom-search");
+					const uomSel = document.getElementById("f-item-uom");
+					const uomMore = document.getElementById("f-uom-more");
+					const uomHint = document.getElementById("f-uom-hint");
+					async function loadUoms(append = false) {
+						const res = await PP.call(
+							"pharma_supply_chain.api.catalog_masters.search_uoms",
+							{
+								query: uomState.query.trim(),
+								limit: 20,
+								offset: append ? uomState.items.length : 0,
+							}
+						);
+						const next = (res && res.items) || [];
+						if (append) {
+							const seen = new Set(uomState.items.map((u) => u.name));
+							uomState.items = [
+								...uomState.items,
+								...next.filter((u) => !seen.has(u.name)),
+							];
+						} else {
+							uomState.items = next;
+						}
+						uomState.total = Number((res && res.total) || uomState.items.length);
+						uomState.has_more = Boolean(res && res.has_more);
+						if (uomSel) {
+							uomSel.innerHTML = renderUomOpts();
+							if (uomState.selected) uomSel.value = uomState.selected;
+						}
+						if (uomHint && !uomSummary) {
+							uomHint.textContent =
+								uomState.total === 0
+									? `Không tìm thấy ĐVT khớp "${uomState.query}".`
+									: `Hiển thị ${uomState.items.length}/${uomState.total} đơn vị tính`;
+						}
+						if (uomMore) {
+							uomMore.style.display = uomState.has_more ? "inline-flex" : "none";
+							uomMore.disabled = false;
+						}
+					}
+					if (uomSel) {
+						uomSel.onchange = () => {
+							uomState.selected = uomSel.value;
+						};
+					}
+					if (uomSearch) {
+						let t = null;
+						uomSearch.oninput = () => {
+							uomState.query = uomSearch.value;
+							clearTimeout(t);
+							t = setTimeout(() => loadUoms(false).catch(() => {}), 250);
+						};
+					}
+					if (uomMore) {
+						uomMore.onclick = () => {
+							uomMore.disabled = true;
+							loadUoms(true).catch(() => {
+								uomMore.disabled = false;
+							});
+						};
+					}
+					const uomToggleQc = document.getElementById("f-uom-toggle-qc");
+					const uomQcBox = document.getElementById("f-uom-qc-box");
+					if (uomToggleQc && uomQcBox) {
+						uomToggleQc.onclick = () => {
+							const show = uomQcBox.style.display === "none";
+							uomQcBox.style.display = show ? "block" : "none";
+							if (show) {
+								const inp = document.getElementById("f-uom-qc-name");
+								if (inp) {
+									inp.value = uomState.query.trim();
+									inp.focus();
+								}
+							}
+						};
+						document.getElementById("f-uom-qc-cancel").onclick = () => {
+							uomQcBox.style.display = "none";
+						};
+						document.getElementById("f-uom-qc-save").onclick = async () => {
+							const errEl = document.getElementById("f-uom-qc-err");
+							const inp = document.getElementById("f-uom-qc-name");
+							const name = inp.value.trim();
+							errEl.textContent = "";
+							if (!name) {
+								errEl.textContent = "Vui lòng nhập tên đơn vị tính.";
+								return;
+							}
+							try {
+								const created = await PP.call(
+									"pharma_supply_chain.api.catalog_masters.create_uom",
+									{ payload: { uom_name: name } }
+								);
+								uomState.items = [
+									created,
+									...uomState.items.filter((u) => u.name !== created.name),
+								];
+								uomState.total += 1;
+								uomState.selected = created.name;
+								if (uomSel) {
+									uomSel.innerHTML = renderUomOpts();
+									uomSel.value = created.name;
+								}
+								if (uomHint && !uomSummary)
+									uomHint.textContent = `Hiển thị ${uomState.items.length}/${uomState.total} đơn vị tính`;
+								uomQcBox.style.display = "none";
+								PP.toast(`Đã tạo đơn vị tính ${created.uom_name}.`);
+							} catch (err) {
+								errEl.textContent = err.message;
+							}
+						};
+					}
+
 					const saveBtn = document.getElementById("f-item-save-btn");
 					if (!saveBtn) return;
 					saveBtn.onclick = async () => {
-						saveBtn.disabled = true;
 						document.getElementById("pp-item-modal-err").innerHTML = "";
+						let storageVal = document.getElementById("f-item-storage").value;
+						if (storageVal === "__other__") {
+							storageVal = (
+								document.getElementById("f-item-storage-other").value || ""
+							).trim();
+							if (!storageVal) {
+								document.getElementById(
+									"pp-item-modal-err"
+								).innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng nhập mô tả điều kiện bảo quản khi chọn "Khác".</div>`;
+								return;
+							}
+						}
+						saveBtn.disabled = true;
 						try {
 							const payload = {
 								item_code: document.getElementById("f-item-code").value.trim(),
@@ -637,8 +1027,7 @@
 								pharma_registration_number: document
 									.getElementById("f-item-reg")
 									.value.trim(),
-								pharma_storage_condition:
-									document.getElementById("f-item-storage").value,
+								pharma_storage_condition: storageVal,
 								pharma_manufacturer_name: document
 									.getElementById("f-item-mfg")
 									.value.trim(),
@@ -1816,6 +2205,503 @@
 					)}</div>`;
 				}
 			};
+		}
+
+		render();
+	};
+
+	/* 4. Catalog Masters: Quản lý Đơn vị tính (UOM — Stock User + Quản lý) */
+	PP.views.uoms = async function (container) {
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
+		if (!caps.can_manage_uoms) {
+			container.innerHTML = `<div class="pp-alert pp-alert-error">Bạn không có quyền truy cập màn hình Quản lý Đơn vị tính (UOM).</div>`;
+			return;
+		}
+
+		let query = "";
+		let rows = [];
+		let total = 0;
+		let hasMore = false;
+
+		async function load(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.catalog_masters.search_uoms", {
+				query,
+				limit: 20,
+				offset: append ? rows.length : 0,
+				include_disabled: 1,
+			});
+			const next = (res && res.items) || [];
+			if (append) {
+				const seen = new Set(rows.map((r) => r.name));
+				rows = [...rows, ...next.filter((r) => !seen.has(r.name))];
+			} else {
+				rows = next;
+			}
+			total = Number((res && res.total) || rows.length);
+			hasMore = Boolean(res && res.has_more);
+		}
+
+		await load(false);
+
+		function openUomFormModal(existing = null) {
+			const isEdit = Boolean(existing);
+			const u = existing || {};
+			PP.openModal({
+				title: isEdit ? `Cập nhật ĐVT — ${u.uom_name}` : "Tạo Đơn vị tính (UOM) mới",
+				bodyHtml: `
+					<div id="uom-form-err"></div>
+					<div style="display:flex;flex-direction:column;gap:12px;">
+						<div class="pp-field">
+							<label class="pp-label">Tên đơn vị tính <span class="pp-req">*</span></label>
+							<input type="text" id="uom-f-name" class="pp-input" value="${PP.escape(
+								u.uom_name || ""
+							)}" placeholder="VD: Viên, Vỉ, Hộp, Tuýp, Lọ" />
+						</div>
+						<label class="pp-check-row">
+							<input type="checkbox" id="uom-f-whole" ${u.must_be_whole_number ? "checked" : ""} />
+							<span>Bắt buộc là số nguyên (Must be Whole Number)</span>
+						</label>
+					</div>
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+					<button type="button" class="pp-btn pp-btn-primary" id="uom-f-save">${
+						isEdit ? "Lưu thay đổi" : "Tạo ĐVT"
+					}</button>
+				`,
+				onMount() {
+					const nameEl = document.getElementById("uom-f-name");
+					if (nameEl) nameEl.focus();
+					document.getElementById("uom-f-save").onclick = async () => {
+						const btn = document.getElementById("uom-f-save");
+						const errBox = document.getElementById("uom-form-err");
+						errBox.innerHTML = "";
+						const uomName = nameEl.value.trim();
+						if (!uomName) {
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">Tên đơn vị tính là bắt buộc.</div>`;
+							return;
+						}
+						btn.disabled = true;
+						try {
+							const payload = {
+								uom_name: uomName,
+								must_be_whole_number: document.getElementById("uom-f-whole")
+									.checked
+									? 1
+									: 0,
+							};
+							if (isEdit) {
+								await PP.call(
+									"pharma_supply_chain.api.catalog_masters.update_uom",
+									{ name: u.name, payload }
+								);
+								PP.toast(`Đã cập nhật đơn vị tính ${uomName}.`);
+							} else {
+								await PP.call(
+									"pharma_supply_chain.api.catalog_masters.create_uom",
+									{ payload }
+								);
+								PP.toast(`Đã tạo đơn vị tính ${uomName}.`);
+							}
+							PP.closeModal();
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		function openDeleteUomModal(u) {
+			PP.openModal({
+				title: `Xóa đơn vị tính — ${u.uom_name}`,
+				bodyHtml: `
+					<div id="uom-del-err"></div>
+					<p>Bạn có chắc muốn xóa đơn vị tính <strong>${PP.escape(u.uom_name)}</strong>?</p>
+					<div class="pp-alert pp-alert-info">Hệ thống sẽ chặn xóa nếu đơn vị tính đang được mặt hàng hoặc chứng từ tham chiếu.</div>
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+					<button type="button" class="pp-btn pp-btn-danger" id="uom-del-confirm">Xóa ĐVT</button>
+				`,
+				onMount() {
+					document.getElementById("uom-del-confirm").onclick = async () => {
+						const btn = document.getElementById("uom-del-confirm");
+						const errBox = document.getElementById("uom-del-err");
+						errBox.innerHTML = "";
+						btn.disabled = true;
+						try {
+							await PP.call("pharma_supply_chain.api.catalog_masters.delete_uom", {
+								name: u.name,
+							});
+							PP.closeModal();
+							PP.toast(`Đã xóa đơn vị tính ${u.uom_name}.`);
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		function render() {
+			container.innerHTML = `
+				<div class="pp-page-header">
+					<div>
+						<div class="pp-page-crumb">Danh mục &amp; Kho / QC › Đơn vị tính (UOM)</div>
+						<h1 class="pp-page-title">Quản lý Đơn vị tính (UOM)</h1>
+						<div class="pp-page-subtitle">Tìm kiếm, tạo mới, cập nhật và xóa an toàn đơn vị tính (Thủ kho &amp; Quản lý)</div>
+					</div>
+					<div class="pp-toolbar">
+						<button type="button" class="pp-btn pp-btn-primary" id="uom-new-btn">+ Tạo ĐVT</button>
+					</div>
+				</div>
+
+				<div class="pp-panel">
+					<div class="pp-filter-bar" style="gap:8px;flex-wrap:wrap;">
+						<input type="search" id="uom-search-input" class="pp-input" style="min-width:260px;" placeholder="Tìm tên đơn vị tính..." value="${PP.escape(
+							query
+						)}" />
+						<button type="button" class="pp-btn" id="uom-search-btn">Tìm kiếm</button>
+					</div>
+					<div class="pp-table-wrap">
+						<table class="pp-table">
+							<thead>
+								<tr>
+									<th>Tên đơn vị tính</th>
+									<th>Số nguyên</th>
+									<th>Trạng thái</th>
+									<th style="width:160px;">Thao tác</th>
+								</tr>
+							</thead>
+							<tbody>
+								${
+									rows.length
+										? rows
+												.map(
+													(u, idx) => `
+										<tr>
+											<td class="pp-mono"><strong>${PP.escape(u.uom_name)}</strong></td>
+											<td>${
+												u.must_be_whole_number
+													? `<span class="pp-pill pp-pill-info">Số nguyên</span>`
+													: "Cho phép thập phân"
+											}</td>
+											<td>${
+												u.enabled
+													? `<span class="pp-pill pp-pill-released">Đang dùng</span>`
+													: `<span class="pp-pill pp-pill-recalled">Tạm tắt</span>`
+											}</td>
+											<td>
+												<div style="display:flex;gap:6px;">
+													<button type="button" class="pp-btn pp-btn-sm uom-edit-btn" data-idx="${idx}">Sửa</button>
+													<button type="button" class="pp-btn pp-btn-sm pp-btn-danger uom-del-btn" data-idx="${idx}">Xóa</button>
+												</div>
+											</td>
+										</tr>`
+												)
+												.join("")
+										: `<tr><td colspan="4" class="pp-empty">Không tìm thấy đơn vị tính phù hợp.</td></tr>`
+								}
+							</tbody>
+						</table>
+					</div>
+					${
+						hasMore
+							? `<div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--pp-border);">
+								<span class="pp-help">Đang hiển thị <strong>${rows.length}</strong> / ${total} đơn vị tính</span>
+								<button type="button" class="pp-btn pp-btn-sm" id="uom-more-btn">Tải thêm</button>
+							</div>`
+							: `<div style="padding:10px 16px;border-top:1px solid var(--pp-border);" class="pp-help">Tổng cộng <strong>${total}</strong> đơn vị tính</div>`
+					}
+				</div>
+			`;
+
+			document.getElementById("uom-new-btn").onclick = () => openUomFormModal(null);
+			const runSearch = async () => {
+				query = document.getElementById("uom-search-input").value.trim();
+				await load(false);
+				render();
+			};
+			document.getElementById("uom-search-btn").onclick = runSearch;
+			document.getElementById("uom-search-input").onkeydown = (e) => {
+				if (e.key === "Enter") runSearch();
+			};
+			const moreBtn = document.getElementById("uom-more-btn");
+			if (moreBtn) {
+				moreBtn.onclick = async () => {
+					moreBtn.disabled = true;
+					await load(true);
+					render();
+				};
+			}
+			container.querySelectorAll(".uom-edit-btn").forEach((btn) => {
+				btn.onclick = () => openUomFormModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
+			container.querySelectorAll(".uom-del-btn").forEach((btn) => {
+				btn.onclick = () => openDeleteUomModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
+		}
+
+		render();
+	};
+
+	/* 5. Catalog Masters: Quản lý Nhóm hàng (Item Group — Chỉ Quản lý) */
+	PP.views["item-groups"] = async function (container) {
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
+		if (!caps.can_manage_item_groups) {
+			container.innerHTML = `<div class="pp-alert pp-alert-error">Chỉ Quản lý mới có quyền truy cập màn hình Quản lý Nhóm hàng.</div>`;
+			return;
+		}
+
+		let query = "";
+		let rows = [];
+		let total = 0;
+		let hasMore = false;
+		let parentGroups = [];
+
+		async function load(append = false) {
+			const res = await PP.call(
+				"pharma_supply_chain.api.catalog_masters.search_item_groups",
+				{
+					query,
+					limit: 20,
+					offset: append ? rows.length : 0,
+					leaf_only: 1,
+				}
+			);
+			const next = (res && res.items) || [];
+			if (append) {
+				const seen = new Set(rows.map((r) => r.name));
+				rows = [...rows, ...next.filter((r) => !seen.has(r.name))];
+			} else {
+				rows = next;
+			}
+			total = Number((res && res.total) || rows.length);
+			hasMore = Boolean(res && res.has_more);
+			parentGroups = (res && res.parent_groups) || parentGroups;
+		}
+
+		await load(false);
+
+		function openGroupFormModal(existing = null) {
+			const isEdit = Boolean(existing);
+			const g = existing || {};
+			PP.openModal({
+				title: isEdit ? `Cập nhật Nhóm hàng — ${g.item_group_name}` : "Tạo Nhóm hàng mới",
+				bodyHtml: `
+					<div id="ig-form-err"></div>
+					<div style="display:flex;flex-direction:column;gap:12px;">
+						<div class="pp-field">
+							<label class="pp-label">Tên nhóm hàng <span class="pp-req">*</span></label>
+							<input type="text" id="ig-f-name" class="pp-input" value="${PP.escape(
+								g.item_group_name || ""
+							)}" placeholder="VD: Thực phẩm chức năng" />
+						</div>
+						<div class="pp-field">
+							<label class="pp-label">Nhóm cha (Parent Item Group)</label>
+							<select id="ig-f-parent" class="pp-select">
+								${parentGroups
+									.map(
+										(p) =>
+											`<option value="${PP.escape(p)}" ${
+												p === (g.parent_item_group || "All Item Groups")
+													? "selected"
+													: ""
+											}>${PP.escape(p)}</option>`
+									)
+									.join("")}
+							</select>
+						</div>
+					</div>
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+					<button type="button" class="pp-btn pp-btn-primary" id="ig-f-save">${
+						isEdit ? "Lưu thay đổi" : "Tạo nhóm hàng"
+					}</button>
+				`,
+				onMount() {
+					const nameEl = document.getElementById("ig-f-name");
+					if (nameEl) nameEl.focus();
+					document.getElementById("ig-f-save").onclick = async () => {
+						const btn = document.getElementById("ig-f-save");
+						const errBox = document.getElementById("ig-form-err");
+						errBox.innerHTML = "";
+						const groupName = nameEl.value.trim();
+						if (!groupName) {
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">Tên nhóm hàng là bắt buộc.</div>`;
+							return;
+						}
+						btn.disabled = true;
+						try {
+							const payload = {
+								item_group_name: groupName,
+								parent_item_group: document.getElementById("ig-f-parent").value,
+							};
+							if (isEdit) {
+								await PP.call(
+									"pharma_supply_chain.api.catalog_masters.update_item_group",
+									{ name: g.name, payload }
+								);
+								PP.toast(`Đã cập nhật nhóm hàng ${groupName}.`);
+							} else {
+								await PP.call(
+									"pharma_supply_chain.api.catalog_masters.create_item_group",
+									{ payload }
+								);
+								PP.toast(`Đã tạo nhóm hàng ${groupName}.`);
+							}
+							PP.closeModal();
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		function openDeleteGroupModal(g) {
+			PP.openModal({
+				title: `Xóa nhóm hàng — ${g.item_group_name}`,
+				bodyHtml: `
+					<div id="ig-del-err"></div>
+					<p>Bạn có chắc muốn xóa nhóm hàng <strong>${PP.escape(g.item_group_name)}</strong>?</p>
+					<div class="pp-alert pp-alert-info">Hệ thống sẽ chặn xóa nếu nhóm hàng đang được mặt hàng, nhóm con hoặc chứng từ tham chiếu.</div>
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+					<button type="button" class="pp-btn pp-btn-danger" id="ig-del-confirm">Xóa nhóm hàng</button>
+				`,
+				onMount() {
+					document.getElementById("ig-del-confirm").onclick = async () => {
+						const btn = document.getElementById("ig-del-confirm");
+						const errBox = document.getElementById("ig-del-err");
+						errBox.innerHTML = "";
+						btn.disabled = true;
+						try {
+							await PP.call(
+								"pharma_supply_chain.api.catalog_masters.delete_item_group",
+								{ name: g.name }
+							);
+							PP.closeModal();
+							PP.toast(`Đã xóa nhóm hàng ${g.item_group_name}.`);
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		function render() {
+			container.innerHTML = `
+				<div class="pp-page-header">
+					<div>
+						<div class="pp-page-crumb">Danh mục &amp; Kho / QC › Nhóm hàng (Item Group)</div>
+						<h1 class="pp-page-title">Quản lý Nhóm hàng (Item Group)</h1>
+						<div class="pp-page-subtitle">Tìm kiếm, tạo mới, cập nhật và xóa an toàn nhóm hàng (chỉ Quản lý)</div>
+					</div>
+					<div class="pp-toolbar">
+						<button type="button" class="pp-btn pp-btn-primary" id="ig-new-btn">+ Tạo nhóm hàng</button>
+					</div>
+				</div>
+
+				<div class="pp-panel">
+					<div class="pp-filter-bar" style="gap:8px;flex-wrap:wrap;">
+						<input type="search" id="ig-search-input" class="pp-input" style="min-width:260px;" placeholder="Tìm tên nhóm hàng..." value="${PP.escape(
+							query
+						)}" />
+						<button type="button" class="pp-btn" id="ig-search-btn">Tìm kiếm</button>
+					</div>
+					<div class="pp-table-wrap">
+						<table class="pp-table">
+							<thead>
+								<tr>
+									<th>Tên nhóm hàng</th>
+									<th>Nhóm cha</th>
+									<th style="width:160px;">Thao tác</th>
+								</tr>
+							</thead>
+							<tbody>
+								${
+									rows.length
+										? rows
+												.map(
+													(g, idx) => `
+										<tr>
+											<td><strong>${PP.escape(g.item_group_name)}</strong></td>
+											<td class="pp-help">${PP.escape(g.parent_item_group || "—")}</td>
+											<td>
+												<div style="display:flex;gap:6px;">
+													<button type="button" class="pp-btn pp-btn-sm ig-edit-btn" data-idx="${idx}">Sửa</button>
+													<button type="button" class="pp-btn pp-btn-sm pp-btn-danger ig-del-btn" data-idx="${idx}">Xóa</button>
+												</div>
+											</td>
+										</tr>`
+												)
+												.join("")
+										: `<tr><td colspan="3" class="pp-empty">Không tìm thấy nhóm hàng phù hợp.</td></tr>`
+								}
+							</tbody>
+						</table>
+					</div>
+					${
+						hasMore
+							? `<div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--pp-border);">
+								<span class="pp-help">Đang hiển thị <strong>${rows.length}</strong> / ${total} nhóm hàng</span>
+								<button type="button" class="pp-btn pp-btn-sm" id="ig-more-btn">Tải thêm</button>
+							</div>`
+							: `<div style="padding:10px 16px;border-top:1px solid var(--pp-border);" class="pp-help">Tổng cộng <strong>${total}</strong> nhóm hàng</div>`
+					}
+				</div>
+			`;
+
+			document.getElementById("ig-new-btn").onclick = () => openGroupFormModal(null);
+			const runSearch = async () => {
+				query = document.getElementById("ig-search-input").value.trim();
+				await load(false);
+				render();
+			};
+			document.getElementById("ig-search-btn").onclick = runSearch;
+			document.getElementById("ig-search-input").onkeydown = (e) => {
+				if (e.key === "Enter") runSearch();
+			};
+			const moreBtn = document.getElementById("ig-more-btn");
+			if (moreBtn) {
+				moreBtn.onclick = async () => {
+					moreBtn.disabled = true;
+					await load(true);
+					render();
+				};
+			}
+			container.querySelectorAll(".ig-edit-btn").forEach((btn) => {
+				btn.onclick = () => openGroupFormModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
+			container.querySelectorAll(".ig-del-btn").forEach((btn) => {
+				btn.onclick = () =>
+					openDeleteGroupModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
 		}
 
 		render();
