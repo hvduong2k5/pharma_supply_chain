@@ -199,10 +199,7 @@
 			warn.style.color = "#b42318";
 			patientBox.append(warn);
 		}
-		if (
-			canReview &&
-			["OCR Review", "Matching", "Safety Review", "Ready"].includes(state)
-		) {
+		if (canReview && ["OCR Review", "Matching", "Safety Review", "Ready"].includes(state)) {
 			const nameInput = element("input");
 			nameInput.type = "text";
 			nameInput.className = "form-control";
@@ -302,20 +299,27 @@
 			// #104/#105: prescribed drug vs dispensed item stay separate concepts.
 			if (["Matching", "Safety Review", "Ready"].includes(state)) {
 				const stockBits = [
-					`Thuốc trên đơn: ${row.extracted_drug_name || "?"} — SL kê: ${row.qty ?? "?"} (${row.dosage_instruction || ""})`,
+					`Thuốc trên đơn: ${row.extracted_drug_name || "?"} — SL kê: ${
+						row.qty ?? "?"
+					} (${row.dosage_instruction || ""})`,
 					`Thuốc cấp phát đã chọn: ${row.matched_item || "Chưa chọn"}`,
 				];
 				if (row.matched_item) {
 					stockBits.push(
-						`Khớp: ${row.match_status || "?"} (${row.match_score ?? "?"}%) — ${row.match_reason || ""}`
+						`Khớp: ${row.match_status || "?"} (${row.match_score ?? "?"}%) — ${
+							row.match_reason || ""
+						}`
 					);
 					stockBits.push(
-						`Tồn khả dụng: ${row.available_qty ?? "?"} — Trạng thái: ${row.stock_status || "Unknown"}` +
-							(row.shortage_qty ? ` — Thiếu: ${row.shortage_qty}` : "")
+						`Tồn khả dụng: ${row.available_qty ?? "?"} — Trạng thái: ${
+							row.stock_status || "Unknown"
+						}` + (row.shortage_qty ? ` — Thiếu: ${row.shortage_qty}` : "")
 					);
 					if (row.suggested_batch)
 						stockBits.push(
-							`Lô FEFO gợi ý: ${row.suggested_batch} (hạn ${row.batch_expiry || "?"})`
+							`Lô FEFO gợi ý: ${row.suggested_batch} (hạn ${
+								row.batch_expiry || "?"
+							})`
 						);
 					if (row.serial_no) stockBits.push(`Serial gợi ý:\n${row.serial_no}`);
 				}
@@ -334,7 +338,8 @@
 				subReason.type = "text";
 				subReason.className = "form-control";
 				subReason.value = row.substitution_reason || "";
-				subReason.placeholder = "VD: thuốc theo đơn hết hàng, chọn thuốc còn tồn do dược sĩ đánh giá...";
+				subReason.placeholder =
+					"VD: thuốc theo đơn hết hàng, chọn thuốc còn tồn do dược sĩ đánh giá...";
 				subReason.disabled = !canReview || state !== "Matching";
 				card.append(subReason);
 				let candidates = [];
@@ -363,8 +368,8 @@
 							` — ${cand.source_label || cand.source || "AI"}` +
 							(cand.stock_status
 								? ` — tồn ${cand.available_qty ?? "?"} (${cand.stock_status}` +
-									(cand.shortage_qty ? `, thiếu ${cand.shortage_qty}` : "") +
-									")"
+								  (cand.shortage_qty ? `, thiếu ${cand.shortage_qty}` : "") +
+								  ")"
 								: "") +
 							(cand.fefo_batch
 								? ` — lô ${cand.fefo_batch} (hạn ${cand.fefo_expiry || "?"})`
@@ -378,7 +383,9 @@
 							"p",
 							label +
 								(cand.citation
-									? ` — Nguồn: ${cand.citation.title || cand.citation.document || ""} đoạn ${cand.citation.chunk_index ?? "?"}`
+									? ` — Nguồn: ${
+											cand.citation.title || cand.citation.document || ""
+									  } đoạn ${cand.citation.chunk_index ?? "?"}`
 									: "") +
 								(Array.isArray(cand.reasons) && cand.reasons.length
 									? ` — Lý do khớp: ${cand.reasons.join("; ")}`
@@ -484,9 +491,7 @@
 		// (shown in the assessment HTML) is reference only, never a finding.
 		const findingsBox = element("fieldset");
 		findingsBox.style.cssText = "border:1px solid #ddd;padding:10px;margin:10px 0";
-		findingsBox.append(
-			element("legend", "Findings tương tác (rule/evidence đã duyệt)")
-		);
+		findingsBox.append(element("legend", "Findings tương tác (rule/evidence đã duyệt)"));
 		findingsBox.append(
 			element(
 				"p",
@@ -499,10 +504,9 @@
 		(async () => {
 			let findings;
 			try {
-				findings = await call(
-					"pharma_supply_chain.finding_workflow.get_scan_findings",
-					{ scan: doc.name }
-				);
+				findings = await call("pharma_supply_chain.finding_workflow.get_scan_findings", {
+					scan: doc.name,
+				});
 			} catch {
 				findingsList.textContent =
 					"Không tải được findings (quyền truy cập hoặc lỗi máy chủ); tải lại trạng thái để thử lại.";
@@ -526,18 +530,28 @@
 				card.append(
 					element(
 						"legend",
-						`${finding.severity || "?"} — ${finding.ingredient_a_name || finding.ingredient_a} + ${finding.ingredient_b_name || finding.ingredient_b} — ${finding.status || "?"}`
+						`${finding.severity || "?"} — ${
+							finding.ingredient_a_name || finding.ingredient_a
+						} + ${finding.ingredient_b_name || finding.ingredient_b} — ${
+							finding.status || "?"
+						}`
 					)
 				);
 				for (const line of [
 					`Khuyến nghị: ${finding.recommendation || "(không có)"}`,
-					`Nguồn: ${finding.source || "?"}${finding.source_version ? ` (phiên bản ${finding.source_version})` : ""}; bằng chứng: ${finding.evidence_names || "—"}`,
+					`Nguồn: ${finding.source || "?"}${
+						finding.source_version ? ` (phiên bản ${finding.source_version})` : ""
+					}; bằng chứng: ${finding.evidence_names || "—"}`,
 					`Rule: ${finding.rule || "?"}`,
 					finding.acknowledged_by
-						? `Đã ghi nhận bởi ${finding.acknowledged_by} lúc ${finding.acknowledged_on || "?"}: ${finding.acknowledgement_note || ""}`
+						? `Đã ghi nhận bởi ${finding.acknowledged_by} lúc ${
+								finding.acknowledged_on || "?"
+						  }: ${finding.acknowledgement_note || ""}`
 						: "",
 					finding.resolved_by
-						? `Đã giải quyết bởi ${finding.resolved_by} lúc ${finding.resolved_on || "?"}`
+						? `Đã giải quyết bởi ${finding.resolved_by} lúc ${
+								finding.resolved_on || "?"
+						  }`
 						: "",
 				]) {
 					if (line) card.append(element("p", line));

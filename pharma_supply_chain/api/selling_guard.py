@@ -103,15 +103,15 @@ def assert_scan_ready_for_dispense(scan_doc, *, require_verified: bool = True):
 				if (row.get("match_status") or "").strip() == "Manual" and not (
 					(row.get("substitution_reason") or "").strip() or reason
 				):
-					# Manual picks landing on the deterministic auto-match
-					# are theo đơn, not substitutions (#107).
-					cache_key = (drug_label, matched_code)
+					# Only pharmacist picks differing from the deterministic
+					# auto-match are substitutions (#107); system-resolved
+					# Manual rows stay 'Matched'.
+					cache_key = (drug_label, matched_code, row.get("match_reason") or "")
 					if cache_key not in substitution_cache:
 						try:
-							from pharma_supply_chain.api.prescription_ai import match_drug
+							from pharma_supply_chain.api.prescription_ai import _row_is_substituted
 
-							auto_code = match_drug(drug_label, limit=5).get("matched_item")
-							substitution_cache[cache_key] = auto_code != matched_code
+							substitution_cache[cache_key] = _row_is_substituted(row)
 						except Exception:
 							substitution_cache[cache_key] = True
 					if substitution_cache[cache_key]:

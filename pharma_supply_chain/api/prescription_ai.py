@@ -1733,13 +1733,15 @@ def _format_skipped_rows_summary(skipped_rows) -> str:
 
 
 def _row_is_substituted(row):
-	"""True when the dispensed item differs from the deterministic auto-match.
+	"""True when a pharmacist pick differs from the deterministic auto-match.
 
-	A Manual pick that lands on the same item the engine auto-matched is
-	still 'Matched' (legacy portal flows record Manual broadly); only a
-	genuinely different dispensed item counts as a substitution (#107).
+	Only picks recorded as pharmacist selections count: system-resolved
+	rows (legacy explicit-code path) recorded as Manual are 'Matched',
+	as are pharmacist picks landing on the auto-matched item (#107).
 	"""
 	if (row.get("match_status") or "").strip() != "Manual":
+		return False
+	if "Pharmacist selected" not in (row.get("match_reason") or ""):
 		return False
 	matched_code = (row.get("matched_item") or "").strip()
 	if not matched_code:

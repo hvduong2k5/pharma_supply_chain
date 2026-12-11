@@ -356,6 +356,7 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.doc.reload()
 		self.doc.items[0].matched_item = frappe.db.get_value("Item", {}, "name")
 		self.doc.items[0].match_status = "Manual"
+		self.doc.items[0].match_reason = "Pharmacist selected at Matching"
 		self.doc.items[0].substitution_reason = ""
 		review.save_internal(self.doc)
 		self.doc.reload()
@@ -463,27 +464,37 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		from pharma_supply_chain.api.prescription_ai import create_prescription_from_scan
 
 		code = "ZZQA-R3-REVIEW"
-		if not frappe.db.exists("Item", code):
-			frappe.get_doc(
-				{
-					"doctype": "Item",
-					"item_code": code,
-					"item_name": "ZZQA R3 fixture 10mg",
-					"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
-					"stock_uom": "Viên",
-					"is_stock_item": 1,
-				}
-			).insert()
+		pick_code = "ZZQA-R3-PICK"
+		for item_code, item_name in (
+			(code, "ZZQA R3 fixture 10mg"),
+			(pick_code, "ZZQA R3 pick 10mg"),
+		):
+			if not frappe.db.exists("Item", item_code):
+				frappe.get_doc(
+					{
+						"doctype": "Item",
+						"item_code": item_code,
+						"item_name": item_name,
+						"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
+						"stock_uom": "Viên",
+						"is_stock_item": 1,
+					}
+				).insert()
 		self.queue()
 		self.run_worker()
 		with self.assertRaises(frappe.ValidationError):
 			verify_prescription_scan(self.doc.name, 1, str(self.doc.modified))
 		with patch("pharma_supply_chain.api.prescription_ai._resolve_matched_item", return_value=code):
 			result = review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		# Pharmacist picks a different item at Matching (recorded Manual).
 		result = update_prescription_scan(
 			self.doc.name,
 			items=[
-				{**dict(row), "substitution_reason": "Dược sĩ chọn mã thay thế tại Matching"}
+				{
+					**dict(row),
+					"matched_item": pick_code,
+					"substitution_reason": "Dược sĩ chọn mã thay thế tại Matching",
+				}
 				for row in result.get("items")
 			],
 			expected_modified=str(result.modified),
@@ -500,7 +511,7 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.doc.reload()
 		self.assertEqual(self.doc.workflow_state, "Prescribed")
 		rx_doc = frappe.get_doc("Prescription", rx["prescription"])
-		self.assertEqual(rx_doc.items[0].item_code, code)
+		self.assertEqual(rx_doc.items[0].item_code, pick_code)
 		self.assertEqual(rx_doc.items[0].source_drug_name, "ZZQA Test 10mg")
 		self.assertEqual(rx_doc.items[0].dispense_type, "Substituted")
 		self.assertEqual(rx_doc.items[0].substitution_reason, "Dược sĩ chọn mã thay thế tại Matching")

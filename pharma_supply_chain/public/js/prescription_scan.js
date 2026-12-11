@@ -37,12 +37,16 @@ frappe.ui.form.on("Prescription Scan", {
 		if (frm.doc.ocr_attempt) {
 			// #105: workflow_state is the primary state; scan_status is legacy.
 			const stepIntro = {
-				Pending: "Bước 1 — Tiếp nhận đơn: tải tệp đơn riêng tư, đồng ý xử lý rồi nhấn xếp hàng OCR. Tên bệnh nhân sẽ do OCR tự đọc, không cần nhập trước.",
+				Pending:
+					"Bước 1 — Tiếp nhận đơn: tải tệp đơn riêng tư, đồng ý xử lý rồi nhấn xếp hàng OCR. Tên bệnh nhân sẽ do OCR tự đọc, không cần nhập trước.",
 				Queued: "Bước 1 — Tiếp nhận đơn: OCR đang chờ xử lý ở tiến trình nền.",
 				"OCR Running": "Bước 1 — Tiếp nhận đơn: OCR đang đọc đơn thuốc, vui lòng đợi.",
-				"OCR Review": "Bước 2 — Kiểm tra OCR: xem ảnh đơn gốc cạnh từng dòng, sửa tên thuốc/số lượng/liều dùng, sửa hoặc xác nhận tên bệnh nhân nếu OCR thiếu/sai, rồi tiếp tục.",
-				Matching: "Bước 3 — Đối chiếu thuốc trong kho: thuốc trên đơn giữ nguyên; chọn thuốc cấp phát từ ứng viên còn tồn hoặc tìm tay. Hệ thống không tự thay thuốc.",
-				"Safety Review": "Bước 4 — Rà soát an toàn: hệ thống đánh giá tương tác trên đúng thuốc cấp phát đã chọn theo rule/evidence đã duyệt; xem findings và ghi nhận quyết định.",
+				"OCR Review":
+					"Bước 2 — Kiểm tra OCR: xem ảnh đơn gốc cạnh từng dòng, sửa tên thuốc/số lượng/liều dùng, sửa hoặc xác nhận tên bệnh nhân nếu OCR thiếu/sai, rồi tiếp tục.",
+				Matching:
+					"Bước 3 — Đối chiếu thuốc trong kho: thuốc trên đơn giữ nguyên; chọn thuốc cấp phát từ ứng viên còn tồn hoặc tìm tay. Hệ thống không tự thay thuốc.",
+				"Safety Review":
+					"Bước 4 — Rà soát an toàn: hệ thống đánh giá tương tác trên đúng thuốc cấp phát đã chọn theo rule/evidence đã duyệt; xem findings và ghi nhận quyết định.",
 				Ready: "Bước 5 — Xác nhận & chứng từ: dược sĩ xác minh lần cuối rồi mới tạo Đơn thuốc/Hóa đơn; tồn kho và chốt an toàn được kiểm lại tại thời điểm ghi sổ.",
 				Failed: "OCR xử lý thất bại. Xem lỗi ở panel bên dưới và thử lại hoặc hủy phiên.",
 				Prescribed: "Đã tạo Đơn thuốc từ lựa chọn cuối của dược sĩ.",
