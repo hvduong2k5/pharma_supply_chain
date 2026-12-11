@@ -1483,7 +1483,7 @@ def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
 	return _analyze_prescription_vs_scan(rx_items, scan_items)["all_diffs"]
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 	with _scan_transition_lock(docname) as locked_row:
 		scan_doc = frappe.get_doc("Prescription Scan", docname)
@@ -1523,7 +1523,10 @@ def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 					or scan_doc.scan_status != "Invoiced"
 				):
 					if not frappe.db.exists("Prescription", effective_rx):
-						frappe.db.commit()
+						# Another request may have committed these links while we waited on the scan row lock.
+						# End this read-only transaction to refresh MariaDB's REPEATABLE READ snapshot before
+						# re-locking the scan and reading the committed Prescription/invoice link.
+						frappe.db.commit()  # nosemgrep
 						locked_row = _lock_scan_row(docname)
 						scan_doc = frappe.get_doc("Prescription Scan", docname)
 					scan_doc.prescription = effective_rx
@@ -1538,9 +1541,10 @@ def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 					"scan_status": "Invoiced",
 				}
 			if not frappe.db.exists("Prescription", effective_rx):
-				# Another transaction committed this Prescription after our REPEATABLE READ
-				# snapshot started; refresh the read view and re-acquire the row lock.
-				frappe.db.commit()
+				# Another request may have committed these links while we waited on the scan row lock.
+				# End this read-only transaction to refresh MariaDB's REPEATABLE READ snapshot before
+				# re-locking the scan and reading the committed Prescription/invoice link.
+				frappe.db.commit()  # nosemgrep
 				locked_row = _lock_scan_row(docname)
 				scan_doc = frappe.get_doc("Prescription Scan", docname)
 				locked_inv = _current_read_active_invoice(
