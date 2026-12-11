@@ -14,8 +14,8 @@
   | `matching` | 5 | Khớp đúng mã, khớp theo mã, No Match đúng, mơ hồ trùng tên → `None`, bóc hậu tố `(ETC)` |
   | `etc_flag` | 2 | Phát hiện thuốc kê đơn (ETC) đúng/sai (recall + false positive) |
   | `inventory` | 3 | FEFO: bỏ qua lô đã giữ chỗ toàn bộ, lô hết hạn, lô `Hold`; chỉ tính tồn khả dụng |
-  | `interaction` | 1 | Cặp chống chỉ định mẫu — **unsupported** đến khi có interaction engine bằng rule (#49/#63) |
-  | `rag` | 2 | Truy vấn trích dẫn nguồn thuốc — **unsupported** đến khi có Knowledge Base/RAG (#50/#66–#68) |
+  | `interaction` | 1 | Cặp chống chỉ định mẫu — đo bằng R5 suites (`test_interaction_engine`/`test_finding_workflow`); harness này vẫn báo cáo `unsupported` |
+  | `rag` | 2 | Truy vấn trích dẫn nguồn thuốc — đo bằng Knowledge Base thật trong `run_evaluation` (sync/embed/approve fixture Item rồi retrieval top-1) |
 
 - Case `unsupported` được báo cáo rõ trong kết quả chạy và **không** tính pass giả.
 
@@ -47,7 +47,7 @@ Theo ngưỡng đề xuất ở tài liệu thiết kế mục 14.2, thu hẹp v
 | ETC false positive | = 0 | |
 | Inventory exact (FEFO + tồn khả dụng) | = 100% khi có `fefo_fn` | Lệch tồn là lỗi chặn release |
 
-Ngưỡng cho interaction/RAG (recall cặp nghiêm trọng 100%, recall@8 ≥ 90%...) chỉ áp dụng sau khi các engine tương ứng (#49/#50) có mặt; tới lúc đó baseline phải được ký lại với dataset mới.
+Ngưỡng interaction/RAG: interaction đo ở R5 suites theo ngưỡng của #49; RAG top-1 trong harness này yêu cầu = 100% trên 2 case mẫu (đã có mặt từ #66–#68). Baseline vẫn cần dược sĩ ký lại khi dùng cho pilot.
 
 ## Ký baseline
 
