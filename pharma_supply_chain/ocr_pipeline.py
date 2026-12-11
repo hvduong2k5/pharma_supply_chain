@@ -49,8 +49,24 @@ def validate_result(result: dict, page: int) -> dict:
 		raise ValueError("Invalid OCR object/items")
 	if not isinstance(result.get("raw_text", ""), str) or len(result.get("raw_text", "")) > 100000:
 		raise ValueError("Invalid OCR text")
+
+	patient_name = result.get("patient_name")
+	if patient_name is not None and (
+		not isinstance(patient_name, str) or len(patient_name) > 200
+	):
+		raise ValueError("Invalid OCR patient name")
+	patient_name = patient_name.strip() or None if patient_name is not None else None
+	patient_confidence = result.get("patient_name_confidence")
+	if patient_confidence is not None and (
+		isinstance(patient_confidence, bool)
+		or not isinstance(patient_confidence, (int, float))
+		or not math.isfinite(patient_confidence)
+		or not 0 <= patient_confidence <= 1
+	):
+		raise ValueError("Invalid patient name confidence")
 	if len(result["items"]) > MAX_ROWS:
 		raise ValueError("OCR row limit exceeded")
+
 	rows = []
 	for entry in result["items"]:
 		if not isinstance(entry, dict):
@@ -103,7 +119,13 @@ def validate_result(result: dict, page: int) -> dict:
 			for key in ("extracted_drug_name", "qty", "dosage_instruction")
 		)
 		rows.append(row)
-	return {"page": page, "raw_text": result.get("raw_text", ""), "items": rows}
+	return {
+		"page": page,
+		"raw_text": result.get("raw_text", ""),
+		"patient_name": patient_name,
+		"patient_name_confidence": patient_confidence,
+		"items": rows,
+	}
 
 
 def extract_document(data: bytes, mime: str, adapter) -> dict:
@@ -115,4 +137,16 @@ def extract_document(data: bytes, mime: str, adapter) -> dict:
 	rows = [row for page in pages for row in page["items"]]
 	if len(rows) > MAX_ROWS:
 		raise ValueError("Document row limit exceeded")
-	return {"pages": pages, "items": rows, "raw_text": "\n\n".join(page["raw_text"] for page in pages)}
+	patient_pages = [page for page in pages if page.get("patient_name")]
+	patient_page = (
+		max(patient_pages, key=lambda page: page.get("patient_name_confidence") or 0)
+		if patient_pages
+		else {}
+	)
+	return {
+		"pages": pages,
+		"items": rows,
+		"raw_text": "\n\n".join(page["raw_text"] for page in pages),
+		"patient_name": patient_page.get("patient_name"),
+		"patient_name_confidence": patient_page.get("patient_name_confidence"),
+	}

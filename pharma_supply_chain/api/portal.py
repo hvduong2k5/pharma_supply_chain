@@ -20,11 +20,12 @@ from pharma_supply_chain.api.prescription_ai import (
 	_count_available_serials,
 	_find_available_serials,
 	_find_fefo_batch,
-	_find_match_candidates,
+	match_drug,
 	_parse_serial_list,
 	_validate_serial_qty,
 )
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
+from pharma_supply_chain.prescription_rag import get_drug_suggestions
 from pharma_supply_chain.api.suppliers import SUPPLIER_MANAGER_ROLES
 from pharma_supply_chain.batch_actions import (
 	dispose_restricted_stock as _dispose_restricted_stock,
@@ -1486,7 +1487,7 @@ def get_prescription_scan(name: str):
 
 @frappe.whitelist()
 def create_prescription_scan(
-	patient_name: str,
+	patient_name: str = "",
 	customer: str = "",
 	prescription_image: str = "",
 	consent_given: int = 0,
@@ -1513,6 +1514,7 @@ def update_prescription_scan(
 	name: str,
 	prescription_image: str | None = None,
 	customer: str | None = None,
+	patient_name: str | None = None,
 	items: str | list | None = None,
 	consent_given: int | None = None,
 	consent_note: str | None = None,
@@ -1535,6 +1537,12 @@ def update_prescription_scan(
 		doc.prescription_image = (prescription_image or "").strip() or None
 	if customer is not None:
 		doc.customer = customer or None
+	if patient_name is not None:
+		if doc.workflow_state in ("Queued", "OCR Running"):
+			frappe.throw(_("Chỉ sửa tên bệnh nhân sau khi OCR hoàn tất."))
+		if (doc.prescription or doc.sales_invoice) and (patient_name or "").strip() != (doc.patient_name or "").strip():
+			frappe.throw(_("Không thể đổi bệnh nhân sau khi đã tạo đơn thuốc hoặc hóa đơn."))
+		doc.patient_name = (patient_name or "").strip()
 	if consent_given is not None:
 		doc.consent_given = 1 if cint(consent_given) else 0
 	if consent_note is not None:
@@ -1629,11 +1637,12 @@ def update_prescription_scan(
 				else ("Skipped" if (r.get("resolution_status") or "").strip() == "Skipped" else "Unresolved")
 			)
 			extracted_name = r.get("extracted_drug_name") or matched or _("Unknown Drug")
-			cand_json = ""
-			cands = []
-			if not matched:
-				cands = _find_match_candidates(extracted_name, limit=5)
-				cand_json = json.dumps(cands, ensure_ascii=False) if cands else ""
+			match_result = match_drug(extracted_name, limit=5)
+			match_candidates = match_result["candidates"]
+			cands = get_drug_suggestions(
+				extracted_name, match_candidates, selected_code=matched, limit=5
+			)
+			cand_json = json.dumps(cands, ensure_ascii=False) if cands else ""
 			# AI-R4.1 (#61): keep the deterministic result for unchanged rows;
 			# a pharmacist pick at Matching is recorded as Manual.
 			if original and matched == (original.get("matched_item") or None):
@@ -1645,13 +1654,9 @@ def update_prescription_scan(
 				match_score = 100
 				match_reason = "Pharmacist selected at Matching"
 			else:
-				match_status = "Multiple" if len(cands) > 1 else "No Match"
-				match_score = cint(cands[0].get("score")) if cands else 0
-				match_reason = (
-					(cands[0].get("reasons") or [""])[0]
-					if cands
-					else "No catalog item reached the auto-match threshold"
-				)
+				match_status = match_result["status"]
+				match_score = cint(match_result.get("score"))
+				match_reason = match_result.get("reason") or "No catalog item reached the auto-match threshold"
 			doc.append(
 				"items",
 				{

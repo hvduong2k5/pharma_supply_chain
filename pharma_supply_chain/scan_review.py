@@ -11,6 +11,7 @@ from frappe import _
 from frappe.utils import add_to_date, cint, flt, now_datetime
 
 from pharma_supply_chain.ocr_pipeline import DATA_VERSION, PROMPT_VERSION, extract_document
+from pharma_supply_chain.prescription_rag import get_drug_suggestions, interaction_reference_html
 
 INTERNAL = ContextVar("scan_review_internal", default=False)
 STATES = {
@@ -90,6 +91,8 @@ def row_signature(doc):
 
 def hard_errors(doc, *, matching=False) -> list[str]:
 	errors = []
+	if matching and not (doc.get("patient_name") or "").strip():
+		errors.append("Chưa đọc được tên bệnh nhân; Dược sĩ nhập tên sau OCR trước khi tiếp tục.")
 	if not doc.get("items"):
 		errors.append("Không có dòng thuốc; cần nhập tay và đối chiếu đơn gốc.")
 	for index, row in enumerate(doc.get("items") or [], 1):
@@ -313,6 +316,8 @@ def run_ocr(name: str, job_token: str, actor: str):
 		doc.ocr_prompt_version = PROMPT_VERSION
 		doc.ocr_data_version = DATA_VERSION
 		doc.raw_ocr_text = result["raw_text"]
+		if result.get("patient_name") and (result.get("patient_name_confidence") or 0) >= 0.7:
+			doc.patient_name = result["patient_name"]
 		doc.ocr_result_json = dumps(result)
 		doc.set("items", [])
 		for row in result["items"]:
@@ -445,7 +450,13 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 				row.match_status = match_result["status"]
 				row.match_score = match_result["score"]
 				row.match_reason = match_result["reason"]
-			row.candidate_items = dumps(match_result["candidates"])
+			row.candidate_items = dumps(
+				get_drug_suggestions(
+					row.extracted_drug_name,
+					match_result["candidates"],
+					selected_code=row.matched_item,
+				)
+			)
 			if row.matched_item and sales_warehouse:
 				# Snapshot at Matching time; invoice creation revalidates (#62).
 				avail_qty, fefo_batch, fefo_expiry = ai._find_fefo_batch(row.matched_item, sales_warehouse)
@@ -477,6 +488,7 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 			if row.matched_item and cint(row.get("is_prescription_drug"))
 		]
 		doc.ai_interaction_warning = ai._format_warning_html(notices, etc_items, interaction_status=status)
+		doc.ai_interaction_warning += interaction_reference_html(codes)
 		assessment = {"interaction_status": status, "findings": len(created)}
 	if target in ("Cancelled", "Rejected"):
 		doc.ocr_job_token = ""

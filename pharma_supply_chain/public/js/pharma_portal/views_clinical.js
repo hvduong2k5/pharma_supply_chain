@@ -205,10 +205,6 @@
 						<div id="rx-form-err"></div>
 						<div class="pp-form-grid-3" style="margin-bottom:14px;">
 							<div class="pp-field">
-								<label class="pp-label">Họ tên bệnh nhân <span class="pp-req">*</span></label>
-								<input type="text" id="rx-patient" class="pp-input" placeholder="Nguyễn Văn A" />
-							</div>
-							<div class="pp-field">
 								<label class="pp-label">Bác sĩ kê đơn / Cơ sở y tế</label>
 								<input type="text" id="rx-prescriber" class="pp-input" placeholder="BS. Trần Minh — BV Đa khoa" />
 							</div>
@@ -898,10 +894,7 @@
 						addBtnId: "scan-new-add-cust",
 						hintId: "scan-new-cust-hint",
 						state: modalCustomerState,
-						getDefaultName: () => {
-							const pEl = document.getElementById("scan-new-patient");
-							return pEl ? pEl.value.trim() : "";
-						},
+						getDefaultName: () => "",
 						onSelect(val, obj) {
 							if (obj && !scanCustomerState.items.some((c) => c.name === obj.name)) {
 								scanCustomerState.items = [obj, ...scanCustomerState.items];
@@ -934,9 +927,7 @@
 							const created = await PP.call(
 								"pharma_supply_chain.api.portal.create_prescription_scan",
 								{
-									patient_name: document
-										.getElementById("scan-new-patient")
-										.value.trim(),
+									patient_name: "",
 									customer: document.getElementById("scan-new-customer").value,
 									prescription_image: modalFileUrl,
 									consent_given: document.getElementById("scan-new-consent")
@@ -1005,13 +996,20 @@
 				const it = catalogItems.find((i) => i.item_code === code);
 				return it ? `${it.item_code} — ${it.item_name}` : code;
 			};
+			const canEditPatientName = Boolean(
+				activeDoc &&
+					activeDoc.ocr_attempt &&
+					!["Queued", "OCR Running"].includes(activeDoc.workflow_state) &&
+					!activeDoc.prescription &&
+					!activeDoc.sales_invoice
+			);
 
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
 						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Quét đơn thuốc AI</div>
 						<h1 class="pp-page-title">Quét đơn thuốc AI &amp; Gợi ý lô FEFO</h1>
-						<div class="pp-page-subtitle">Trích xuất thuốc từ tệp đơn riêng tư, kiểm tra thuốc kê đơn (ETC) và tự động gợi ý lô Released gần hạn nhất (kiểm tra tương tác giữ trạng thái Not Assessed)</div>
+						<div class="pp-page-subtitle">OCR trích xuất đơn thuốc; AI đối chiếu danh mục và RAG tìm gợi ý có nguồn. Cảnh báo tương tác chính thức đến từ quy tắc đã duyệt; Dược sĩ xác nhận trước khi lập đơn hoặc hóa đơn.</div>
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn pp-btn-primary" id="scan-btn-new">+ Tạo phiên quét đơn mới</button>
@@ -1092,6 +1090,11 @@
 								}
 
 								<div class="pp-form-grid" style="margin-bottom:14px;">
+									<div class="pp-field">
+										<label class="pp-label">Họ tên bệnh nhân (OCR tự điền)</label>
+										<input type="text" id="scan-patient-name" class="pp-input" value="${PP.escape(activeDoc.patient_name || "")}" ${canEditPatientName ? "" : "disabled"} />
+										<div class="pp-help">OCR tự đọc tên trên đơn. Dược sĩ có thể sửa sau khi quét nếu nhận diện sai hoặc chưa rõ.</div>
+									</div>
 									<div class="pp-field">
 										<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
 											<label class="pp-label">Khách hàng mua thuốc <span class="pp-req">*</span></label>
@@ -1337,10 +1340,7 @@
 																	!row.matched_item &&
 																	!isSkipped;
 																let candidateList = [];
-																if (
-																	!row.matched_item &&
-																	row.candidate_items
-																) {
+																if (row.candidate_items) {
 																	try {
 																		const parsed = JSON.parse(
 																			row.candidate_items
@@ -1354,6 +1354,27 @@
 																		candidateList = [];
 																	}
 																}
+																const canChooseSuggestion =
+																	activeDoc.workflow_state === "Matching" &&
+																	!activeDoc.prescription;
+																const ragEvidenceHtml = candidateList
+																	.filter((candidate) => candidate.rag_excerpt)
+																	.slice(0, 2)
+																	.map((candidate) => {
+																		const citation = candidate.citation || {};
+																		return (
+																			'<details style="margin-top:5px;">' +
+																			'<summary class="pp-help">' +
+																			PP.escape(candidate.source_label || 'RAG') +
+																			' · nguồn: ' +
+																			PP.escape(citation.title || 'Danh mục thuốc nội bộ') +
+																			'</summary>' +
+																			'<div class="pp-help" style="padding:6px 8px;background:#f8fafc;">' +
+																			PP.escape(candidate.rag_excerpt) +
+																			'</div></details>'
+																		);
+																	})
+																	.join("");
 																return `
 												<tr class="scan-item-row"${
 													isUnresolved
@@ -1386,35 +1407,56 @@
 																		: ""
 																}</span></div>
 														${
-															!row.matched_item &&
-															candidateList.length &&
-															!activeDoc.prescription
-																? `<div style="margin-top:6px;">
-																	<div class="pp-help" style="margin-bottom:4px;">Ứng viên gợi ý (chưa tự gán — bấm để chọn):</div>
-																	<div style="display:flex;flex-wrap:wrap;gap:4px;">
-																		${candidateList
-																			.map(
-																				(c) =>
-																					`<button type="button" class="pp-btn pp-btn-sm scan-pick-cand" data-code="${PP.escape(
-																						c.item_code
-																					)}">${PP.escape(
-																						c.item_code
-																					)} — ${PP.escape(
-																						c.item_name
-																					)}${
-																						c.pharma_strength
-																							? ` (${PP.escape(
-																									c.pharma_strength
-																							  )})`
-																							: ""
-																					}</button>`
-																			)
-																			.join("")}
-																	</div>
-																</div>`
-																: ""
-														}
-														${
+															candidateList.length
+																? '<div style="margin-top:6px;">' +
+																  '<label class="pp-help" style="display:block;margin-bottom:4px;">Gợi ý AI/RAG — Dược sĩ chọn kết quả để khớp:</label>' +
+																  '<select class="pp-input scan-rag-pick" ' +
+																  (canChooseSuggestion ? '' : 'disabled') +
+																  '>' +
+																  (row.matched_item ? '' : '<option value="">Chọn thuốc gợi ý...</option>') +
+																  candidateList
+																		.map((candidate) => {
+																			const label =
+																				(candidate.item_code || '') +
+																				' — ' +
+																				(candidate.item_name || '') +
+																				(candidate.pharma_strength
+																					? ' (' + candidate.pharma_strength + ')'
+																					: '');
+																			const selected =
+																				row.matched_item === candidate.item_code
+																					? ' selected'
+																					: '';
+																			return (
+																				'<option value="' +
+																				PP.escape(candidate.item_code || '') +
+																				'" data-label="' +
+																				PP.escape(label) +
+																				'"' +
+																				selected +
+																				'>' +
+																				PP.escape(candidate.source_label || 'Gợi ý') +
+																				' · ' +
+																				PP.escape(label) +
+																				'</option>'
+																			);
+																		})
+																		.join('') +
+																  '</select>' +
+																  '<div class="pp-help" style="margin-top:4px;">' +
+																  (canChooseSuggestion
+																		? 'Chọn xong bấm “Lưu chỉnh sửa nội dung phiên quét”.'
+																		: 'Có thể chọn ở bước “Đối chiếu thuốc”.') +
+																  '</div>' +
+																  ragEvidenceHtml +
+																  '</div>'
+																: '<div class="pp-help" style="margin-top:6px;"><strong>Kết quả đối chiếu:</strong> ' +
+																  PP.escape(
+																		row.match_reason ||
+																			'Chưa tìm thấy mặt hàng phù hợp trong danh mục.'
+																  ) +
+																  '</div>'
+														}${
 															!row.matched_item
 																? `<div style="margin-top:6px;">
 																	<label class="pp-check-row" style="font-size:12px;">
@@ -1806,22 +1848,22 @@
 			}
 			PP.bindDrugPickers(container);
 
-			container.querySelectorAll(".scan-pick-cand").forEach((btn) => {
-				btn.onclick = () => {
-					const tr = btn.closest("tr.scan-item-row");
+			container.querySelectorAll(".scan-rag-pick").forEach((select) => {
+				select.onchange = () => {
+					const tr = select.closest("tr.scan-item-row");
 					if (!tr) return;
-					const code = btn.getAttribute("data-code") || "";
+					const code = select.value || "";
 					const hidden = tr.querySelector(".scan-in-match");
-					if (hidden && code) {
-						hidden.value = code;
-						const searchEl = tr.querySelector(".drug-search");
-						if (searchEl) searchEl.value = (btn.textContent || code).trim();
+					const selectedOption = select.options[select.selectedIndex];
+					if (hidden) hidden.value = code;
+					const searchEl = tr.querySelector(".drug-search");
+					if (searchEl && selectedOption && code) {
+						searchEl.value = selectedOption.dataset.label || selectedOption.textContent.trim();
 					}
 					const skipEl = tr.querySelector(".scan-in-skip");
 					if (skipEl) skipEl.checked = false;
 				};
 			});
-
 			PP.bindCustomerPicker({
 				searchInputId: "scan-cust-search",
 				selectId: "scan-customer",
@@ -1954,6 +1996,7 @@
 						name: activeDoc.name,
 						expected_modified: activeDoc.modified,
 						customer: cust,
+						patient_name: document.getElementById("scan-patient-name").value.trim(),
 						partial_sale_reason: partialReason,
 						items: editedItems.length ? editedItems : undefined,
 					}
