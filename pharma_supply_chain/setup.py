@@ -41,11 +41,26 @@ EXPECTED_SCAN_INTAKE_FIELDS = (
 	"retention_until",
 	"interaction_check_status",
 	"partial_sale_reason",
+	"workflow_state",
+	"ocr_job_token",
+	"ocr_attempt",
+	"ocr_result_json",
+	"review_audit",
+	"ocr_model_version",
+	"ocr_prompt_version",
+	"ocr_data_version",
 )
 EXPECTED_SCAN_ITEM_FIELDS = (
 	"resolution_status",
 	"resolution_reason",
 	"candidate_items",
+	"page",
+	"bbox",
+	"field_confidence",
+	"needs_review",
+	"reviewed",
+	"unreadable",
+	"review_reason",
 )
 EXPECTED_PRESCRIPTION_GATE_FIELDS = (
 	"consent_given",

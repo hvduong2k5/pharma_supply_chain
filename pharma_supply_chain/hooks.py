@@ -31,7 +31,10 @@ doctype_js = {
 	"Pharma Interaction Rule": "public/js/clinical_governance.js",
 }
 
-scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
+scheduler_events = {
+	"daily": ["pharma_supply_chain.alerts.near_expiry"],
+	"cron": {"*/10 * * * *": ["pharma_supply_chain.scan_review.expire_stale_jobs"]},
+}
 doc_events = {
 	"Item": {"validate": "pharma_supply_chain.clinical_data.validate_item_ingredients"},
 	"Sales Invoice": {

@@ -56,6 +56,18 @@ class PrescriptionScan(Document):
 		self._normalize_and_validate_items()
 		self._normalize_interaction_status()
 		self._validate_verification(previous)
+		# Do not retrofit immutable raw enforcement onto pre-R3 legacy scans.
+		if (
+			self.get("ocr_attempt")
+			or self.get("ocr_result_json")
+			or self.get("review_audit")
+			or (previous and previous.get("ocr_attempt"))
+		):
+			from pharma_supply_chain.scan_review import validate_review
+
+			validate_review(self, previous)
+		elif self.get("workflow_state") not in (None, "", "Pending"):
+			frappe.throw(_("Dùng API OCR để bắt đầu workflow review."), frappe.PermissionError)
 
 	def _validate_consent(self, previous):
 		validate_consent(self.consent_given)
@@ -191,6 +203,10 @@ class PrescriptionScan(Document):
 
 	def after_insert(self):
 		bind_private_file_to_doc(self.source_file, "Prescription Scan", self.name, "prescription_image")
+
+	def on_trash(self):
+		if self.get("ocr_attempt") or self.get("review_audit"):
+			frappe.throw(_("Giữ metadata/audit phiên OCR; hủy phiên thay vì xóa."))
 
 	def on_update(self):
 		bind_private_file_to_doc(self.source_file, "Prescription Scan", self.name, "prescription_image")

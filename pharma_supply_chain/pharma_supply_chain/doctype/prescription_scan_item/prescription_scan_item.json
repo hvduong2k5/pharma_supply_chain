@@ -4,6 +4,13 @@
  "module": "Pharma Supply Chain",
  "istable": 1,
  "field_order": [
+  "page",
+  "bbox",
+  "field_confidence",
+  "needs_review",
+  "reviewed",
+  "unreadable",
+  "review_reason",
   "extracted_drug_name",
   "dosage_instruction",
   "qty",
@@ -26,16 +33,22 @@
   "is_prescription_drug"
  ],
  "fields": [
+  {"fieldname": "page", "fieldtype": "Int", "label": "Source Page", "read_only": 1},
+  {"fieldname": "bbox", "fieldtype": "Data", "label": "Normalized BBox (JSON)", "read_only": 1},
+  {"fieldname": "field_confidence", "fieldtype": "Long Text", "label": "Field Confidence (JSON)", "read_only": 1},
+  {"fieldname": "needs_review", "fieldtype": "Check", "label": "Needs Human Review", "read_only": 1},
+  {"fieldname": "reviewed", "fieldtype": "Check", "label": "Human Reviewed", "read_only": 1},
+  {"fieldname": "unreadable", "fieldtype": "Check", "label": "Unreadable"},
+  {"fieldname": "review_reason", "fieldtype": "Small Text", "label": "Correction / Unreadable Reason"},
   {
    "fieldname": "extracted_drug_name",
    "fieldtype": "Data",
    "label": "Extracted Drug Name",
-   "reqd": 1,
    "in_list_view": 1
   },
   {
    "fieldname": "dosage_instruction",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Dosage Instruction",
    "in_list_view": 1
   },
@@ -43,8 +56,6 @@
    "fieldname": "qty",
    "fieldtype": "Float",
    "label": "Quantity",
-   "default": "1",
-   "reqd": 1,
    "in_list_view": 1
   },
   {
