@@ -425,21 +425,23 @@ def setup_pharma_defaults():
 			if stock_meta.has_field(fieldname):
 				frappe.db.set_single_value("Stock Settings", fieldname, value)
 
-	if frappe.db.exists("DocType", "Pharmacy Settings") and frappe.get_meta("Pharmacy Settings").has_field(
-		"enable_ai_scan"
-	):
-		# AI-R7.3 kill switch defaults ON (meta default "1"), but Frappe
-		# casts a missing Singles row for a Check field to 0 — seed the row
-		# once so migrated/existing sites are not silently disabled. An
-		# explicit stored 0 (operator turned it off) is never overwritten.
+	if frappe.db.exists("DocType", "Pharmacy Settings"):
+		# AI-R7.3 kill switch and the #63 contraindicated-sales gate default
+		# ON (meta default "1"), but Frappe casts a missing Singles row for a
+		# Check field to 0 — seed missing rows once so migrated/existing
+		# sites are not silently disabled. An explicit stored 0 (operator
+		# turned it off) is never overwritten.
 		# tabSingles has no `creation` column, so get_all's default ordering
 		# fails on it — query the table directly (parameterised).
-		has_row = frappe.db.sql(
-			"SELECT value FROM tabSingles WHERE doctype=%s AND field=%s LIMIT 1",
-			("Pharmacy Settings", "enable_ai_scan"),
-		)
-		if not has_row:
-			frappe.db.set_single_value("Pharmacy Settings", "enable_ai_scan", 1)
+		for fieldname in ("enable_ai_scan", "block_contraindicated_sales"):
+			if not frappe.get_meta("Pharmacy Settings").has_field(fieldname):
+				continue
+			has_row = frappe.db.sql(
+				"SELECT value FROM tabSingles WHERE doctype=%s AND field=%s LIMIT 1",
+				("Pharmacy Settings", fieldname),
+			)
+			if not has_row:
+				frappe.db.set_single_value("Pharmacy Settings", fieldname, 1)
 
 
 def ensure_erpnext_prerequisites(country="Vietnam", currency="VND"):

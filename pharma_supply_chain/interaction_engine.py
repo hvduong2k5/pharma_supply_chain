@@ -128,7 +128,7 @@ def evaluate_items(item_codes: Iterable[str], on_date=None) -> dict:
 
 
 def assess_scan_items(item_codes: Iterable[str]):
-	"""Return (assessment_status, warning notices) for scan display wiring."""
+	"""Return (assessment_status, warning notices, findings) for scan wiring."""
 	codes = [str(code).strip() for code in item_codes or [] if str(code or "").strip()]
 	result = evaluate_items(codes)
 	notices = [
@@ -142,7 +142,7 @@ def assess_scan_items(item_codes: Iterable[str]):
 		)
 		for finding in result["findings"]
 	]
-	return result["assessment_status"], notices
+	return result["assessment_status"], notices, result["findings"]
 
 
 def contraindicated_sale_blocked() -> bool:

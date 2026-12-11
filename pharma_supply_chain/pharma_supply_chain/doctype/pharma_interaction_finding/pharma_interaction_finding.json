@@ -1,0 +1,26 @@
+{
+ "doctype": "DocType", "name": "Pharma Interaction Finding", "module": "Pharma Supply Chain", "autoname": "Prompt", "track_changes": 1,
+ "field_order": ["prescription_scan", "rule", "ingredient_a", "ingredient_b", "severity", "recommendation", "evidence_names", "source", "source_version", "status", "acknowledgement_note", "acknowledged_by", "acknowledged_on", "resolved_by", "resolved_on"],
+ "fields": [
+  {"fieldname": "prescription_scan", "label": "Prescription Scan", "fieldtype": "Link", "options": "Prescription Scan", "reqd": 1, "in_list_view": 1, "read_only": 1},
+  {"fieldname": "rule", "label": "Interaction Rule", "fieldtype": "Link", "options": "Pharma Interaction Rule", "reqd": 1, "in_list_view": 1, "read_only": 1},
+  {"fieldname": "ingredient_a", "label": "Ingredient A", "fieldtype": "Link", "options": "Pharma Active Ingredient", "reqd": 1, "read_only": 1},
+  {"fieldname": "ingredient_b", "label": "Ingredient B", "fieldtype": "Link", "options": "Pharma Active Ingredient", "reqd": 1, "read_only": 1},
+  {"fieldname": "severity", "label": "Severity", "fieldtype": "Select", "options": "Minor\nModerate\nMajor\nContraindicated", "reqd": 1, "in_list_view": 1, "read_only": 1},
+  {"fieldname": "recommendation", "label": "Recommendation (snapshot)", "fieldtype": "Small Text", "reqd": 1, "read_only": 1},
+  {"fieldname": "evidence_names", "label": "Evidence (JSON)", "fieldtype": "Long Text", "read_only": 1, "description": "Danh sách Pharma Interaction Evidence đã gắn tại thời điểm tạo finding (JSON)."},
+  {"fieldname": "source", "label": "Rule Source (snapshot)", "fieldtype": "Data", "read_only": 1},
+  {"fieldname": "source_version", "label": "Rule Version (snapshot)", "fieldtype": "Data", "read_only": 1},
+  {"fieldname": "status", "label": "Status", "fieldtype": "Select", "options": "Open\nAcknowledged\nEscalated\nResolved", "default": "Open", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "acknowledgement_note", "label": "Acknowledgement / Decision Note", "fieldtype": "Small Text", "description": "Bắt buộc khi chuyển Acknowledged/Escalated/Resolved."},
+  {"fieldname": "acknowledged_by", "label": "Acknowledged By", "fieldtype": "Link", "options": "User", "read_only": 1},
+  {"fieldname": "acknowledged_on", "label": "Acknowledged On", "fieldtype": "Datetime", "read_only": 1},
+  {"fieldname": "resolved_by", "label": "Resolved By", "fieldtype": "Link", "options": "User", "read_only": 1},
+  {"fieldname": "resolved_on", "label": "Resolved On", "fieldtype": "Datetime", "read_only": 1}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "create": 1, "write": 1, "report": 1, "export": 1},
+  {"role": "Pharma Pharmacist", "read": 1, "create": 1, "write": 1, "report": 1, "export": 1},
+  {"role": "Sales User", "read": 1, "write": 1, "select": 1, "report": 1}
+ ]
+}

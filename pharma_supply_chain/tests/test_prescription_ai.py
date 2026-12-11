@@ -2643,9 +2643,11 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True)
 
-		# Even if a client/ORM attempts to forge interaction_check_status = Assessed, controller forces Not Assessed
+		# #63: interaction status is system-owned; an external forge attempt is
+		# rejected outright instead of being silently normalized away.
 		scan.interaction_check_status = "Assessed"
-		scan.save(ignore_permissions=True)
+		with self.assertRaises(frappe.PermissionError):
+			scan.save(ignore_permissions=True)
 		scan.reload()
 		self.assertEqual(scan.interaction_check_status, "Not Assessed")
 

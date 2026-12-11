@@ -53,6 +53,15 @@ PROTECTED = (
 	"ocr_model_version",
 	"ocr_prompt_version",
 	"ocr_data_version",
+	# Interaction assessment/summary are system-written (#63/#65): external
+	# scan edits must never forge an assessment or a cited summary.
+	"interaction_check_status",
+	"ai_interaction_warning",
+	"ai_summary",
+	"ai_summary_citations",
+	"ai_summary_status",
+	"ai_summary_model",
+	"ai_summary_trace",
 )
 
 
@@ -103,7 +112,12 @@ def validate_review(doc, previous):
 	"""Called on every save, including REST/Desk; read_only alone is not a security boundary."""
 	if not INTERNAL.get():
 		for field in PROTECTED:
-			old = previous.get(field) if previous else None
+			if previous:
+				old = previous.get(field)
+			elif doc.get("name"):
+				old = frappe.db.get_value(doc.doctype, doc.name, field)
+			else:
+				old = None
 			if (doc.get(field) or "") != (old or ""):
 				frappe.throw(_("OCR/audit metadata chỉ được ghi bởi hệ thống."), frappe.PermissionError)
 		if (doc.get("workflow_state") or "Pending") != (
@@ -452,7 +466,10 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 			for row in doc.items
 			if row.matched_item and row.get("resolution_status") != "Skipped"
 		]
-		status, notices = assess_scan_items(codes)
+		status, notices, findings = assess_scan_items(codes)
+		from pharma_supply_chain.finding_workflow import create_findings_for_scan
+
+		created = create_findings_for_scan(doc.name, findings)
 		doc.interaction_check_status = status
 		etc_items = [
 			row.matched_item
@@ -460,7 +477,7 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 			if row.matched_item and cint(row.get("is_prescription_drug"))
 		]
 		doc.ai_interaction_warning = ai._format_warning_html(notices, etc_items, interaction_status=status)
-		assessment = {"interaction_status": status, "findings": len(notices)}
+		assessment = {"interaction_status": status, "findings": len(created)}
 	if target in ("Cancelled", "Rejected"):
 		doc.ocr_job_token = ""
 	audit(doc, "human_decision", after={"state": target, "reason": reason, **assessment})
