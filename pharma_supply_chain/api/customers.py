@@ -406,7 +406,31 @@ def update_customer(name: str, payload: str | dict):
 
 
 @frappe.whitelist()
-def search_customers(query: str = "", limit: int = 20, offset: int = 0, include_disabled: int = 0):
+def set_customer_disabled(name: str, disabled: int = 1):
+	"""Manager-only safe disable/re-enable of a Customer (no hard delete)."""
+	_require_authenticated()
+	frappe.only_for(CUSTOMER_MANAGER_ROLES)
+
+	if not name or not frappe.db.exists("Customer", name):
+		frappe.throw(_("Không tìm thấy khách hàng {0}.").format(name or ""), frappe.DoesNotExistError)
+
+	doc = frappe.get_doc("Customer", name)
+	doc.check_permission("write")
+
+	doc.disabled = 1 if cint(disabled) else 0
+	doc.save()
+	doc.reload()
+	return _serialize_customer(doc)
+
+
+@frappe.whitelist()
+def search_customers(
+	query: str = "",
+	limit: int = 20,
+	offset: int = 0,
+	include_disabled: int = 0,
+	status: str = "",
+):
 	"""Search and paginate standard Customer records."""
 	_require_authenticated()
 	frappe.only_for(CUSTOMER_READ_ROLES)
@@ -416,7 +440,14 @@ def search_customers(query: str = "", limit: int = 20, offset: int = 0, include_
 	offset_val = max(0, cint(offset))
 
 	filters = {}
-	if not cint(include_disabled):
+	status_clean = (status or "").strip().lower()
+	if status_clean == "active":
+		filters["disabled"] = 0
+	elif status_clean == "disabled":
+		filters["disabled"] = 1
+	elif status_clean == "all":
+		pass
+	elif not cint(include_disabled):
 		filters["disabled"] = 0
 
 	rows = frappe.get_all(
@@ -465,12 +496,28 @@ def search_customers(query: str = "", limit: int = 20, offset: int = 0, include_
 
 	total = len(rows)
 	page = rows[offset_val : offset_val + limit_val]
+	customer_groups = frappe.get_all(
+		"Customer Group",
+		filters={"is_group": 0},
+		pluck="name",
+		order_by="name asc",
+		limit=100,
+	)
+	territories = frappe.get_all(
+		"Territory",
+		filters={"is_group": 0},
+		pluck="name",
+		order_by="name asc",
+		limit=100,
+	)
 	return {
 		"items": page,
 		"total": total,
 		"limit": limit_val,
 		"offset": offset_val,
 		"has_more": (offset_val + len(page)) < total,
+		"customer_groups": customer_groups,
+		"territories": territories,
 	}
 
 

@@ -1595,4 +1595,593 @@
 
 		render();
 	};
+
+	/* ======================== CUSTOMERS (Role-based Management) ======================== */
+	PP.views.customers = async function (container) {
+		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
+		if (!caps.can_manage_customers) {
+			container.innerHTML = `<div class="pp-alert pp-alert-error">Bạn không có quyền truy cập màn hình Quản lý Khách hàng.</div>`;
+			return;
+		}
+		const canDisable = Boolean(caps.can_disable_customers);
+
+		let query = "";
+		let statusFilter = "active";
+		let rows = [];
+		let total = 0;
+		let hasMore = false;
+		let customerGroups = [];
+		let territories = [];
+
+		async function load(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.customers.search_customers", {
+				query,
+				status: statusFilter || "all",
+				limit: 20,
+				offset: append ? rows.length : 0,
+			});
+			const items = (res && res.items) || [];
+			if (append) {
+				const seen = new Set(rows.map((r) => r.name));
+				rows = [...rows, ...items.filter((r) => !seen.has(r.name))];
+			} else {
+				rows = items;
+			}
+			total = Number((res && res.total) || rows.length);
+			hasMore = Boolean(res && res.has_more);
+			customerGroups = (res && res.customer_groups) || customerGroups;
+			territories = (res && res.territories) || territories;
+		}
+
+		await load(false);
+
+		function openCustomerFormModal(existing = null) {
+			const isEdit = Boolean(existing);
+			const c = existing || {};
+			const groupOptions = customerGroups.slice();
+			if (c.customer_group && !groupOptions.includes(c.customer_group)) {
+				groupOptions.unshift(c.customer_group);
+			}
+			const terrOptions = territories.slice();
+			if (c.territory && !terrOptions.includes(c.territory)) {
+				terrOptions.unshift(c.territory);
+			}
+
+			PP.openModal({
+				title: isEdit ? `Cập nhật Khách hàng — ${c.customer_name}` : "Tạo Khách hàng mới",
+				bodyHtml: `
+					<div id="cust-form-err"></div>
+					<div style="display:flex;flex-direction:column;gap:12px;">
+						<div class="pp-field">
+							<label class="pp-label">Tên khách hàng <span class="pp-req">*</span></label>
+							<input type="text" id="cust-f-name" class="pp-input" value="${PP.escape(
+								c.customer_name || ""
+							)}" placeholder="VD: Nguyễn Văn An" />
+						</div>
+						<div class="pp-form-grid">
+							<div class="pp-field">
+								<label class="pp-label">Loại khách hàng</label>
+								<select id="cust-f-type" class="pp-select">
+									${["Individual", "Company", "Partnership"]
+										.map(
+											(t) =>
+												`<option value="${t}" ${
+													(c.customer_type || "Individual") === t
+														? "selected"
+														: ""
+												}>${t}</option>`
+										)
+										.join("")}
+								</select>
+							</div>
+							<div class="pp-field">
+								<label class="pp-label">Nhóm khách hàng</label>
+								<select id="cust-f-group" class="pp-select">
+									<option value="">-- Mặc định --</option>
+									${groupOptions
+										.map(
+											(g) =>
+												`<option value="${PP.escape(g)}" ${
+													c.customer_group === g ? "selected" : ""
+												}>${PP.escape(g)}</option>`
+										)
+										.join("")}
+								</select>
+							</div>
+						</div>
+						<div class="pp-form-grid">
+							<div class="pp-field">
+								<label class="pp-label">Số điện thoại</label>
+								<input type="text" id="cust-f-phone" class="pp-input" value="${PP.escape(
+									c.mobile_no || ""
+								)}" placeholder="0901234567" />
+							</div>
+							<div class="pp-field">
+								<label class="pp-label">Mã số thuế</label>
+								<input type="text" id="cust-f-tax" class="pp-input pp-mono" value="${PP.escape(
+									c.tax_id || ""
+								)}" placeholder="0301234567" />
+							</div>
+						</div>
+						<div class="pp-form-grid">
+							<div class="pp-field">
+								<label class="pp-label">Email liên hệ</label>
+								<input type="email" id="cust-f-email" class="pp-input" value="${PP.escape(
+									c.email_id || ""
+								)}" placeholder="khachhang@example.com" />
+							</div>
+							<div class="pp-field">
+								<label class="pp-label">Khu vực (Territory)</label>
+								<select id="cust-f-terr" class="pp-select">
+									<option value="">-- Mặc định --</option>
+									${terrOptions
+										.map(
+											(t) =>
+												`<option value="${PP.escape(t)}" ${
+													c.territory === t ? "selected" : ""
+												}>${PP.escape(t)}</option>`
+										)
+										.join("")}
+								</select>
+							</div>
+						</div>
+						<label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--pp-muted);cursor:pointer;">
+							<input type="checkbox" id="cust-f-dup-name" />
+							<span>Cho phép trùng tên khách hàng (nếu khác SĐT/MST)</span>
+						</label>
+					</div>
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+					<button type="button" class="pp-btn pp-btn-primary" id="cust-f-save">${
+						isEdit ? "Lưu thay đổi" : "Tạo khách hàng"
+					}</button>
+				`,
+				onMount() {
+					const nameEl = document.getElementById("cust-f-name");
+					if (nameEl) nameEl.focus();
+					document.getElementById("cust-f-save").onclick = async () => {
+						const btn = document.getElementById("cust-f-save");
+						const errBox = document.getElementById("cust-form-err");
+						errBox.innerHTML = "";
+						const customerName = document.getElementById("cust-f-name").value.trim();
+						if (!customerName) {
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">Tên khách hàng là bắt buộc.</div>`;
+							return;
+						}
+						btn.disabled = true;
+						try {
+							const payload = {
+								customer_name: customerName,
+								customer_type: document.getElementById("cust-f-type").value,
+								mobile_no: document.getElementById("cust-f-phone").value.trim(),
+								email_id: document.getElementById("cust-f-email").value.trim(),
+								tax_id: document.getElementById("cust-f-tax").value.trim(),
+								allow_duplicate_name: document.getElementById("cust-f-dup-name")
+									.checked
+									? 1
+									: 0,
+							};
+							const groupVal = document.getElementById("cust-f-group").value;
+							if (groupVal) payload.customer_group = groupVal;
+							const terrVal = document.getElementById("cust-f-terr").value;
+							if (terrVal) payload.territory = terrVal;
+
+							if (isEdit) {
+								await PP.call(
+									"pharma_supply_chain.api.customers.update_customer",
+									{
+										name: c.name,
+										payload,
+									}
+								);
+								PP.toast(`Đã cập nhật khách hàng ${customerName}.`);
+							} else {
+								await PP.call(
+									"pharma_supply_chain.api.customers.create_customer",
+									{
+										payload,
+									}
+								);
+								PP.toast(`Đã tạo khách hàng ${customerName}.`);
+							}
+							PP.closeModal();
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		async function openToggleDisabledModal(cust) {
+			if (!canDisable) return;
+			const detail = await PP.call("pharma_supply_chain.api.customers.get_customer", {
+				name: cust.name,
+				invoice_limit: 5,
+			}).catch(() => null);
+			const willDisable = !cust.disabled;
+			const invCount = Number(
+				(detail && detail.summary && detail.summary.total_invoices) || 0
+			);
+
+			PP.openModal({
+				title: willDisable
+					? `Ngưng kích hoạt khách hàng — ${cust.customer_name}`
+					: `Kích hoạt lại khách hàng — ${cust.customer_name}`,
+				bodyHtml: `
+					<div id="cust-toggle-err"></div>
+					${
+						willDisable
+							? `
+						<p>Bạn có chắc muốn <strong>ngưng kích hoạt</strong> khách hàng <strong>${PP.escape(
+							cust.customer_name
+						)}</strong> (<span class="pp-mono">${PP.escape(cust.name)}</span>)?</p>
+						<div class="pp-alert pp-alert-info">
+							Hệ thống chỉ <strong>ngưng kích hoạt (disabled = 1)</strong> để bảo toàn liên kết hóa đơn (hiện có <strong>${invCount}</strong> hóa đơn đã ghi sổ) và lịch sử kiểm toán, không xóa cứng hồ sơ.
+						</div>`
+							: `<p>Kích hoạt lại khách hàng <strong>${PP.escape(
+									cust.customer_name
+							  )}</strong> để có thể chọn lại tại quầy POS và bán hàng?</p>`
+					}
+				`,
+				footerHtml: `
+					<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+					<button type="button" class="pp-btn ${
+						willDisable ? "pp-btn-danger" : "pp-btn-primary"
+					}" id="cust-toggle-confirm">${
+					willDisable ? "Ngưng kích hoạt" : "Kích hoạt lại"
+				}</button>
+				`,
+				onMount() {
+					const btn = document.getElementById("cust-toggle-confirm");
+					if (!btn) return;
+					btn.onclick = async () => {
+						btn.disabled = true;
+						const errBox = document.getElementById("cust-toggle-err");
+						errBox.innerHTML = "";
+						try {
+							await PP.call(
+								"pharma_supply_chain.api.customers.set_customer_disabled",
+								{
+									name: cust.name,
+									disabled: willDisable ? 1 : 0,
+								}
+							);
+							PP.closeModal();
+							PP.toast(
+								willDisable
+									? `Đã ngưng kích hoạt khách hàng ${cust.customer_name}.`
+									: `Đã kích hoạt lại khách hàng ${cust.customer_name}.`
+							);
+							await load(false);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
+		async function openCustomerDetailModal(cust) {
+			try {
+				const res = await PP.call("pharma_supply_chain.api.customers.get_customer", {
+					name: cust.name,
+					invoice_limit: 20,
+				});
+				const c = (res && res.customer) || cust;
+				const invoices = (res && res.invoices) || [];
+				const summary = (res && res.summary) || { total_invoices: 0, total_spent: 0 };
+
+				PP.openModal({
+					title: `Hồ sơ khách hàng — ${c.customer_name}`,
+					large: true,
+					bodyHtml: `
+						<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:16px;">
+							<div class="pp-panel" style="padding:12px;">
+								<div class="pp-help">Mã khách hàng</div>
+								<div class="pp-mono" style="font-weight:700;margin-top:4px;">${PP.escape(c.name)}</div>
+							</div>
+							<div class="pp-panel" style="padding:12px;">
+								<div class="pp-help">Trạng thái</div>
+								<div style="margin-top:4px;">${
+									c.disabled
+										? `<span class="pp-pill pp-pill-recalled">Ngưng sử dụng</span>`
+										: `<span class="pp-pill pp-pill-released">Đang hoạt động</span>`
+								}</div>
+							</div>
+							<div class="pp-panel" style="padding:12px;">
+								<div class="pp-help">Hóa đơn đã ghi sổ</div>
+								<div style="font-size:18px;font-weight:700;margin-top:2px;">${PP.fmtNum(
+									summary.total_invoices
+								)}</div>
+							</div>
+							<div class="pp-panel" style="padding:12px;">
+								<div class="pp-help">Tổng chi tiêu</div>
+								<div style="font-size:18px;font-weight:700;color:var(--pp-primary);margin-top:2px;">${PP.fmtMoney(
+									summary.total_spent
+								)}</div>
+							</div>
+						</div>
+
+						<div class="pp-panel" style="padding:14px;margin-bottom:16px;">
+							<div style="font-weight:600;margin-bottom:8px;">Thông tin liên hệ</div>
+							<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;font-size:13px;">
+								<div><span class="pp-help">Loại KH:</span> ${PP.escape(c.customer_type || "Individual")}</div>
+								<div><span class="pp-help">Nhóm KH:</span> ${PP.escape(c.customer_group || "—")}</div>
+								<div><span class="pp-help">Khu vực:</span> ${PP.escape(c.territory || "—")}</div>
+								<div><span class="pp-help">Số điện thoại:</span> <span class="pp-mono">${PP.escape(
+									c.mobile_no || "—"
+								)}</span></div>
+								<div><span class="pp-help">Email:</span> ${PP.escape(c.email_id || "—")}</div>
+								<div><span class="pp-help">Mã số thuế:</span> <span class="pp-mono">${PP.escape(
+									c.tax_id || "—"
+								)}</span></div>
+							</div>
+						</div>
+
+						<div>
+							<div style="font-weight:600;margin-bottom:8px;">Lịch sử mua hàng gần nhất (tối đa 20 hóa đơn)</div>
+							<div class="pp-table-wrap">
+								<table class="pp-table">
+									<thead>
+										<tr>
+											<th>Mã hóa đơn</th>
+											<th>Ngày lập</th>
+											<th>Kênh / Đơn thuốc</th>
+											<th>Tổng tiền</th>
+											<th>Trạng thái</th>
+										</tr>
+									</thead>
+									<tbody>
+										${
+											invoices.length
+												? invoices
+														.map(
+															(inv) => `
+											<tr>
+												<td class="pp-mono"><strong>${PP.escape(inv.name)}</strong></td>
+												<td>${PP.fmtDate(inv.posting_date)}</td>
+												<td>
+													${
+														inv.is_return
+															? `<span class="pp-pill pp-pill-hold">Trả hàng</span>`
+															: inv.is_pos
+															? `<span class="pp-pill pp-pill-info">POS</span>`
+															: `<span class="pp-pill pp-pill-neutral">Hóa đơn</span>`
+													}
+													${
+														inv.pharma_prescription
+															? `<span class="pp-help pp-mono" style="margin-left:6px;">Rx: ${PP.escape(
+																	inv.pharma_prescription
+															  )}</span>`
+															: ""
+													}
+												</td>
+												<td class="pp-mono">${PP.fmtMoney(inv.grand_total)}</td>
+												<td>${PP.statusPill(inv.status)}</td>
+											</tr>`
+														)
+														.join("")
+												: `<tr><td colspan="5" class="pp-empty">Khách hàng chưa có hóa đơn mua hàng nào.</td></tr>`
+										}
+									</tbody>
+								</table>
+							</div>
+						</div>
+					`,
+					footerHtml: `
+						<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+						<button type="button" class="pp-btn" id="cust-detail-edit-btn">Sửa hồ sơ</button>
+						${
+							canDisable
+								? `<button type="button" class="pp-btn ${
+										c.disabled ? "pp-btn-primary" : "pp-btn-danger"
+								  }" id="cust-detail-toggle-btn">${
+										c.disabled ? "Kích hoạt lại" : "Ngưng kích hoạt"
+								  }</button>`
+								: ""
+						}
+					`,
+					onMount() {
+						const editBtn = document.getElementById("cust-detail-edit-btn");
+						if (editBtn) {
+							editBtn.onclick = () => {
+								PP.closeModal();
+								openCustomerFormModal(c);
+							};
+						}
+						const toggleBtn = document.getElementById("cust-detail-toggle-btn");
+						if (toggleBtn && canDisable) {
+							toggleBtn.onclick = () => {
+								PP.closeModal();
+								openToggleDisabledModal(c);
+							};
+						}
+					},
+				});
+			} catch (err) {
+				PP.toast(err.message, "error");
+			}
+		}
+
+		function render() {
+			container.innerHTML = `
+				<div class="pp-page-header">
+					<div>
+						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Khách hàng</div>
+						<h1 class="pp-page-title">Quản lý Khách hàng (Customer)</h1>
+						<div class="pp-page-subtitle">${
+							canDisable
+								? "Tìm kiếm, tạo mới, cập nhật, xem lịch sử mua hàng và bật/ngưng kích hoạt khách hàng (Quản lý)"
+								: "Tìm kiếm, tạo mới, cập nhật hồ sơ và xem lịch sử mua hàng của khách hàng"
+						}</div>
+					</div>
+					<div class="pp-toolbar">
+						<button type="button" class="pp-btn pp-btn-primary" id="cust-new-btn">+ Tạo khách hàng</button>
+					</div>
+				</div>
+
+				<div class="pp-panel">
+					<div class="pp-filter-bar" style="justify-content:space-between;flex-wrap:wrap;gap:10px;">
+						<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+							<input type="search" id="cust-search-input" class="pp-input" style="min-width:260px;" placeholder="Tìm mã, tên, SĐT, email hoặc MST..." value="${PP.escape(
+								query
+							)}" />
+							<button type="button" class="pp-btn" id="cust-search-btn">Tìm kiếm</button>
+						</div>
+						<div class="pp-tabs">
+							<button type="button" class="pp-tab ${
+								statusFilter === "active" ? "active" : ""
+							}" data-st="active">Đang hoạt động</button>
+							<button type="button" class="pp-tab ${
+								statusFilter === "disabled" ? "active" : ""
+							}" data-st="disabled">Ngưng sử dụng</button>
+							<button type="button" class="pp-tab ${
+								statusFilter === "all" ? "active" : ""
+							}" data-st="all">Tất cả</button>
+						</div>
+					</div>
+					<div class="pp-table-wrap">
+						<table class="pp-table">
+							<thead>
+								<tr>
+									<th>Mã KH</th>
+									<th>Tên khách hàng</th>
+									<th>Nhóm / Khu vực</th>
+									<th>SĐT, Email &amp; MST</th>
+									<th>Trạng thái</th>
+									<th style="width:${canDisable ? "250px" : "150px"};">Thao tác</th>
+								</tr>
+							</thead>
+							<tbody>
+								${
+									rows.length
+										? rows
+												.map(
+													(c, idx) => `
+										<tr>
+											<td class="pp-mono"><strong>${PP.escape(c.name)}</strong></td>
+											<td>
+												<div style="font-weight:600;">${PP.escape(c.customer_name)}</div>
+												<div class="pp-help">${PP.escape(c.customer_type || "Individual")}</div>
+											</td>
+											<td>
+												<div>${PP.escape(c.customer_group || "—")}</div>
+												<div class="pp-help">${PP.escape(c.territory || "—")}</div>
+											</td>
+											<td>
+												${c.mobile_no ? `<div class="pp-mono">${PP.escape(c.mobile_no)}</div>` : ""}
+												<div class="pp-help">${PP.escape(
+													[
+														c.email_id,
+														c.tax_id ? `MST: ${c.tax_id}` : "",
+													]
+														.filter(Boolean)
+														.join(" · ") || "—"
+												)}</div>
+											</td>
+											<td>
+												${
+													c.disabled
+														? `<span class="pp-pill pp-pill-recalled">Ngưng sử dụng</span>`
+														: `<span class="pp-pill pp-pill-released">Đang hoạt động</span>`
+												}
+											</td>
+											<td>
+												<div style="display:flex;gap:6px;flex-wrap:wrap;">
+													<button type="button" class="pp-btn pp-btn-sm cust-detail-btn" data-idx="${idx}">Chi tiết</button>
+													<button type="button" class="pp-btn pp-btn-sm cust-edit-btn" data-idx="${idx}">Sửa</button>
+													${
+														canDisable
+															? `<button type="button" class="pp-btn pp-btn-sm ${
+																	c.disabled
+																		? ""
+																		: "pp-btn-danger"
+															  } cust-toggle-btn" data-idx="${idx}">${
+																	c.disabled
+																		? "Kích hoạt lại"
+																		: "Ngưng sử dụng"
+															  }</button>`
+															: ""
+													}
+												</div>
+											</td>
+										</tr>`
+												)
+												.join("")
+										: `<tr><td colspan="6" class="pp-empty">Không tìm thấy khách hàng phù hợp.</td></tr>`
+								}
+							</tbody>
+						</table>
+					</div>
+					${
+						hasMore
+							? `<div style="padding:12px 16px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--pp-border);">
+								<span class="pp-help">Đang hiển thị <strong>${rows.length}</strong> / ${total} khách hàng</span>
+								<button type="button" class="pp-btn pp-btn-sm" id="cust-more-btn">Tải thêm</button>
+							</div>`
+							: `<div style="padding:10px 16px;border-top:1px solid var(--pp-border);" class="pp-help">Tổng cộng <strong>${total}</strong> khách hàng</div>`
+					}
+				</div>
+			`;
+
+			document.getElementById("cust-new-btn").onclick = () => openCustomerFormModal(null);
+
+			const runSearch = async () => {
+				query = document.getElementById("cust-search-input").value.trim();
+				await load(false);
+				render();
+			};
+			document.getElementById("cust-search-btn").onclick = runSearch;
+			document.getElementById("cust-search-input").onkeydown = (e) => {
+				if (e.key === "Enter") runSearch();
+			};
+
+			container.querySelectorAll(".pp-tab[data-st]").forEach((tab) => {
+				tab.onclick = async () => {
+					statusFilter = tab.getAttribute("data-st") || "all";
+					await load(false);
+					render();
+				};
+			});
+
+			const moreBtn = document.getElementById("cust-more-btn");
+			if (moreBtn) {
+				moreBtn.onclick = async () => {
+					moreBtn.disabled = true;
+					await load(true);
+					render();
+				};
+			}
+
+			container.querySelectorAll(".cust-detail-btn").forEach((btn) => {
+				btn.onclick = () =>
+					openCustomerDetailModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
+
+			container.querySelectorAll(".cust-edit-btn").forEach((btn) => {
+				btn.onclick = () =>
+					openCustomerFormModal(rows[Number(btn.getAttribute("data-idx"))]);
+			});
+
+			if (canDisable) {
+				container.querySelectorAll(".cust-toggle-btn").forEach((btn) => {
+					btn.onclick = () =>
+						openToggleDisabledModal(rows[Number(btn.getAttribute("data-idx"))]);
+				});
+			}
+		}
+
+		render();
+	};
 })();

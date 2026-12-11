@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, today
 
 from pharma_supply_chain.alerts import get_near_expiry_card_count
+from pharma_supply_chain.api.customers import CUSTOMER_MANAGER_ROLES, CUSTOMER_UPDATE_ROLES
 from pharma_supply_chain.api.prescription_ai import (
 	_count_available_serials,
 	_find_available_serials,
@@ -239,12 +240,22 @@ def _compute_capabilities(roles):
 	can_create_supplier = False
 	if frappe.has_permission("Supplier", "create"):
 		can_create_supplier = True
+	can_manage_customers = False
+	if set(CUSTOMER_UPDATE_ROLES).intersection(role_set):
+		if frappe.has_permission("Customer", "read"):
+			can_manage_customers = True
+	can_disable_customers = False
+	if set(CUSTOMER_MANAGER_ROLES).intersection(role_set):
+		if frappe.has_permission("Customer", "write"):
+			can_disable_customers = True
 	return {
 		"is_admin": is_admin,
 		"can_manage_qc": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
 		"can_hold_batch": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
 		"can_edit_settings": bool({"Stock Manager", "System Manager"}.intersection(role_set)),
 		"can_manage_items": bool({"Stock Manager", "Item Manager", "System Manager"}.intersection(role_set)),
+		"can_manage_customers": can_manage_customers,
+		"can_disable_customers": can_disable_customers,
 		"can_manage_suppliers": bool(set(SUPPLIER_MANAGER_ROLES).intersection(role_set)),
 		"can_create_supplier": can_create_supplier,
 		"can_buy_stock": bool(

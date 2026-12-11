@@ -53,6 +53,14 @@
 			show: (c) => c.can_sell,
 		},
 		{
+			id: "customers",
+			section: "Bán hàng & Lâm sàng",
+			label: "Khách hàng",
+			crumb: "Quản lý khách hàng",
+			icon: "◎",
+			show: (c) => c.can_manage_customers,
+		},
+		{
 			id: "items",
 			section: "Danh mục & Kho / QC",
 			label: "Danh mục thuốc",

@@ -394,6 +394,7 @@ def setup_pharma_defaults():
 			(
 				("Sales Manager", ("select", "read", "create", "write")),
 				("Pharma Pharmacist", ("select", "read", "create", "write")),
+				("Sales User", ("select", "read", "create", "write")),
 			),
 		),
 		(
