@@ -15,6 +15,7 @@ Run with:
 
 import datetime
 import json
+import threading
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
@@ -50,6 +51,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	_mock_scan_result,
 	_resolve_matched_item,
 	_run_scan,
+	_sanitize_ai_error,
 	_search_items,
 	_validate_image_size,
 	create_prescription_from_scan,
@@ -511,12 +513,47 @@ class TestCallGeminiVision(TestCase):
 			result = _call_gemini_vision("k", b"img-bytes", "image/png", SETTINGS)
 		args, kwargs = mock_post.call_args
 		self.assertIn("gemini-2.5-flash", args[0])
+		self.assertNotIn("?key=", args[0])
+		self.assertEqual(kwargs["headers"].get("x-goog-api-key"), "k")
 		prompt = kwargs["json"]["contents"][0]["parts"][0]["text"]
 		self.assertNotIn("Danh mục Item ERPNext", prompt)
 		self.assertNotIn("PARA-500", prompt)
 		self.assertNotIn("matched_item", prompt)
 		self.assertNotIn("interaction_warnings", prompt)
 		self.assertEqual(result["items"][0]["extracted_drug_name"], "Paracetamol 500mg")
+
+	def test_api_key_sent_via_header_never_in_url(self):
+		"""AI-R1.7 (#75): Gemini API key must be sent in x-goog-api-key header, never URL query string."""
+		secret_key = "AIzaSySecretKey1234567890abcdef"
+		resp = FakeResp(200, GOOD_ENVELOPE)
+		with (
+			patch.object(pai.requests, "post", return_value=resp) as mock_post,
+			patch.object(pai.time, "sleep"),
+		):
+			_call_gemini_vision(secret_key, b"img-bytes", "image/png", SETTINGS)
+		args, kwargs = mock_post.call_args
+		self.assertNotIn(secret_key, args[0])
+		self.assertNotIn("key=", args[0].lower())
+		self.assertEqual(kwargs["headers"]["x-goog-api-key"], secret_key)
+
+	def test_sanitize_ai_error_redacts_keys_urls_headers_base64_and_patient_pii(self):
+		"""AI-R1.7 (#75): Error sanitizer strips credentials, image data, and patient PII."""
+		secret = "AIzaSyTestSecret9999888877776666"
+		b64_blob = "A" * 160
+		raw_exc = RuntimeError(
+			f"HTTP 500 for https://generativelanguage.googleapis.com/v1beta?key={secret} "
+			f"x-goog-api-key: {secret} Authorization: Bearer tok12345 "
+			f"patient=Nguyen Van Bi Mat data={b64_blob}"
+		)
+		fake_doc = frappe._dict({"patient_name": "Nguyen Van Bi Mat", "customer": "CUST-SECRET"})
+		cleaned = _sanitize_ai_error(raw_exc, api_key=secret, doc=fake_doc)
+		self.assertNotIn(secret, cleaned)
+		self.assertNotIn("tok12345", cleaned)
+		self.assertNotIn("Nguyen Van Bi Mat", cleaned)
+		self.assertNotIn(b64_blob, cleaned)
+		self.assertIn("[REDACTED_KEY]", cleaned)
+		self.assertIn("[REDACTED_PATIENT]", cleaned)
+		self.assertIn("[REDACTED_DATA]", cleaned)
 
 	def test_retries_on_429_then_success(self):
 		responses = [FakeResp(429), FakeResp(200, GOOD_ENVELOPE)]
@@ -1480,13 +1517,16 @@ class TestAIScanSerialItems(IntegrationTestCase):
 				"prescription_image": fdoc.file_url,
 				"consent_given": 1,
 				"scan_status": "Scanned",
-				"verified_by_pharmacist": 1,
+				"verified_by_pharmacist": 0,
 			}
 		).insert(ignore_permissions=True)
 		update_prescription_scan(
 			name=scan.name,
 			items=[{"extracted_drug_name": item_code, "matched_item": item_code, "qty": qty}],
 		)
+		scan.reload()
+		scan.verified_by_pharmacist = 1
+		scan.save(ignore_permissions=True)
 		scan.reload()
 		return scan
 
@@ -2773,6 +2813,10 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertEqual(scan.items[0].resolution_status, "Matched")
 		self.assertFalse(scan.items[0].candidate_items)
 		self.assertEqual(scan.items[1].resolution_status, "Skipped")
+		# AI-R1.6 (#74): Material edit of items cleared prior verification; pharmacist must re-verify.
+		self.assertEqual(scan.verified_by_pharmacist, 0)
+		scan.verified_by_pharmacist = 1
+		scan.save()
 
 		rx_res = create_prescription_from_scan(scan.name)
 		self.assertTrue(rx_res["prescription"])
@@ -2782,3 +2826,385 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		inv.submit()
 		scan.reload()
 		self.assertEqual(scan.scan_status, "Invoiced")
+
+	def test_material_edits_after_verification_reject_non_verifier_and_revoke_for_verifier(self):
+		"""AI-R1.6 (#74): non-verifiers cannot alter verified scan; verifier edits revoke verification + audit."""
+		sales_mgr = "gate_sales_mgr@example.com"
+		if not frappe.db.exists("User", sales_mgr):
+			u = frappe.new_doc("User")
+			u.email = sales_mgr
+			u.first_name = "Gate Sales Mgr"
+			u.user_type = "System User"
+			u.send_welcome_email = 0
+			u.insert(ignore_permissions=True)
+		else:
+			u = frappe.get_doc("User", sales_mgr)
+		u.set("roles", [{"role": "Sales Manager"}])
+		u.save(ignore_permissions=True)
+
+		frappe.set_user(GATE_PHARMACIST)
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "PAI Gate Paracetamol 500mg",
+					"matched_item": GATE_OTC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+				}
+			],
+			verified=1,
+		)
+		self.assertEqual(scan.verified_by_pharmacist, 1)
+		self.assertEqual(scan.verified_by, GATE_PHARMACIST)
+
+		# 1. Sales User & Sales Manager are blocked on BOTH Portal API and generic ORM save + re-scan
+		for non_verifier in (GATE_SALES_USER, sales_mgr):
+			frappe.set_user(non_verifier)
+			with self.assertRaises(frappe.PermissionError):
+				update_prescription_scan(
+					name=scan.name,
+					items=[{"extracted_drug_name": "Tampered", "matched_item": GATE_OTC_ITEM, "qty": 99}],
+				)
+			doc = frappe.get_doc("Prescription Scan", scan.name)
+			doc.patient_name = "Tampered Patient"
+			with self.assertRaises(frappe.PermissionError):
+				doc.save()
+			with self.assertRaises(frappe.PermissionError):
+				scan_prescription(scan.name)
+
+		# Verification remains intact after blocked tamper attempts
+		frappe.set_user("Administrator")
+		scan.reload()
+		self.assertEqual(scan.verified_by_pharmacist, 1)
+		self.assertEqual(scan.patient_name, "PAI Gate Scan Patient")
+
+		# 2. Pharmacist material edit via Portal API atomically revokes verification + records audit comment
+		frappe.set_user(GATE_PHARMACIST)
+		updated = update_prescription_scan(
+			name=scan.name,
+			items=[
+				{
+					"extracted_drug_name": "PAI Gate Paracetamol 500mg",
+					"matched_item": GATE_OTC_ITEM,
+					"qty": 6,
+					"uom": "Viên",
+				}
+			],
+		)
+		self.assertEqual(updated["verified_by_pharmacist"], 0)
+		self.assertFalse(updated["verified_by"])
+		self.assertFalse(updated["verified_on"])
+
+		# Cannot create Rx or Invoice until re-verified
+		with self.assertRaises(frappe.ValidationError):
+			create_prescription_from_scan(scan.name)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice_from_scan(scan.name)
+
+		comments = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Prescription Scan", "reference_name": scan.name},
+			pluck="content",
+		)
+		self.assertTrue(any("[Thu hồi xác minh]" in (c or "") and "items" in (c or "") for c in comments))
+
+		# 3. Re-verify, then test generic ORM edit (replacing prescription_image) ALSO revokes verification
+		scan.reload()
+		scan.verified_by_pharmacist = 1
+		scan.save()
+		self.assertEqual(scan.verified_by_pharmacist, 1)
+
+		new_file = create_test_file(
+			filename=f"rx_replace_{frappe.generate_hash(length=6)}.jpg",
+			content=make_jpeg_bytes(),
+			owner=GATE_PHARMACIST,
+		)
+		scan.prescription_image = new_file.file_url
+		scan.save()
+		scan.reload()
+		self.assertEqual(scan.verified_by_pharmacist, 0)
+		self.assertFalse(scan.verified_by)
+
+		# 4. Re-verify, create Invoice Draft -> material edit is frozen while draft invoice is linked
+		scan.verified_by_pharmacist = 1
+		scan.save()
+		inv_res = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(inv_res["scan_status"], "Invoice Draft")
+		scan.reload()
+		scan.patient_name = "Edit While Draft Linked"
+		with self.assertRaises(frappe.ValidationError):
+			scan.save()
+
+	def test_gemini_failure_redacts_api_key_and_patient_data_from_scan_and_error_log(self):
+		"""AI-R1.7 (#75): Failed scan fields and Error Log never expose API key, image data, or patient PII."""
+		secret_key = "AIzaSyLeakCheckSecret001122334455"
+		patient_pii = "Tran Thi Rieng Tu"
+		b64_chunk = "B" * 150
+		fdoc = create_test_file()
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": patient_pii,
+				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		before_logs = set(
+			frappe.get_all("Error Log", filters={"method": "Gemini Prescription Scan Failed"}, pluck="name")
+		)
+		leaky_exc = requests.HTTPError(
+			f"500 Server Error for url: https://generativelanguage.googleapis.com/v1beta?key={secret_key} "
+			f"patient={patient_pii} payload={b64_chunk}"
+		)
+		with (
+			patch.dict(pai.os.environ, {"GEMINI_API_KEY": secret_key}),
+			patch.object(pai, "_call_gemini_vision", side_effect=leaky_exc),
+		):
+			res = _run_scan(scan.name)
+
+		self.assertEqual(res["scan_status"], "Failed")
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Failed")
+		self.assertNotIn(secret_key, scan.ai_scan_error or "")
+		self.assertNotIn(patient_pii, scan.ai_scan_error or "")
+		self.assertNotIn(b64_chunk, scan.ai_scan_error or "")
+		self.assertIn("[REDACTED_KEY]", scan.ai_scan_error or "")
+
+		after_logs = frappe.get_all(
+			"Error Log",
+			filters={"method": "Gemini Prescription Scan Failed"},
+			fields=["name", "error"],
+		)
+		new_logs = [row for row in after_logs if row.name not in before_logs]
+		self.assertTrue(new_logs, "Expected Error Log entry for failed scan")
+		for log_row in new_logs:
+			body = log_row.error or ""
+			self.assertNotIn(secret_key, body)
+			self.assertNotIn(patient_pii, body)
+			self.assertNotIn(b64_chunk, body)
+
+	def test_idempotent_retries_and_reverse_link_recovery_for_rx_and_invoice(self):
+		"""AI-R1.8 (#76): Row lock FOR UPDATE, retried calls, and reverse-link recovery prevent duplicates."""
+		frappe.set_user(GATE_PHARMACIST)
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+					"is_prescription_drug": 1,
+				}
+			],
+			verified=1,
+		)
+
+		# 1. Verify _lock_scan_row issues FOR UPDATE on tabPrescription Scan
+		seen_sql = []
+		real_sql = frappe.db.sql
+
+		def spy_sql(query, *args, **kwargs):
+			seen_sql.append(str(query))
+			return real_sql(query, *args, **kwargs)
+
+		with patch.object(frappe.db, "sql", side_effect=spy_sql):
+			rx1 = create_prescription_from_scan(scan.name)["prescription"]
+			rx2 = create_prescription_from_scan(scan.name)["prescription"]
+
+		self.assertEqual(rx1, rx2)
+		self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan.name}), 1)
+		self.assertTrue(
+			any("tabPrescription Scan" in q and "FOR UPDATE" in q.upper() for q in seen_sql),
+			"Expected SELECT ... FOR UPDATE on tabPrescription Scan",
+		)
+
+		# 2. Reverse-link recovery: stale blank scan.prescription must re-link existing Rx, not duplicate
+		frappe.db.set_value("Prescription Scan", scan.name, "prescription", None, update_modified=False)
+		rx3 = create_prescription_from_scan(scan.name)["prescription"]
+		self.assertEqual(rx3, rx1)
+		self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan.name}), 1)
+		self.assertEqual(frappe.db.get_value("Prescription Scan", scan.name, "prescription"), rx1)
+
+		# 3. Retried create_sales_invoice_from_scan returns the exact same Draft invoice
+		inv1 = create_sales_invoice_from_scan(scan.name)
+		inv2 = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(inv1["sales_invoice"], inv2["sales_invoice"])
+		self.assertEqual(
+			frappe.db.count("Sales Invoice", {"pharma_prescription": rx1, "docstatus": ["in", [0, 1]]}),
+			1,
+		)
+
+		# 4. Submit invoice, simulate stale blank scan.sales_invoice -> recovers submitted invoice
+		inv_doc = frappe.get_doc("Sales Invoice", inv1["sales_invoice"])
+		inv_doc.submit()
+		frappe.db.set_value(
+			"Prescription Scan",
+			scan.name,
+			{"sales_invoice": None, "scan_status": "Scanned"},
+			update_modified=False,
+		)
+		inv3 = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(inv3["sales_invoice"], inv1["sales_invoice"])
+		self.assertEqual(inv3["docstatus"], 1)
+		self.assertEqual(inv3["scan_status"], "Invoiced")
+		self.assertEqual(
+			frappe.db.count("Sales Invoice", {"pharma_prescription": rx1, "docstatus": ["in", [0, 1]]}),
+			1,
+		)
+
+	def test_concurrent_create_prescription_and_invoice_from_same_scan_never_duplicates(self):
+		"""AI-R1.8 (#76): Overlapping concurrent threads create at most 1 Rx and 1 Sales Invoice per scan."""
+		site = frappe.local.site
+		sites_path = frappe.local.sites_path
+		created_files = []
+		created_scans = []
+
+		def make_committed_etc_scan(label):
+			frappe.set_user(GATE_PHARMACIST)
+			fdoc = create_test_file(
+				filename=f"rx_conc_{label}_{frappe.generate_hash(length=6)}.png",
+				owner=GATE_PHARMACIST,
+			)
+			created_files.append(fdoc.name)
+			scan = frappe.get_doc(
+				{
+					"doctype": "Prescription Scan",
+					"patient_name": f"Concurrent Patient {label}",
+					"customer": CUSTOMER,
+					"prescription_image": fdoc.file_url,
+					"consent_given": 1,
+					"scan_status": "Scanned",
+					"verified_by_pharmacist": 1,
+					"items": [
+						{
+							"extracted_drug_name": "Amoxicillin 500mg",
+							"matched_item": GATE_ETC_ITEM,
+							"qty": 2,
+							"uom": "Viên",
+							"is_prescription_drug": 1,
+						}
+					],
+				}
+			).insert(ignore_permissions=True)
+			created_scans.append(scan.name)
+			frappe.db.commit()
+			return scan.name
+
+		def run_pair(target_fn, docname, *, disable_cache_lock=False):
+			barrier = threading.Barrier(2)
+			results = []
+			errors = []
+
+			def worker():
+				try:
+					frappe.init(site=site, sites_path=sites_path)
+					frappe.connect()
+					frappe.set_user(GATE_PHARMACIST)
+					# Open a read view before waiting to verify REPEATABLE READ safety too.
+					frappe.db.get_value("Prescription Scan", docname, "scan_status")
+					barrier.wait(timeout=15)
+					res = target_fn(docname)
+					frappe.db.commit()
+					results.append(res)
+				except Exception as exc:
+					try:
+						frappe.db.rollback()
+					except Exception:
+						pass
+					errors.append(exc)
+				finally:
+					frappe.destroy()
+
+			t1 = threading.Thread(target=worker)
+			t2 = threading.Thread(target=worker)
+			if disable_cache_lock:
+				with patch.object(pai, "_acquire_scan_cache_lock", return_value=(None, False)):
+					t1.start()
+					t2.start()
+					t1.join(timeout=30)
+					t2.join(timeout=30)
+			else:
+				t1.start()
+				t2.start()
+				t1.join(timeout=30)
+				t2.join(timeout=30)
+			self.assertFalse(t1.is_alive(), "Worker thread 1 timed out")
+			self.assertFalse(t2.is_alive(), "Worker thread 2 timed out")
+			self.assertEqual(errors, [], f"Concurrent workers raised errors: {errors!r}")
+			self.assertEqual(len(results), 2)
+			return results
+
+		try:
+			# Case 1: Concurrent create_prescription_from_scan
+			scan_rx = make_committed_etc_scan("rx")
+			rx_results = run_pair(create_prescription_from_scan, scan_rx)
+			frappe.db.commit()
+			self.assertEqual(rx_results[0]["prescription"], rx_results[1]["prescription"])
+			self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan_rx}), 1)
+
+			# Case 2: Concurrent create_sales_invoice_from_scan (creates Rx + Draft Invoice atomically)
+			scan_inv = make_committed_etc_scan("inv")
+			inv_results = run_pair(create_sales_invoice_from_scan, scan_inv)
+			frappe.db.commit()
+			self.assertEqual(inv_results[0]["prescription"], inv_results[1]["prescription"])
+			self.assertEqual(inv_results[0]["sales_invoice"], inv_results[1]["sales_invoice"])
+			self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan_inv}), 1)
+			self.assertEqual(
+				frappe.db.count("Sales Invoice", {"pharma_prescription": inv_results[0]["prescription"]}),
+				1,
+			)
+
+			# Case 3: Concurrent create_sales_invoice_from_scan with Redis offline (DB FOR UPDATE only)
+			scan_db_only = make_committed_etc_scan("dbonly")
+			db_results = run_pair(create_sales_invoice_from_scan, scan_db_only, disable_cache_lock=True)
+			frappe.db.commit()
+			self.assertEqual(db_results[0]["prescription"], db_results[1]["prescription"])
+			self.assertEqual(db_results[0]["sales_invoice"], db_results[1]["sales_invoice"])
+			self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan_db_only}), 1)
+			self.assertEqual(
+				frappe.db.count("Sales Invoice", {"pharma_prescription": db_results[0]["prescription"]}),
+				1,
+			)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.commit()
+			for scan_name in created_scans:
+				rx_names = frappe.get_all("Prescription", filters={"source_scan": scan_name}, pluck="name")
+				inv_names = set()
+				scan_inv_name = frappe.db.get_value("Prescription Scan", scan_name, "sales_invoice")
+				if scan_inv_name:
+					inv_names.add(scan_inv_name)
+				for rx_name in rx_names:
+					for si_name in frappe.get_all(
+						"Sales Invoice", filters={"pharma_prescription": rx_name}, pluck="name"
+					):
+						inv_names.add(si_name)
+				frappe.db.set_value(
+					"Prescription Scan",
+					scan_name,
+					{"sales_invoice": None, "prescription": None, "prescription_image": None},
+					update_modified=False,
+				)
+				for si_name in inv_names:
+					if frappe.db.exists("Sales Invoice", si_name):
+						si = frappe.get_doc("Sales Invoice", si_name)
+						if si.docstatus == 1:
+							si.cancel()
+						frappe.delete_doc("Sales Invoice", si_name, force=True, ignore_permissions=True)
+				if frappe.db.exists("Prescription Scan", scan_name):
+					frappe.delete_doc("Prescription Scan", scan_name, force=True, ignore_permissions=True)
+				for rx_name in rx_names:
+					if frappe.db.exists("Prescription", rx_name):
+						frappe.db.set_value(
+							"Prescription",
+							rx_name,
+							{"source_scan": None, "attachment": None},
+							update_modified=False,
+						)
+						frappe.delete_doc("Prescription", rx_name, force=True, ignore_permissions=True)
+			for file_name in created_files:
+				if frappe.db.exists("File", file_name):
+					frappe.delete_doc("File", file_name, force=True, ignore_permissions=True)
+			frappe.db.commit()
