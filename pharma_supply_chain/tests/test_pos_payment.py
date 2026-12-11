@@ -1,0 +1,411 @@
+"""Issue #88 (POS shows only sellable stock) and #95 (record payment via
+Payment Entry) regression tests. Fixtures reuse test_prescription_ai helpers.
+"""
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, flt, today
+
+from pharma_supply_chain.api.portal import (
+	cancel_sales_invoice,
+	create_sales_invoice,
+	get_invoice_payment_options,
+	get_pos_catalog,
+	pos_checkout,
+	record_sales_invoice_payment,
+)
+from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.tests.test_prescription_ai import (
+	COMPANY,
+	CUSTOMER,
+	Q_WH,
+	R_WH,
+	S_WH,
+	_ensure_item_forced,
+	_ensure_warehouse_forced,
+	_force_pharmacy_settings,
+)
+
+AVAIL_ITEM = "ZZ95-AVAIL"
+SERIAL_ITEM = "ZZ95-SERIAL"
+CHECK_ITEM = "ZZ95-CHECK"
+
+
+def _stock_entry(rows):
+	se = frappe.get_doc(
+		{
+			"doctype": "Stock Entry",
+			"stock_entry_type": "Material Receipt",
+			"company": COMPANY,
+			"items": rows,
+		}
+	)
+	se.insert(ignore_permissions=True)
+	se.submit()
+	return se
+
+
+def _bin_qty(code, warehouse=S_WH):
+	return flt(frappe.db.get_value("Bin", {"item_code": code, "warehouse": warehouse}, "actual_qty"))
+
+
+def _active_serial_count(code):
+	return frappe.db.count("Serial No", {"item_code": code, "warehouse": S_WH, "status": "Active"})
+
+
+class TestPosAvailabilityAndPayment(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+		if not frappe.db.exists("Company", COMPANY):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": COMPANY,
+					"abbr": "PAI",
+					"default_currency": "VND",
+					"country": "Vietnam",
+				}
+			).insert(ignore_permissions=True)
+		for full_name, wh_name, restricted in (
+			(Q_WH, "Quarantine", 1),
+			(S_WH, "Sales", 0),
+			(R_WH, "Return", 1),
+		):
+			_ensure_warehouse_forced(full_name, wh_name, restricted)
+		if not frappe.db.exists("Customer", CUSTOMER):
+			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
+			terr = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
+			frappe.get_doc(
+				{
+					"doctype": "Customer",
+					"customer_name": CUSTOMER,
+					"customer_type": "Individual",
+					"customer_group": cg,
+					"territory": terr,
+				}
+			).insert(ignore_permissions=True)
+
+		_ensure_item_forced(AVAIL_ITEM, item_name="ZZ95 Avail Drug 10mg", ingredient="zz95-avail")
+		_ensure_item_forced("ZZ95-NOSTOCK", item_name="ZZ95 Nostock Drug 10mg", ingredient="zz95-nostock")
+		_ensure_item_forced(
+			"ZZ95-HOLDONLY",
+			item_name="ZZ95 Holdonly Drug 10mg",
+			ingredient="zz95-hold",
+			has_batch_no=1,
+			create_new_batch=0,
+			has_expiry_date=1,
+			shelf_life_in_days=365,
+		)
+		_ensure_item_forced(
+			SERIAL_ITEM, item_name="ZZ95 Serial Device", ingredient="zz95-serial", has_serial_no=1
+		)
+		_ensure_item_forced(CHECK_ITEM, item_name="ZZ95 Check Drug 10mg", ingredient="zz95-check")
+		_ensure_item_forced("ZZ95-DISABLED", item_name="ZZ95 Disabled Drug 10mg", ingredient="zz95-disabled")
+
+		if not frappe.db.exists("Batch", "ZZ95-LOT-HOLD"):
+			frappe.get_doc(
+				{
+					"doctype": "Batch",
+					"batch_id": "ZZ95-LOT-HOLD",
+					"item": "ZZ95-HOLDONLY",
+					"expiry_date": add_days(today(), 180),
+				}
+			).insert(ignore_permissions=True)
+		frappe.db.set_value("Batch", "ZZ95-LOT-HOLD", "pharma_quality_status", "Hold")
+		frappe.db.set_value("Batch", "ZZ95-LOT-HOLD", "expiry_date", add_days(today(), 180))
+
+		rows = []
+		if _bin_qty(AVAIL_ITEM) < 50:
+			rows.append(
+				{
+					"item_code": AVAIL_ITEM,
+					"t_warehouse": S_WH,
+					"qty": 50 - _bin_qty(AVAIL_ITEM),
+					"uom": "Viên",
+					"basic_rate": 1000,
+				}
+			)
+		if _bin_qty(CHECK_ITEM) < 5:
+			rows.append(
+				{
+					"item_code": CHECK_ITEM,
+					"t_warehouse": S_WH,
+					"qty": 5 - _bin_qty(CHECK_ITEM),
+					"uom": "Viên",
+					"basic_rate": 1000,
+				}
+			)
+		if _bin_qty("ZZ95-HOLDONLY") < 20:
+			rows.append(
+				{
+					"item_code": "ZZ95-HOLDONLY",
+					"t_warehouse": S_WH,
+					"qty": 20 - _bin_qty("ZZ95-HOLDONLY"),
+					"uom": "Viên",
+					"basic_rate": 1000,
+					"batch_no": "ZZ95-LOT-HOLD",
+					"use_serial_batch_fields": 1,
+				}
+			)
+		if _bin_qty("ZZ95-DISABLED") < 10:
+			rows.append(
+				{
+					"item_code": "ZZ95-DISABLED",
+					"t_warehouse": S_WH,
+					"qty": 10 - _bin_qty("ZZ95-DISABLED"),
+					"uom": "Viên",
+					"basic_rate": 1000,
+				}
+			)
+		existing_serials = set(
+			frappe.get_all(
+				"Serial No",
+				filters={"name": ["in", ["ZZ95-SN-01", "ZZ95-SN-02", "ZZ95-SN-03"]]},
+				pluck="name",
+				limit=0,
+			)
+			or []
+		)
+		missing_serials = [s for s in ("ZZ95-SN-01", "ZZ95-SN-02", "ZZ95-SN-03") if s not in existing_serials]
+		if missing_serials:
+			rows.append(
+				{
+					"item_code": SERIAL_ITEM,
+					"t_warehouse": S_WH,
+					"qty": len(missing_serials),
+					"uom": "Viên",
+					"basic_rate": 5000,
+					"serial_no": "\n".join(missing_serials),
+					"use_serial_batch_fields": 1,
+				}
+			)
+		if rows:
+			_stock_entry(rows)
+		frappe.db.set_value("Item", "ZZ95-DISABLED", "disabled", 1, update_modified=False)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+		_force_pharmacy_settings()
+		rows = []
+		if _bin_qty(AVAIL_ITEM) < 50:
+			rows.append(
+				{
+					"item_code": AVAIL_ITEM,
+					"t_warehouse": S_WH,
+					"qty": 50 - _bin_qty(AVAIL_ITEM),
+					"uom": "Viên",
+					"basic_rate": 1000,
+				}
+			)
+		if _bin_qty(CHECK_ITEM) < 5:
+			rows.append(
+				{
+					"item_code": CHECK_ITEM,
+					"t_warehouse": S_WH,
+					"qty": 5 - _bin_qty(CHECK_ITEM),
+					"uom": "Viên",
+					"basic_rate": 1000,
+				}
+			)
+		active = _active_serial_count(SERIAL_ITEM)
+		if active < 3:
+			serial_names = "\n".join(
+				f"ZZ95-SN-T{frappe.generate_hash(length=4)}-{i}" for i in range(3 - active)
+			)
+			rows.append(
+				{
+					"item_code": SERIAL_ITEM,
+					"t_warehouse": S_WH,
+					"qty": 3 - active,
+					"uom": "Viên",
+					"basic_rate": 5000,
+					"serial_no": serial_names,
+					"use_serial_batch_fields": 1,
+				}
+			)
+		if rows:
+			_stock_entry(rows)
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		_force_pharmacy_settings()
+		super().tearDown()
+
+	def _cash_account(self):
+		account = frappe.db.get_value("Company", COMPANY, "default_cash_account")
+		if account and frappe.db.exists("Account", account):
+			return account
+		found = frappe.get_all(
+			"Account",
+			filters={"company": COMPANY, "account_type": "Cash", "is_group": 0},
+			pluck="name",
+			order_by="name asc",
+			limit=1,
+		)
+		if found:
+			return found[0]
+		root = frappe.db.get_value(
+			"Account", {"company": COMPANY, "is_group": 1, "account_type": "Cash"}, "name"
+		)
+		doc = frappe.get_doc(
+			{
+				"doctype": "Account",
+				"account_name": "ZZ95 Cash Test",
+				"parent_account": root,
+				"company": COMPANY,
+				"account_type": "Cash",
+			}
+		).insert(ignore_permissions=True)
+		return doc.name
+
+	def _make_invoice(self, qty=2, rate=2000, submit=1, item_code=AVAIL_ITEM):
+		result = create_sales_invoice(
+			{
+				"customer": CUSTOMER,
+				"submit": submit,
+				"update_stock": 1,
+				"items": [{"item_code": item_code, "qty": qty, "uom": "Viên", "rate": rate}],
+			}
+		)
+		return frappe.get_doc("Sales Invoice", result["name"])
+
+	# --- #88 POS availability ---
+
+	def test_pos_catalog_only_lists_available_items(self):
+		catalog = get_pos_catalog()
+		by_code = {row["item_code"]: row for row in catalog["items"]}
+		self.assertIn(AVAIL_ITEM, by_code)
+		self.assertEqual(by_code[AVAIL_ITEM]["available_qty"], _bin_qty(AVAIL_ITEM))
+		self.assertEqual(by_code[SERIAL_ITEM]["available_qty"], float(_active_serial_count(SERIAL_ITEM)))
+		for hidden in ("ZZ95-NOSTOCK", "ZZ95-HOLDONLY", "ZZ95-DISABLED"):
+			self.assertNotIn(hidden, by_code)
+		self.assertTrue(all(flt(row["available_qty"]) > 0 for row in catalog["items"]))
+
+	def test_pos_checkout_rechecks_stock_at_payment(self):
+		receipt = pos_checkout(
+			customer=CUSTOMER,
+			items=[{"item_code": CHECK_ITEM, "qty": 5, "rate": 1000}],
+		)
+		self.assertTrue(receipt["name"])
+		with self.assertRaises(frappe.ValidationError):
+			pos_checkout(
+				customer=CUSTOMER,
+				items=[{"item_code": CHECK_ITEM, "qty": 1, "rate": 1000}],
+			)
+
+	# --- #95 Payment Entry recording ---
+
+	def test_full_payment_clears_outstanding(self):
+		inv = self._make_invoice()
+		self.assertEqual(flt(inv.outstanding_amount), 4000.0)
+		result = record_sales_invoice_payment(
+			invoice=inv.name, amount=4000, mode_of_payment="Cash", paid_to=self._cash_account()
+		)
+		self.assertTrue(result["payment_entry"])
+		self.assertEqual(flt(result["outstanding_amount"]), 0.0)
+		pe = frappe.get_doc("Payment Entry", result["payment_entry"])
+		self.assertEqual(pe.docstatus, 1)
+		self.assertEqual(pe.payment_type, "Receive")
+		self.assertEqual(flt(pe.references[0].allocated_amount), 4000.0)
+		inv.reload()
+		self.assertEqual(flt(inv.outstanding_amount), 0.0)
+		self.assertEqual(inv.status, "Paid")
+
+	def test_partial_payment_keeps_remaining_outstanding(self):
+		inv = self._make_invoice()
+		result = record_sales_invoice_payment(
+			invoice=inv.name, amount=1500, mode_of_payment="Cash", paid_to=self._cash_account()
+		)
+		self.assertEqual(flt(result["outstanding_amount"]), 2500.0)
+		inv.reload()
+		self.assertEqual(flt(inv.outstanding_amount), 2500.0)
+		self.assertNotEqual(inv.status, "Paid")
+
+	def test_payment_blocked_for_draft_cancelled_and_paid_invoices(self):
+		draft = self._make_invoice(submit=0)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(invoice=draft.name, amount=100, paid_to=self._cash_account())
+
+		paid = self._make_invoice()
+		record_sales_invoice_payment(invoice=paid.name, amount=4000, paid_to=self._cash_account())
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(invoice=paid.name, amount=100, paid_to=self._cash_account())
+
+		cancelled = self._make_invoice()
+		cancel_sales_invoice(cancelled.name)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(invoice=cancelled.name, amount=100, paid_to=self._cash_account())
+
+	def test_payment_amount_and_account_validation(self):
+		inv = self._make_invoice()
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(invoice=inv.name, amount=0, paid_to=self._cash_account())
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(invoice=inv.name, amount=4001, paid_to=self._cash_account())
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to="ZZ95 No Such Account")
+		root = frappe.db.get_value(
+			"Account", {"company": COMPANY, "is_group": 1, "account_type": "Cash"}, "name"
+		)
+		usd_account = frappe.get_doc(
+			{
+				"doctype": "Account",
+				"account_name": "ZZ95 USD Cash",
+				"parent_account": root,
+				"company": COMPANY,
+				"account_type": "Cash",
+				"account_currency": "USD",
+			}
+		).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to=usd_account.name)
+
+	def test_duplicate_request_id_is_rejected_but_new_request_works(self):
+		inv = self._make_invoice()
+		record_sales_invoice_payment(
+			invoice=inv.name, amount=1000, paid_to=self._cash_account(), request_id="zz95-req-1"
+		)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(
+				invoice=inv.name, amount=1000, paid_to=self._cash_account(), request_id="zz95-req-1"
+			)
+		result = record_sales_invoice_payment(
+			invoice=inv.name, amount=1000, paid_to=self._cash_account(), request_id="zz95-req-2"
+		)
+		self.assertTrue(result["payment_entry"])
+		self.assertEqual(flt(result["outstanding_amount"]), 2000.0)
+
+	def test_payment_options_and_rbac(self):
+		inv = self._make_invoice()
+		options = get_invoice_payment_options(inv.name)
+		self.assertTrue(options["can_pay"])
+		self.assertEqual(flt(options["outstanding_amount"]), 4000.0)
+		self.assertTrue(options["accounts"])
+		self.assertIn("Cash", options["modes_of_payment"])
+
+		if not frappe.db.exists("Role", "ZZ95 NoPay Role"):
+			frappe.get_doc({"doctype": "Role", "role_name": "ZZ95 NoPay Role", "desk_access": 1}).insert(
+				ignore_permissions=True
+			)
+		user = "zz95_nopay@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": user,
+					"first_name": "zz95_nopay",
+					"send_welcome_email": 0,
+					"roles": [{"role": "ZZ95 NoPay Role"}],
+				}
+			).insert(ignore_permissions=True)
+		frappe.set_user(user)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to=self._cash_account())
+		finally:
+			frappe.set_user("Administrator")

@@ -271,6 +271,7 @@ def _compute_capabilities(roles):
 		"can_cancel_invoice": bool(
 			{"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)
 		),
+		"can_record_payment": bool(frappe.has_permission("Payment Entry", "create")),
 		"can_return": bool(set(_get_sales_return_roles()).intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
 		"can_run_alerts": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
@@ -1690,6 +1691,7 @@ def list_sales_invoices(is_return: int | str | None = None, limit: int = 20, sta
 			"company",
 			"posting_date",
 			"grand_total",
+			"outstanding_amount",
 			"currency",
 			"status",
 			"docstatus",
@@ -1865,6 +1867,197 @@ def submit_sales_invoice(name: str):
 	return {"name": doc.name, "docstatus": doc.docstatus}
 
 
+def _resolve_receipt_account(company, currency, mode_of_payment, paid_to=""):
+	"""Resolve and validate the cash/bank receipt account for a payment."""
+	requested = (paid_to or "").strip()
+	if requested:
+		if not frappe.db.exists("Account", requested):
+			frappe.throw(_("Tài khoản nhận tiền {0} không tồn tại.").format(requested))
+		row = frappe.db.get_value(
+			"Account",
+			requested,
+			["company", "account_currency", "is_group", "disabled"],
+			as_dict=True,
+		)
+		if row.company != company:
+			frappe.throw(_("Tài khoản nhận tiền thuộc công ty khác, không ghi nhận được."))
+		if cint(row.is_group):
+			frappe.throw(_("Tài khoản nhận tiền phải là tài khoản chi tiết, không phải tài khoản tổng."))
+		if cint(row.get("disabled")):
+			frappe.throw(_("Tài khoản nhận tiền đã bị vô hiệu hóa."))
+		if currency and row.account_currency and row.account_currency != currency:
+			frappe.throw(
+				_("Tài khoản nhận tiền bằng {0} không khớp tiền tệ hóa đơn ({1}).").format(
+					row.account_currency, currency
+				)
+			)
+		return requested
+	company_defaults = frappe.db.get_value(
+		"Company", company, ["default_cash_account", "default_bank_account"], as_dict=True
+	)
+	candidates = []
+	if company_defaults:
+		preferred = (
+			company_defaults.get("default_cash_account")
+			if (mode_of_payment or "Cash").strip().casefold() == "cash"
+			else company_defaults.get("default_bank_account")
+		)
+		candidates = [
+			preferred,
+			company_defaults.get("default_cash_account"),
+			company_defaults.get("default_bank_account"),
+		]
+	for candidate in candidates:
+		if candidate and frappe.db.exists("Account", candidate):
+			row = frappe.db.get_value(
+				"Account", candidate, ["company", "account_currency", "is_group"], as_dict=True
+			)
+			if (
+				row
+				and row.company == company
+				and not cint(row.is_group)
+				and (not currency or row.account_currency == currency)
+			):
+				return candidate
+	found = frappe.get_all(
+		"Account",
+		filters={
+			"company": company,
+			"is_group": 0,
+			"disabled": 0,
+			"account_type": ["in", ["Cash", "Bank"]],
+			"account_currency": currency,
+		},
+		pluck="name",
+		order_by="account_type asc, name asc",
+		limit=1,
+	)
+	if found:
+		return found[0]
+	frappe.throw(
+		_(
+			"Chưa cấu hình tài khoản tiền mặt/ngân hàng nhận thanh toán cho công ty này. Quản lý vui lòng thiết lập tài khoản nhận tiền."
+		)
+	)
+
+
+@frappe.whitelist()
+def get_invoice_payment_options(invoice: str):
+	"""Outstanding + receipt choices for the payment modal (#95)."""
+	_require_authenticated()
+	inv = frappe.get_doc("Sales Invoice", invoice)
+	inv.check_permission("read")
+	accounts = frappe.get_all(
+		"Account",
+		filters={
+			"company": inv.company,
+			"is_group": 0,
+			"disabled": 0,
+			"account_type": ["in", ["Cash", "Bank"]],
+			"account_currency": inv.currency,
+		},
+		fields=["name", "account_name", "account_type", "account_currency"],
+		order_by="account_type asc, account_name asc",
+		limit=100,
+	)
+	modes = (
+		frappe.get_all("Mode of Payment", filters={"enabled": 1}, pluck="name", order_by="name asc", limit=50)
+		or []
+	)
+	outstanding = flt(inv.outstanding_amount)
+	return {
+		"invoice": inv.name,
+		"customer": inv.customer,
+		"company": inv.company,
+		"currency": inv.currency,
+		"outstanding_amount": outstanding,
+		"grand_total": flt(inv.grand_total),
+		"can_pay": cint(inv.docstatus) == 1 and not cint(inv.is_return) and outstanding > 0,
+		"modes_of_payment": modes or ["Cash"],
+		"accounts": accounts,
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def record_sales_invoice_payment(
+	invoice: str,
+	amount: float = 0,
+	mode_of_payment: str = "Cash",
+	paid_to: str = "",
+	posting_date: str = "",
+	remarks: str = "",
+	request_id: str = "",
+):
+	"""Record a (full or partial) receipt against a submitted Sales Invoice
+	via a standard ERPNext Payment Entry (#95). Invoice status/outstanding
+	are always ERPNext-computed after submit; never set manually here."""
+	_require_authenticated()
+	frappe.has_permission("Payment Entry", "create", throw=True)
+	inv = frappe.get_doc("Sales Invoice", invoice)
+	inv.check_permission("read")
+	if cint(inv.docstatus) == 0:
+		frappe.throw(_("Hóa đơn nháp không ghi nhận thanh toán được. Hãy gửi (Submit) hóa đơn trước."))
+	if cint(inv.docstatus) == 2 or cint(inv.is_return):
+		frappe.throw(_("Hóa đơn đã hủy/hóa đơn trả hàng không ghi nhận thanh toán được."))
+	outstanding = flt(inv.outstanding_amount)
+	if outstanding <= 0:
+		frappe.throw(_("Hóa đơn {0} đã được thanh toán đủ, không còn số tiền phải thu.").format(inv.name))
+	amt = flt(amount)
+	if amt <= 0:
+		frappe.throw(_("Số tiền thanh toán phải lớn hơn 0."))
+	if amt > outstanding + 0.01:
+		frappe.throw(_("Số tiền thanh toán ({0}) vượt quá số còn nợ ({1}).").format(amt, outstanding))
+	mode = (mode_of_payment or "Cash").strip() or "Cash"
+	if frappe.db.exists("DocType", "Mode of Payment") and not frappe.db.exists("Mode of Payment", mode):
+		frappe.throw(_("Phương thức thanh toán '{0}' không tồn tại.").format(mode))
+	receipt_account = _resolve_receipt_account(inv.company, inv.currency, mode, paid_to)
+
+	marker = f"PortalReq:{request_id.strip()}" if (request_id or "").strip() else ""
+	if marker:
+		duplicate = frappe.db.sql(
+			"SELECT p.name FROM `tabPayment Entry Reference` r"
+			" JOIN `tabPayment Entry` p ON p.name = r.parent"
+			" WHERE r.reference_doctype='Sales Invoice' AND r.reference_name=%s"
+			" AND p.docstatus=1 AND p.payment_type='Receive' AND p.remarks LIKE %s LIMIT 1",
+			(inv.name, f"%{marker}%"),
+		)
+		if duplicate:
+			frappe.throw(
+				_(
+					"Yêu cầu thanh toán này đã được ghi nhận trước đó (trùng request). Vui lòng tải lại hóa đơn."
+				)
+			)
+
+	from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+
+	pe = get_payment_entry("Sales Invoice", inv.name)
+	pe.payment_type = "Receive"
+	pe.mode_of_payment = mode
+	pe.paid_to = receipt_account
+	pe.paid_amount = amt
+	pe.received_amount = amt
+	if (posting_date or "").strip():
+		pe.posting_date = posting_date.strip()
+	if remarks.strip() or marker:
+		pe.remarks = " ".join(part for part in ((remarks or "").strip(), marker) if part)
+	for ref in pe.get("references") or []:
+		if ref.reference_doctype == "Sales Invoice" and ref.reference_name == inv.name:
+			ref.allocated_amount = amt
+	pe.insert()
+	pe.submit()
+	if marker:
+		# ERPNext regenerates remarks during validate, so persist the
+		# idempotency marker afterwards (db.set_value bypasses validate).
+		frappe.db.set_value("Payment Entry", pe.name, "remarks", f"{pe.remarks or ''}\n{marker}".strip())
+	inv.reload()
+	return {
+		"payment_entry": pe.name,
+		"invoice": inv.name,
+		"outstanding_amount": flt(inv.outstanding_amount),
+		"status": inv.status,
+	}
+
+
 @frappe.whitelist()
 def cancel_sales_invoice(name: str):
 	_require_authenticated()
@@ -1961,7 +2154,13 @@ def get_pos_catalog():
 				order_by="creation asc",
 				limit=20,
 			)
-			avail_qty = float(len(serials))
+			avail_qty = float(_count_available_serials(it["item_code"], sales_wh))
+
+		# AI-R4 follow-up (#88): POS only lists items with sellable stock at
+		# the configured sales warehouse (FEFO excludes expired/Hold/Recalled
+		# batches and reserved qty; serial items count Active serials).
+		if flt(avail_qty) <= 0:
+			continue
 
 		if cint(it.get("pharma_is_prescription_drug")):
 			category = "ETC"
@@ -2178,6 +2377,10 @@ def pos_checkout(
 		inv.is_pos = 1
 		inv.pos_profile = pos_profile
 
+	# AI-R4 follow-up (#88): revalidate sellable stock at checkout time;
+	# availability shown in the catalog may have changed since page load.
+	demand = {}
+	avail_cache = {}
 	for row_idx, r in enumerate(cart, start=1):
 		code = (r.get("item_code") or "").strip()
 		qty = flt(r.get("qty"))
@@ -2188,6 +2391,19 @@ def pos_checkout(
 		)
 		stock_uom = meta.get("stock_uom") or "Viên"
 		chosen_uom = (r.get("uom") or stock_uom).strip()
+		cf = _get_uom_conversion_factor(code, chosen_uom, stock_uom)
+		demand[code] = demand.get(code, 0.0) + qty * cf
+		if code not in avail_cache:
+			if cint(meta.get("has_serial_no")):
+				avail_cache[code] = float(_count_available_serials(code, target_wh))
+			else:
+				avail_cache[code] = flt(_find_fefo_batch(code, target_wh)[0])
+		if demand[code] > avail_cache[code] + 1e-9:
+			frappe.throw(
+				_("Tồn khả dụng của {0} tại kho {1} không đủ (cần {2}, còn {3}).").format(
+					code, target_wh, flt(demand[code]), flt(avail_cache[code])
+				)
+			)
 		rate = flt(r.get("rate"))
 		if rate <= 0:
 			base_rate = flt(
