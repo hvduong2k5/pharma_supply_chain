@@ -26,7 +26,9 @@ def protect_batch(doc, method=None):
 	if old and old.pharma_quality_status == "Recalled":
 		frappe.throw(_("Submit a Batch Release or Drug Recall to change this status."))
 	if doc.flags.pharma_hold_action and status == "Hold":
-		frappe.only_for(["Stock Manager", "System Manager"])
+		# INV-07: stock keepers may hold via the hold_batch API (flagged path
+		# only); direct status edits below stay manager-only.
+		frappe.only_for(["Stock Manager", "System Manager", "Stock User"])
 		return
 	if status in ("Released", "Recalled"):
 		frappe.throw(_("Submit a Batch Release or Drug Recall to change this status."))

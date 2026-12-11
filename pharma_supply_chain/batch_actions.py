@@ -56,7 +56,9 @@ def release_batch_from_form(batch_no: str, qty: float, inspection_notes: str = "
 
 @frappe.whitelist()
 def hold_batch(batch_no: str, reason: str):
-	frappe.only_for(["Stock Manager", "System Manager"])
+	# INV-07: stock keepers may hold a batch (reason mandatory, Recalled
+	# batches excluded); releasing stays Stock Manager/System Manager only.
+	frappe.only_for(["Stock Manager", "System Manager", "Stock User"])
 	if not batch_no or not frappe.db.exists("Batch", batch_no):
 		frappe.throw(_("Batch {0} does not exist").format(batch_no))
 	reason_text = (reason or "").strip()

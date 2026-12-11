@@ -48,9 +48,10 @@ frappe.ui.form.on("Batch", {
 		if (frm.is_new()) return;
 		const can_manage =
 			frappe.user.has_role("Stock Manager") || frappe.user.has_role("System Manager");
-		if (!can_manage || status === "Recalled") return;
+		const can_hold = can_manage || frappe.user.has_role("Stock User");
+		if (status === "Recalled") return;
 
-		if (["Quarantine", "Hold"].includes(status)) {
+		if (can_manage && ["Quarantine", "Hold"].includes(status)) {
 			const release_btn = frm.add_custom_button(__("Duyệt nhả lô (Release)"), () => {
 				frappe.call({
 					method: "pharma_supply_chain.batch_actions.get_quarantine_batch_qty",
@@ -108,7 +109,7 @@ frappe.ui.form.on("Batch", {
 			release_btn.addClass("btn-primary");
 		}
 
-		if (["Quarantine", "Released"].includes(status)) {
+		if (can_hold && ["Quarantine", "Released"].includes(status)) {
 			const hold_btn = frm.add_custom_button(__("Giữ lô (Hold)"), () => {
 				const d = new frappe.ui.Dialog({
 					title: __("Giữ lô (Hold)"),
