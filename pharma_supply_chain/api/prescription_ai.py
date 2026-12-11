@@ -1498,8 +1498,18 @@ def _run_scan(docname: str):
 	doc.ai_mode = ai_mode
 	doc.ai_latency_ms = int((time.time() - started_at) * 1000)
 	doc.raw_ocr_text = result.get("raw_text") or ""
-	# AI-R1.3 (#54): Suppress all model/mock interaction_warnings until deterministic rules (#72) exist.
-	doc.interaction_check_status = "Not Assessed"
+	# #63: deterministic assessment from approved rules over matched items.
+	# Model/mock interaction_warnings remain suppressed; findings come only
+	# from governed approved rules. Incomplete mappings stay Not Assessed.
+	from pharma_supply_chain.interaction_engine import assess_scan_items
+
+	matched_codes = [
+		row.matched_item
+		for row in doc.items
+		if row.get("matched_item") and row.get("resolution_status") != "Skipped"
+	]
+	interaction_status, interaction_notices = assess_scan_items(matched_codes)
+	doc.interaction_check_status = interaction_status
 	operational_notices = []
 	if unmatched_names:
 		operational_notices.append(
@@ -1508,6 +1518,7 @@ def _run_scan(docname: str):
 			)
 		)
 	operational_notices.extend(short_serial_warnings)
+	operational_notices.extend(interaction_notices)
 	doc.ai_interaction_warning = _format_warning_html(
 		operational_notices,
 		etc_items,

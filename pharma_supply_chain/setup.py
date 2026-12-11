@@ -27,6 +27,7 @@ EXPECTED_PHARMACY_SETTINGS_FIELDS = (
 	"allow_pharmacist_sales_return",
 	"auto_submit_scan_invoice",
 	"enable_ai_scan",
+	"block_contraindicated_sales",
 	"prescription_retention_days",
 )
 EXPECTED_SCAN_INTAKE_FIELDS = (
