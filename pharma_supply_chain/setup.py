@@ -1,8 +1,41 @@
 """Reproducible pharmacy customizations on ERPNext standard records."""
 
 import frappe
+from frappe import _
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.utils import getdate, today
+
+# Schema pieces the AI Prescription Scan flow depends on (issue #52).
+# ``run_pre_deploy_check`` below fails the deploy when any of these is
+# missing after ``bench migrate``, instead of letting scans/settings
+# break at runtime with obscure errors.
+EXPECTED_SCAN_STATUSES = (
+	"Pending",
+	"Processing",
+	"Scanned",
+	"Failed",
+	"Invoice Draft",
+	"Invoiced",
+	"Cancelled",
+)
+EXPECTED_PHARMACY_SETTINGS_FIELDS = (
+	"quarantine_warehouse",
+	"sales_warehouse",
+	"return_warehouse",
+	"expiry_alert_days",
+	"enforce_verifier_segregation",
+	"allow_pharmacist_sales_return",
+	"auto_submit_scan_invoice",
+)
+EXPECTED_ITEM_CUSTOM_FIELDS = (
+	"pharma_active_ingredient",
+	"pharma_strength",
+	"pharma_dosage_form",
+	"pharma_registration_number",
+	"pharma_storage_condition",
+	"pharma_manufacturer_name",
+	"pharma_is_prescription_drug",
+)
 
 
 def install_custom_fields():
@@ -103,6 +136,64 @@ def install_custom_fields():
 
 	create_custom_fields(custom_fields_map, update=True)
 	setup_pharma_defaults()
+
+
+def run_pre_deploy_check():
+	"""Verify the migrated schema before deploy (issue #52, AI-R1.1).
+
+		Run after ``bench migrate`` and ``bench clear-cache``::
+
+		    bench --site <site> execute pharma_supply_chain.setup.run_pre_deploy_check
+
+		Throws ``frappe.ValidationError`` listing *every* missing piece so the
+		deploy stops here instead of failing later inside Prescription Scan or
+	the Pharmacy Settings screens. Returns a summary dict for CI logs.
+	"""
+	missing = []
+
+	if not frappe.db.exists("DocType", "Prescription Scan"):
+		missing.append("DocType Prescription Scan")
+		scan_options = []
+	else:
+		scan_meta = frappe.get_meta("Prescription Scan")
+		scan_field = scan_meta.get_field("scan_status") if scan_meta else None
+		scan_options = (
+			[opt.strip() for opt in (scan_field.options or "").splitlines() if opt.strip()]
+			if scan_field
+			else []
+		)
+		for status in EXPECTED_SCAN_STATUSES:
+			if status not in scan_options:
+				missing.append(f"Prescription Scan.scan_status option '{status}'")
+
+	if not frappe.db.exists("DocType", "Pharmacy Settings"):
+		missing.append("DocType Pharmacy Settings")
+		settings_fields = []
+	else:
+		settings_meta = frappe.get_meta("Pharmacy Settings")
+		settings_fields = [f for f in EXPECTED_PHARMACY_SETTINGS_FIELDS if settings_meta.has_field(f)]
+		for fieldname in EXPECTED_PHARMACY_SETTINGS_FIELDS:
+			if fieldname not in settings_fields:
+				missing.append(f"Pharmacy Settings.{fieldname}")
+
+	item_meta = frappe.get_meta("Item") if frappe.db.exists("DocType", "Item") else None
+	item_fields = [f for f in EXPECTED_ITEM_CUSTOM_FIELDS if item_meta.has_field(f)] if item_meta else []
+	for fieldname in EXPECTED_ITEM_CUSTOM_FIELDS:
+		if fieldname not in item_fields:
+			missing.append(f"Item.{fieldname}")
+
+	if missing:
+		frappe.throw(
+			_(
+				"Pre-deploy check thất bại, thiếu: {0}. Hãy chạy lại 'bench migrate' rồi 'bench clear-cache'."
+			).format("; ".join(missing))
+		)
+
+	return {
+		"scan_status_options": scan_options,
+		"pharmacy_settings_fields": settings_fields,
+		"item_custom_fields": item_fields,
+	}
 
 
 def after_install():

@@ -77,6 +77,17 @@ bench build --app pharma_supply_chain
 bench --site pharma.localhost clear-cache
 ```
 
+Trước khi deploy lên site thật, chạy pre-deploy check (migrate + clear-cache + kiểm tra schema đã migrate — `Prescription Scan.scan_status` có `Processing`/`Failed`, đủ field `Pharmacy Settings`, đủ custom field trên `Item`). Lệnh dừng ngay và báo rõ phần thiếu nếu schema chưa migrate:
+
+```bash
+cd apps/pharma_supply_chain
+./scripts/pre_deploy_check.sh pharma.localhost
+# tương đương:
+# bench --site pharma.localhost migrate
+# bench --site pharma.localhost clear-cache
+# bench --site pharma.localhost execute pharma_supply_chain.setup.run_pre_deploy_check
+```
+
 > **Lưu ý khi dùng Docker trên Windows:** Nếu bạn chỉ kéo code giao diện/API mới mà không thay đổi schema DocType, có thể bỏ qua lệnh `bench migrate` và chỉ chạy `install_custom_fields` + `bench build` + `clear-cache` để tránh bước `Removing orphan doctypes` quét thư mục bind-mount NTFS lâu.
 
 ### Bước 4: Nạp dữ liệu Demo chuẩn (Idempotent)
@@ -201,7 +212,7 @@ pharma_supply_chain/
   pre-commit install
   pre-commit run --all-files
   ```
-- GitHub Actions CI tự động cài đặt `erpnext` (`version-16`) + `pharma_supply_chain`, chạy Frappe Linter và toàn bộ bộ kiểm thử tự động.
+- GitHub Actions CI tự động cài đặt `erpnext` (`version-16`) + `pharma_supply_chain` trên site sạch, chạy pre-deploy check (`migrate` + `clear-cache` + `setup.run_pre_deploy_check`, issue #52) rồi chạy toàn bộ bộ kiểm thử tự động.
 
 ## License
 
