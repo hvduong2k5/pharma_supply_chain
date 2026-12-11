@@ -6,6 +6,111 @@
 		return new Date().toISOString().slice(0, 10);
 	}
 
+	// Shared searchable drug picker (#91). The hidden input keeps the legacy
+	// classes (.rx-ln-item / .scan-in-match) so existing collect/sync logic
+	// reads the selected code unchanged; only the visible select is replaced.
+	PP.bindDrugPickers = function (container) {
+		container.querySelectorAll(".drug-picker").forEach((picker) => {
+			const searchEl = picker.querySelector(".drug-search");
+			const codeEl = picker.querySelector(".drug-code");
+			const resultsEl = picker.querySelector(".drug-results");
+			const etcEl = picker.querySelector(".drug-etc");
+			if (!searchEl || !codeEl || !resultsEl) return;
+			let timer = null;
+			let seq = 0;
+			let lastQuery = "";
+			let shownItems = [];
+			let hasNext = false;
+			const labelFor = (it) =>
+				`${it.item_code} — ${it.item_name}${
+					it.pharma_strength ? ` (${it.pharma_strength})` : ""
+				}`;
+			const renderResults = () => {
+				if (!shownItems.length) {
+					resultsEl.innerHTML = `<div class="pp-help">Không tìm thấy thuốc phù hợp.</div>`;
+				} else {
+					resultsEl.innerHTML =
+						shownItems
+							.map(
+								(it) =>
+									`<button type="button" class="pp-btn pp-btn-sm drug-result" data-code="${PP.escape(
+										it.item_code
+									)}" data-name="${PP.escape(it.item_name)}" data-etc="${
+										it.pharma_is_prescription_drug ? 1 : 0
+									}" style="display:block;width:100%;text-align:left;margin-bottom:4px;">${PP.escape(
+										labelFor(it)
+									)}${it.pharma_is_prescription_drug ? " [ETC]" : ""}</button>`
+							)
+							.join("") +
+						(hasNext
+							? `<button type="button" class="pp-btn pp-btn-sm drug-more">Xem thêm kết quả</button>`
+							: "");
+				}
+				resultsEl.style.display = "block";
+			};
+			const fetchPage = async (start) => {
+				const mySeq = ++seq;
+				try {
+					const res = await PP.call("pharma_supply_chain.api.portal.list_items", {
+						search: lastQuery,
+						limit: 20,
+						start,
+					});
+					if (mySeq !== seq) return;
+					const items = (res && res.items) || [];
+					shownItems = start ? shownItems.concat(items) : items;
+					hasNext = !!(res && res.has_next);
+					renderResults();
+				} catch (err) {
+					if (mySeq === seq) {
+						resultsEl.innerHTML = `<div class="pp-help">${PP.escape(
+							err.message || "Lỗi tìm kiếm thuốc"
+						)}</div>`;
+						resultsEl.style.display = "block";
+					}
+				}
+			};
+			const doSearch = (q) => {
+				lastQuery = q;
+				shownItems = [];
+				fetchPage(0);
+			};
+			searchEl.addEventListener("input", () => {
+				clearTimeout(timer);
+				timer = setTimeout(() => doSearch(searchEl.value.trim()), 300);
+			});
+			searchEl.addEventListener("focus", () => {
+				const code = codeEl.value;
+				if (code && !searchEl.value.includes("—")) {
+					lastQuery = code;
+					fetchPage(0);
+				}
+			});
+			resultsEl.addEventListener("mousedown", (ev) => {
+				if (ev.target.closest(".drug-result, .drug-more")) ev.preventDefault();
+			});
+			resultsEl.addEventListener("click", (ev) => {
+				const moreBtn = ev.target.closest(".drug-more");
+				if (moreBtn) {
+					fetchPage(shownItems.length);
+					return;
+				}
+				const btn = ev.target.closest(".drug-result");
+				if (!btn) return;
+				codeEl.value = btn.getAttribute("data-code") || "";
+				searchEl.value = `${codeEl.value} — ${btn.getAttribute("data-name") || ""}`;
+				if (etcEl) etcEl.textContent = btn.getAttribute("data-etc") === "1" ? "[ETC]" : "";
+				resultsEl.style.display = "none";
+				codeEl.dispatchEvent(new Event("change", { bubbles: true }));
+			});
+			searchEl.addEventListener("blur", () => {
+				setTimeout(() => {
+					if (!picker.contains(document.activeElement)) resultsEl.style.display = "none";
+				}, 150);
+			});
+		});
+	};
+
 	/* 7. SCR-RX-001: Đơn thuốc (Prescription) */
 	PP.views.prescriptions = async function (container, param = "") {
 		if (param) {
@@ -59,18 +164,15 @@
 				{ id: "Cancelled", label: "Đã hủy" },
 			];
 
-			const itemOptions = (selected) =>
-				`<option value="">-- Chọn thuốc --</option>` +
-				catalogItems
-					.map(
-						(it) =>
-							`<option value="${PP.escape(it.item_code)}" ${
-								it.item_code === selected ? "selected" : ""
-							}>${PP.escape(it.item_code)} — ${PP.escape(it.item_name)}${
-								it.pharma_is_prescription_drug ? " [ETC]" : ""
-							}</option>`
-					)
-					.join("");
+			const pickerItem = (code) => catalogItems.find((it) => it.item_code === code);
+			const pickerLabel = (code) => {
+				const it = pickerItem(code);
+				return it ? `${it.item_code} — ${it.item_name}` : code || "";
+			};
+			const pickerEtc = (code) => {
+				const it = pickerItem(code);
+				return it && it.pharma_is_prescription_drug ? "[ETC]" : "";
+			};
 
 			container.innerHTML = `
 				<div class="pp-page-header">
@@ -156,9 +258,13 @@
 										.map(
 											(ln, idx) => `
 										<tr data-idx="${idx}">
-											<td><select class="pp-select rx-ln-item" data-idx="${idx}">${itemOptions(
+											<td><div class="drug-picker"><input type="text" class="pp-input drug-search" data-idx="${idx}" placeholder="Tìm theo mã/tên/hoạt chất/SĐK..." value="${PP.escape(
+												pickerLabel(ln.item_code)
+											)}" /><input type="hidden" class="drug-code rx-ln-item" data-idx="${idx}" value="${PP.escape(
+												ln.item_code || ""
+											)}" /><div class="drug-results pp-help" style="display:none;"></div><span class="drug-etc pp-help">${pickerEtc(
 												ln.item_code
-											)}</select></td>
+											)}</span></div></td>
 											<td><input type="number" min="1" step="any" class="pp-input rx-ln-qty" data-idx="${idx}" value="${PP.escape(
 												ln.prescribed_qty
 											)}" /></td>
@@ -337,6 +443,8 @@
 						draftLines[Number(el.getAttribute("data-idx"))].instructions = el.value;
 					});
 				};
+
+				PP.bindDrugPickers(container);
 
 				const fileInput = document.getElementById("rx-file-input");
 				fileInput.onchange = async () => {
@@ -892,18 +1000,11 @@
 
 		function render() {
 			syncCustomerStateForActiveDoc();
-			const itemSelectHtml = (selected) =>
-				`<option value="">-- Chưa khớp mã thuốc --</option>` +
-				catalogItems
-					.map(
-						(it) =>
-							`<option value="${PP.escape(it.item_code)}" ${
-								it.item_code === selected ? "selected" : ""
-							}>${PP.escape(it.item_code)} — ${PP.escape(it.item_name)}${
-								it.pharma_is_prescription_drug ? " [ETC]" : ""
-							}</option>`
-					)
-					.join("");
+			const scanPickerLabel = (row) => {
+				const code = (row && row.matched_item) || "";
+				const it = catalogItems.find((i) => i.item_code === code);
+				return it ? `${it.item_code} — ${it.item_name}` : code;
+			};
 
 			container.innerHTML = `
 				<div class="pp-page-header">
@@ -1267,13 +1368,23 @@
 																	row.extracted_drug_name || ""
 																)}" /></td>
 													<td>
-														<select class="pp-select scan-in-match" ${
-															activeDoc.prescription
-																? "disabled"
-																: ""
-														}>${itemSelectHtml(
-																	row.matched_item
-																)}</select>
+														<div class="drug-picker"><input type="text" class="pp-input drug-search" placeholder="Tìm thuốc để khớp..." value="${PP.escape(
+															scanPickerLabel(row)
+														)}" ${
+																	activeDoc.prescription
+																		? "disabled"
+																		: ""
+																} /><input type="hidden" class="drug-code scan-in-match" value="${PP.escape(
+																	row.matched_item || ""
+																)}" ${
+																	activeDoc.prescription
+																		? "disabled"
+																		: ""
+																} /><div class="drug-results pp-help" style="display:none;"></div><span class="drug-etc pp-help">${
+																	row.is_prescription_drug
+																		? "[ETC]"
+																		: ""
+																}</span></div>
 														${
 															!row.matched_item &&
 															candidateList.length &&
@@ -1693,20 +1804,18 @@
 					}
 				};
 			}
+			PP.bindDrugPickers(container);
+
 			container.querySelectorAll(".scan-pick-cand").forEach((btn) => {
 				btn.onclick = () => {
 					const tr = btn.closest("tr.scan-item-row");
 					if (!tr) return;
 					const code = btn.getAttribute("data-code") || "";
-					const sel = tr.querySelector(".scan-in-match");
-					if (sel && code) {
-						if (!Array.from(sel.options).some((o) => o.value === code)) {
-							const opt = document.createElement("option");
-							opt.value = code;
-							opt.textContent = btn.textContent || code;
-							sel.appendChild(opt);
-						}
-						sel.value = code;
+					const hidden = tr.querySelector(".scan-in-match");
+					if (hidden && code) {
+						hidden.value = code;
+						const searchEl = tr.querySelector(".drug-search");
+						if (searchEl) searchEl.value = (btn.textContent || code).trim();
 					}
 					const skipEl = tr.querySelector(".scan-in-skip");
 					if (skipEl) skipEl.checked = false;

@@ -370,8 +370,10 @@ def list_items(search: str = "", item_group: str = "", limit: int = 20, start: i
 
 	kw = (search or "").strip()
 	or_filters = None
+	like = ""
 	if kw:
-		like = f"%{kw}%"
+		# #91: user input is a literal substring, not a LIKE pattern.
+		like = "%" + kw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 		or_filters = [
 			["item_code", "like", like],
 			["item_name", "like", like],
@@ -390,7 +392,7 @@ def list_items(search: str = "", item_group: str = "", limit: int = 20, start: i
 			     and (item_code like %(like)s or item_name like %(like)s
 			          or pharma_active_ingredient like %(like)s
 			          or pharma_registration_number like %(like)s)""",
-			{"item_group": item_group or "", "like": f"%{kw}%"},
+			{"item_group": item_group or "", "like": like},
 		)[0][0]
 	else:
 		total = frappe.db.count("Item", filters)
