@@ -499,15 +499,35 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 					row.extracted_drug_name,
 					match_result["candidates"],
 					selected_code=row.matched_item,
+					warehouse=sales_warehouse,
+					required_qty=flt(row.get("qty")),
 				)
 			)
 			if row.matched_item and sales_warehouse:
-				# Snapshot at Matching time; invoice creation revalidates (#62).
-				avail_qty, fefo_batch, fefo_expiry = ai._find_fefo_batch(row.matched_item, sales_warehouse)
-				row.available_qty = avail_qty
-				row.reserved_qty = ai._get_reserved_qty(row.matched_item, sales_warehouse)
-				row.suggested_batch = fefo_batch
-				row.batch_expiry = fefo_expiry
+				# Snapshot at Matching time; invoice creation revalidates (#62/#104).
+				from pharma_supply_chain.inventory_availability import summarize_availability
+
+				summary = summarize_availability(row.matched_item, sales_warehouse, flt(row.get("qty")))
+				row.available_qty = summary["available_qty"]
+				row.reserved_qty = summary["reserved_qty"]
+				row.suggested_batch = summary["fefo_batch"]
+				row.batch_expiry = summary["fefo_expiry"]
+				row.stock_status = summary["stock_status"]
+				row.shortage_qty = summary["shortage_qty"]
+				if summary.get("has_serial_no"):
+					needed = int(flt(row.get("qty"))) if flt(row.get("qty")) else 0
+					serials = summary.get("available_serials") or []
+					row.serial_no = "\n".join(serials[:needed]) if needed else "\n".join(serials)
+			elif row.matched_item:
+				row.stock_status = "Unknown"
+				row.shortage_qty = 0
+			else:
+				row.available_qty = 0
+				row.reserved_qty = 0
+				row.suggested_batch = None
+				row.batch_expiry = None
+				row.stock_status = "No Match"
+				row.shortage_qty = 0
 			if row.matched_item:
 				snapshot = ai._drug_info_snapshot(ai._fetch_item_row(row.matched_item), row.matched_item)
 				for field, value in snapshot.items():

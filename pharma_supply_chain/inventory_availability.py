@@ -152,7 +152,7 @@ def _alternatives(item_code, warehouse, restricted):
 	return alternatives
 
 
-def _build_availability(item_code, warehouse):
+def _build_availability(item_code, warehouse, include_alternatives=True):
 	flags = (
 		frappe.db.get_value("Item", item_code, ["has_batch_no", "has_serial_no"], as_dict=True)
 		or frappe._dict()
@@ -216,8 +216,91 @@ def _build_availability(item_code, warehouse):
 			or []
 		)
 
-	result["alternatives"] = _alternatives(item_code, warehouse, restricted)
+	result["alternatives"] = _alternatives(item_code, warehouse, restricted) if include_alternatives else []
 	return result
+
+
+def _classify_stock(result, required_qty=0):
+	"""Classify sellable stock for a required quantity (#104)."""
+	required = flt(required_qty)
+	available = flt(result.get("available_qty"))
+	batch_reasons = {
+		reason for batch in result.get("batches") or [] for reason in batch.get("blocked_reasons") or []
+	}
+	hard_blocked = batch_reasons - {"fully reserved", "out of stock"}
+	if result.get("warehouse_restricted") or hard_blocked:
+		status = "Blocked"
+	elif available <= 0:
+		status = "Out of Stock"
+	elif required > 0 and available < required:
+		status = "Insufficient Qty"
+	elif (
+		cint(result.get("has_serial_no"))
+		and result.get("serial_available_count") is not None
+		and required > 0
+		and flt(result.get("serial_available_count")) < required
+	):
+		status = "Insufficient Qty"
+	else:
+		status = "In Stock"
+	shortage = 0.0
+	if status == "Insufficient Qty":
+		if cint(result.get("has_serial_no")) and result.get("serial_available_count") is not None:
+			shortage = max(required - flt(result.get("serial_available_count")), 0.0)
+		shortage = max(shortage, required - available)
+	return status, shortage
+
+
+def summarize_availability(item_code, warehouse=None, required_qty=0):
+	"""Compact availability snapshot for one candidate/matched item (#104).
+
+	Never raises for a missing item: returns an Unknown summary. The
+	snapshot is informational only — invoice creation revalidates stock.
+	"""
+	warehouse = (warehouse or "").strip() or _default_warehouse()
+	if not item_code or not frappe.db.exists("Item", item_code):
+		return {
+			"item_code": item_code,
+			"warehouse": warehouse,
+			"available_qty": 0.0,
+			"reserved_qty": 0.0,
+			"physical_qty": 0.0,
+			"fefo_batch": None,
+			"fefo_expiry": None,
+			"serial_available_count": None,
+			"available_serials": [],
+			"sellable": False,
+			"stock_status": "Unknown",
+			"shortage_qty": 0.0,
+			"blocked_reasons": ["item not found"],
+		}
+	result = _build_availability(item_code, warehouse, include_alternatives=False)
+	status, shortage = _classify_stock(result, required_qty)
+	blocked_reasons = []
+	seen = set()
+	for batch in result.get("batches") or []:
+		for reason in batch.get("blocked_reasons") or []:
+			if reason not in seen:
+				seen.add(reason)
+				blocked_reasons.append(reason)
+	return {
+		"item_code": item_code,
+		"warehouse": warehouse,
+		"warehouse_restricted": cint(result.get("warehouse_restricted")),
+		"has_batch_no": cint(result.get("has_batch_no")),
+		"has_serial_no": cint(result.get("has_serial_no")),
+		"available_qty": flt(result.get("available_qty")),
+		"reserved_qty": flt(result.get("reserved_qty")),
+		"physical_qty": flt(result.get("physical_qty")),
+		"fefo_batch": result.get("fefo_batch"),
+		"fefo_expiry": result.get("fefo_expiry"),
+		"serial_available_count": result.get("serial_available_count"),
+		"available_serials": result.get("available_serials") or [],
+		"sellable": flt(result.get("available_qty")) > 0 and not cint(result.get("warehouse_restricted")),
+		"stock_status": status,
+		"shortage_qty": shortage,
+		"blocked_reasons": blocked_reasons,
+	}
 
 
 @frappe.whitelist()

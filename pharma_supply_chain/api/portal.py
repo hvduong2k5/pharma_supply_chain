@@ -1649,7 +1649,22 @@ def update_prescription_scan(
 			extracted_name = r.get("extracted_drug_name") or matched or _("Unknown Drug")
 			match_result = match_drug(extracted_name, limit=5)
 			match_candidates = match_result["candidates"]
-			cands = get_drug_suggestions(extracted_name, match_candidates, selected_code=matched, limit=5)
+			cands = get_drug_suggestions(
+				extracted_name,
+				match_candidates,
+				selected_code=matched,
+				limit=5,
+				warehouse=sales_wh,
+				required_qty=qty,
+			)
+			stock_status = "No Match" if not matched else "Unknown"
+			shortage_qty = 0.0
+			if matched and sales_wh:
+				from pharma_supply_chain.inventory_availability import summarize_availability
+
+				summary = summarize_availability(matched, sales_wh, qty)
+				stock_status = summary["stock_status"]
+				shortage_qty = summary["shortage_qty"]
 			cand_json = json.dumps(cands, ensure_ascii=False) if cands else ""
 			# AI-R4.1 (#61): keep the deterministic result for unchanged rows;
 			# a pharmacist pick at Matching is recorded as Manual.
@@ -1702,6 +1717,8 @@ def update_prescription_scan(
 					"match_reason": match_reason,
 					"uom": uom,
 					"available_qty": avail,
+					"stock_status": stock_status,
+					"shortage_qty": shortage_qty,
 					"suggested_batch": fefo_batch,
 					"batch_expiry": fefo_exp,
 					"serial_no": serial_no_str,
