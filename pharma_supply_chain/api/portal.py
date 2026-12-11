@@ -1711,6 +1711,7 @@ def update_prescription_scan(
 					"matched_item": matched,
 					"resolution_status": res_status,
 					"resolution_reason": (r.get("resolution_reason") or "").strip(),
+					"substitution_reason": (r.get("substitution_reason") or "").strip(),
 					"candidate_items": cand_json,
 					"match_status": match_status,
 					"match_score": match_score,

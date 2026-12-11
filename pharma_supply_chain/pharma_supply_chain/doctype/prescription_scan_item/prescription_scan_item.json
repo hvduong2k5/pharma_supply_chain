@@ -17,6 +17,7 @@
   "matched_item",
   "resolution_status",
   "resolution_reason",
+  "substitution_reason",
   "candidate_items",
   "match_status",
   "match_score",
@@ -85,7 +86,13 @@
    "description": "Bắt buộc ghi lý do khi đánh dấu Bỏ qua (Skipped) dòng thuốc không bán."
   },
   {
-   "fieldname": "candidate_items",
+   "fieldname": "substitution_reason",
+    "fieldtype": "Small Text",
+    "label": "Substitution Reason",
+    "description": "Bắt buộc khi dược sĩ chọn mặt hàng cấp phát khác kết quả khớp tự động (Manual) (#107)."
+   },
+   {
+    "fieldname": "candidate_items",
    "fieldtype": "Long Text",
    "label": "Match Candidates (JSON)",
    "read_only": 1,

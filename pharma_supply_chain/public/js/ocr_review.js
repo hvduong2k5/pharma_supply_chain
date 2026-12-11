@@ -324,6 +324,19 @@
 					p.style.cssText = "white-space:pre-wrap;margin:4px 0";
 					card.append(p);
 				}
+				card.append(
+					element(
+						"p",
+						"Lý do thay thuốc (bắt buộc nếu chọn mặt hàng khác kết quả khớp tự động):"
+					)
+				);
+				const subReason = element("input");
+				subReason.type = "text";
+				subReason.className = "form-control";
+				subReason.value = row.substitution_reason || "";
+				subReason.placeholder = "VD: thuốc theo đơn hết hàng, chọn thuốc còn tồn do dược sĩ đánh giá...";
+				subReason.disabled = !canReview || state !== "Matching";
+				card.append(subReason);
 				let candidates = [];
 				try {
 					candidates = row.candidate_items ? JSON.parse(row.candidate_items) : [];
@@ -391,6 +404,10 @@
 								serial_no: item.name === row.name ? "" : item.serial_no || "",
 								resolution_status: item.resolution_status,
 								resolution_reason: item.resolution_reason,
+								substitution_reason:
+									item.name === row.name
+										? subReason.value.trim()
+										: item.substitution_reason || "",
 								uom: item.uom,
 							}));
 							const saved = await call(

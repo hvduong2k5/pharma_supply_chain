@@ -345,6 +345,24 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.assertEqual(self.doc.interaction_check_status, "Not Assessed")
 		self.assertFalse(self.doc.ai_summary)
 
+	def test_substitution_without_reason_is_blocked(self):
+		# #107: Manual (substituted) picks need a recorded reason before
+		# any Prescription/Invoice can be created from the scan.
+		from pharma_supply_chain.api.selling_guard import assert_scan_ready_for_dispense
+
+		self.queue()
+		self.run_worker()
+		review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		self.doc.reload()
+		self.doc.items[0].matched_item = frappe.db.get_value("Item", {}, "name")
+		self.doc.items[0].match_status = "Manual"
+		self.doc.items[0].substitution_reason = ""
+		review.save_internal(self.doc)
+		self.doc.reload()
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			assert_scan_ready_for_dispense(self.doc, require_verified=False)
+		self.assertIn("Lý do thay thuốc", str(ctx.exception))
+
 	def test_public_scan_api_always_enqueues(self):
 		from pharma_supply_chain.api.prescription_ai import scan_prescription
 
@@ -423,7 +441,10 @@ class TestOCRReviewFlow(IntegrationTestCase):
 			result = review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
 		result = update_prescription_scan(
 			self.doc.name,
-			items=[dict(row) for row in result.get("items")],
+			items=[
+				{**dict(row), "substitution_reason": "Dược sĩ chọn mã thay thế tại Matching"}
+				for row in result.get("items")
+			],
 			expected_modified=str(result.modified),
 		)
 		self.assertTrue(result.get("items")[0].field_confidence)
@@ -437,6 +458,14 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.assertTrue(rx["prescription"])
 		self.doc.reload()
 		self.assertEqual(self.doc.workflow_state, "Prescribed")
+		rx_doc = frappe.get_doc("Prescription", rx["prescription"])
+		self.assertEqual(rx_doc.items[0].item_code, code)
+		self.assertEqual(rx_doc.items[0].source_drug_name, "ZZQA Test 10mg")
+		self.assertEqual(rx_doc.items[0].dispense_type, "Substituted")
+		self.assertEqual(rx_doc.items[0].substitution_reason, "Dược sĩ chọn mã thay thế tại Matching")
+		self.assertTrue(rx_doc.items[0].decided_by)
+		self.assertTrue(rx_doc.items[0].decided_on)
+		self.assertTrue(rx_doc.items[0].source_scan_item)
 
 	def test_patient_name_low_confidence_blocks_until_pharmacist_confirms(self):
 		self.queue()
