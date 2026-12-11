@@ -77,7 +77,9 @@ def role_can_access(access_level, roles):
 
 
 def _result_sort_key(row):
-	return (-row["score"], row["citation"]["chunk"])
+	# Stable sort keeps creation order for tied scores (candidates are
+	# loaded in creation order), avoiding random chunk-name tie-breaks.
+	return (-row["score"],)
 
 
 class MariaDBVectorAdapter:

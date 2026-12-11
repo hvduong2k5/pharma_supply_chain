@@ -159,6 +159,106 @@
 			});
 		}
 
+		function openPaymentModal(inv) {
+			const requestId =
+				window.crypto && crypto.randomUUID ? crypto.randomUUID() : `req-${Date.now()}`;
+			PP.openModal({
+				title: `Ghi nhận thanh toán — ${inv.name}`,
+				bodyHtml: `
+					<div id="sinv-pay-modal-err"></div>
+					<div class="pp-help" style="margin-bottom:10px;">
+						Khách hàng: <strong>${PP.escape(inv.customer_name || inv.customer || "—")}</strong> · Còn nợ:
+						<strong>${PP.fmtMoney(Number(inv.outstanding_amount || 0))} ${PP.escape(
+					inv.currency || ""
+				)}</strong>
+					</div>
+					<div class="pp-form-grid">
+						<div class="pp-field">
+							<label class="pp-label">Số tiền thu <span class="pp-req">*</span></label>
+							<input type="number" min="0" step="any" class="pp-input" id="sinv-pay-amount" value="${Number(
+								inv.outstanding_amount || 0
+							)}" />
+						</div>
+						<div class="pp-field">
+							<label class="pp-label">Phương thức thanh toán</label>
+							<select id="sinv-pay-mode" class="pp-select"><option>Đang tải...</option></select>
+						</div>
+						<div class="pp-field">
+							<label class="pp-label">Tài khoản nhận tiền</label>
+							<select id="sinv-pay-account" class="pp-select"><option>Đang tải...</option></select>
+						</div>
+					</div>
+					<div class="pp-help" style="margin-top:8px;">Thanh toán một phần: nhập số tiền nhỏ hơn số còn nợ. Trạng thái hóa đơn cập nhật theo số dư sau khi ghi sổ Payment Entry.</div>
+				`,
+				footerHtml: `
+					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
+					<button class="pp-btn pp-btn-primary" id="sinv-pay-confirm">✓ Ghi nhận thanh toán</button>
+				`,
+				async onMount() {
+					const amountEl = document.getElementById("sinv-pay-amount");
+					const modeEl = document.getElementById("sinv-pay-mode");
+					const acctEl = document.getElementById("sinv-pay-account");
+					const errBox = document.getElementById("sinv-pay-modal-err");
+					try {
+						const opts = await PP.call(
+							"pharma_supply_chain.api.portal.get_invoice_payment_options",
+							{ invoice: inv.name }
+						);
+						modeEl.innerHTML = (opts.modes_of_payment || ["Cash"])
+							.map((m) => `<option value="${PP.escape(m)}">${PP.escape(m)}</option>`)
+							.join("");
+						acctEl.innerHTML = (opts.accounts || [])
+							.map(
+								(a) =>
+									`<option value="${PP.escape(a.name)}">${PP.escape(
+										a.account_name || a.name
+									)} (${PP.escape(a.account_type || "")})</option>`
+							)
+							.join("");
+						if (opts.outstanding_amount != null) {
+							amountEl.value = Number(opts.outstanding_amount || 0);
+						}
+					} catch (err) {
+						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message
+						)}</div>`;
+					}
+					document.getElementById("sinv-pay-confirm").onclick = async () => {
+						const btn = document.getElementById("sinv-pay-confirm");
+						errBox.innerHTML = "";
+						btn.disabled = true;
+						btn.textContent = "Đang ghi nhận...";
+						try {
+							const res = await PP.call(
+								"pharma_supply_chain.api.portal.record_sales_invoice_payment",
+								{
+									invoice: inv.name,
+									amount: Number(amountEl.value || 0),
+									mode_of_payment: modeEl.value || "Cash",
+									paid_to: acctEl.value || "",
+									request_id: requestId,
+								}
+							);
+							PP.closeModal();
+							PP.toast(
+								`Đã ghi nhận thanh toán ${res.payment_entry} cho hóa đơn ${
+									inv.name
+								}. Còn nợ: ${PP.fmtMoney(Number(res.outstanding_amount || 0))}.`
+							);
+							await Promise.all([PP.refreshBootstrap(), loadInvoices(false)]);
+							render();
+						} catch (err) {
+							btn.disabled = false;
+							btn.textContent = "✓ Ghi nhận thanh toán";
+							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message
+							)}</div>`;
+						}
+					};
+				},
+			});
+		}
+
 		function render() {
 			const warehouses = (parties && parties.warehouses) || [];
 
@@ -520,14 +620,28 @@
 														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm sinv-submit-row" data-name="${PP.escape(
 																inv.name
 														  )}">✓ Gửi &amp; Xuất kho</button>`
-														: inv.docstatus === 1 &&
-														  !inv.is_return &&
-														  caps.can_cancel_invoice
+														: ""
+												}
+												${
+													inv.docstatus === 1 &&
+													!inv.is_return &&
+													caps.can_record_payment &&
+													Number(inv.outstanding_amount || 0) > 0
+														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm sinv-pay-row" data-name="${PP.escape(
+																inv.name
+														  )}">💵 Thanh toán</button>`
+														: ""
+												}
+												${
+													inv.docstatus === 1 &&
+													!inv.is_return &&
+													caps.can_cancel_invoice
 														? `<button type="button" class="pp-btn pp-btn-danger pp-btn-sm sinv-cancel-row" data-name="${PP.escape(
 																inv.name
 														  )}">✕ Hủy hóa đơn</button>`
-														: `<span class="pp-help">—</span>`
+														: ""
 												}
+												${inv.docstatus === 1 || inv.docstatus === 0 ? "" : `<span class="pp-help">—</span>`}
 												</div>
 											</td>
 										</tr>`;
@@ -591,6 +705,13 @@
 				btn.onclick = () => {
 					const inv = invoices.find((i) => i.name === btn.getAttribute("data-name"));
 					if (inv) openCancelInvoiceModal(inv);
+				};
+			});
+
+			container.querySelectorAll(".sinv-pay-row").forEach((btn) => {
+				btn.onclick = () => {
+					const inv = invoices.find((i) => i.name === btn.getAttribute("data-name"));
+					if (inv) openPaymentModal(inv);
 				};
 			});
 
@@ -1125,6 +1246,8 @@
 
 		function render() {
 			const items = (posData.items || []).filter((it) => {
+				// Defense in depth (#88): never render zero-availability items.
+				if (Number(it.available_qty || 0) <= 0) return false;
 				if (categoryFilter !== "ALL" && it.category !== categoryFilter) return false;
 				if (searchKw) {
 					const kw = searchKw.toLowerCase();

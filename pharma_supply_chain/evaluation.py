@@ -326,6 +326,12 @@ def _prepare_rag_fn(item_codes):
 	except Exception:
 		return None
 	for code in item_codes:
+		# ETC-flag fixtures (ZZQA-ETC*) are near-duplicates of the plain
+		# items (e.g. ZZQA-ETC-CET vs ZZQA-CET-10) built for the etc_flag
+		# category; indexing them would make RAG top-1 a coin flip on
+		# shared name tokens, so the RAG index holds the main fixtures.
+		if code.startswith("ZZQA-ETC"):
+			continue
 		docname = sync_item_document(code)
 		if not docname:
 			continue
