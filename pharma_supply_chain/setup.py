@@ -61,6 +61,9 @@ EXPECTED_SCAN_ITEM_FIELDS = (
 	"reviewed",
 	"unreadable",
 	"review_reason",
+	"match_status",
+	"match_score",
+	"match_reason",
 )
 EXPECTED_PRESCRIPTION_GATE_FIELDS = (
 	"consent_given",

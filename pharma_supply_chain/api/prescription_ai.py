@@ -7,8 +7,10 @@ import json
 import os
 import re
 import time
+import unicodedata
 from contextlib import contextmanager
 from decimal import Decimal
+from difflib import SequenceMatcher
 
 import frappe
 import requests
@@ -218,50 +220,336 @@ def _clean_ocr_drug_term(term: str | None) -> str:
 	return re.sub(r"\s*\([^)]*\)\s*$", "", raw).strip() or raw
 
 
-def _find_match_candidates(term: str | None, limit: int = 5) -> list[dict]:
-	"""Return non-binding catalog candidates for pharmacist manual selection (#73).
+# AI-R4.1 (#61): deterministic matching tiers. An auto-match is returned only
+# for a unique strong tier hit; everything else surfaces scored candidates
+# with reasons for explicit pharmacist selection (never first-row fallback).
+_FUZZY_AUTO_THRESHOLD = 0.92
+_FUZZY_MARGIN = 0.03
+_CANDIDATE_MIN_SCORE = 50
 
-	Partial/LIKE hits are surfaced here as candidates only — they must never be
-	auto-assigned by :func:`_match_unique`.
+
+def _normalize_for_match(value):
+	"""Accent-insensitive, punctuation-insensitive form for deterministic compares."""
+	text = unicodedata.normalize("NFKD", str(value or ""))
+	text = "".join(ch for ch in text if not unicodedata.combining(ch))
+	text = text.replace("đ", "d").replace("Đ", "D")
+	text = re.sub(r"[^a-z0-9]+", " ", text.casefold())
+	return re.sub(r"\s+", " ", text).strip()
+
+
+def _extract_form_tokens(text):
+	tokens = set()
+	for match in _DOSAGE_FORM_RE.finditer(str(text or "")):
+		token = re.sub(r"\s+", " ", match.group(0)).strip().casefold()
+		if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+			token = token[:-1]
+		if token:
+			tokens.add(token)
+	return tokens
+
+
+def _ingredient_phrase(term):
+	"""Drug-name phrase with strength/form annotations removed (ingredient lookup)."""
+	text = _STRENGTH_RE.sub(" ", term or "")
+	text = _DOSAGE_FORM_RE.sub(" ", text)
+	text = re.sub(r"\([^)]*\)", " ", text)
+	return re.sub(r"\s+", " ", text).strip(" ,.-")
+
+
+def _candidate_strengths(row):
+	return _extract_strength_tokens(_row_value(row, "pharma_strength")) | _extract_strength_tokens(
+		_row_value(row, "item_name")
+	)
+
+
+def _resolve_synonym_canonical(phrase):
+	"""Map an ingredient phrase through Approved (#55) synonyms to its canonical name."""
+	if not phrase:
+		return None, False
+	try:
+		from pharma_supply_chain.clinical_data import resolve_ingredient
+
+		resolved = resolve_ingredient(phrase, approved_only=True)
+		if not resolved:
+			return None, False
+		canonical = frappe.db.get_value("Pharma Active Ingredient", resolved, "ingredient_name")
+	except Exception:
+		return None, False
+	if not canonical:
+		return None, False
+	return canonical, _normalize_for_match(canonical) != _normalize_for_match(phrase)
+
+
+def _candidate_dict(row, score, via, reasons):
+	return {
+		"item_code": row.item_code,
+		"item_name": row.item_name or row.item_code,
+		"pharma_active_ingredient": row.pharma_active_ingredient or "",
+		"pharma_strength": row.pharma_strength or "",
+		"pharma_dosage_form": row.pharma_dosage_form or "",
+		"is_prescription_drug": cint(row.pharma_is_prescription_drug),
+		"score": cint(score),
+		"match_via": via,
+		"reasons": list(reasons or []),
+	}
+
+
+def match_drug(term, limit=5):
+	"""Deterministic matching tiers (#61): code -> barcode -> exact-normalized
+	name -> ingredient+strength+form (incl. Approved synonyms) -> fuzzy >= 0.92.
+
+	Returns ``status`` Exact/Multiple/No Match plus the auto-matched item only
+	on a unique strong hit; candidates always carry score/reasons for review.
 	"""
-	cleaned = _clean_ocr_drug_term(term)
+	raw_term = (term or "").strip()
+	cleaned = _clean_ocr_drug_term(raw_term)
+	bounded_limit = min(max(cint(limit) or 5, 1), 20)
 	if not cleaned:
-		return []
-
-	seen: dict[str, dict] = {}
-	raw_rows = []
-
-	for candidate_term in dict.fromkeys(((term or "").strip(), cleaned)):
-		if not candidate_term:
-			continue
-		exact_rows = frappe.get_all(
-			"Item",
-			filters={"item_name": candidate_term},
-			fields=_ITEM_FIELDS,
-			limit=limit,
-		)
-		raw_rows.extend(exact_rows or [])
-
-	raw_rows.extend(_search_items(cleaned, limit=limit))
-
-	for raw in raw_rows:
-		row = _normalize_item_row(raw)
-		if not row or not row.item_code or not _is_sellable_row(row):
-			continue
-		if row.item_code in seen:
-			continue
-		seen[row.item_code] = {
-			"item_code": row.item_code,
-			"item_name": row.item_name or row.item_code,
-			"pharma_active_ingredient": row.pharma_active_ingredient or "",
-			"pharma_strength": row.pharma_strength or "",
-			"pharma_dosage_form": row.pharma_dosage_form or "",
-			"is_prescription_drug": cint(row.pharma_is_prescription_drug),
+		return {
+			"term": raw_term,
+			"status": "No Match",
+			"matched_item": None,
+			"score": 0,
+			"via": None,
+			"reason": "Empty drug term",
+			"candidates": [],
 		}
-		if len(seen) >= limit:
-			break
 
-	return list(seen.values())
+	phrase = _ingredient_phrase(cleaned)
+	canonical, _used_synonym = _resolve_synonym_canonical(phrase)
+
+	pool = {}
+
+	def _add_to_pool(raw_row):
+		row = _normalize_item_row(raw_row)
+		if row and row.item_code and _is_sellable_row(row):
+			pool.setdefault(row.item_code, row)
+
+	code_auto_row = None
+	code_row = _fetch_item_row(raw_term)
+	if code_row and _is_sellable_row(code_row):
+		ingredient = (code_row.pharma_active_ingredient or "").strip().lower()
+		if (
+			ingredient
+			and raw_term.lower() == ingredient
+			and not _has_sufficient_strength_or_form(cleaned, code_row)
+		):
+			frappe.logger("pharma_ai").info(
+				f"Refused weak exact-code match equal to active ingredient without strength/form: {raw_term}"
+			)
+		else:
+			code_auto_row = code_row
+			_add_to_pool(code_row)
+
+	for candidate_term in dict.fromkeys((raw_term, cleaned)):
+		if candidate_term:
+			exact_rows = frappe.get_all(
+				"Item",
+				filters={"item_name": candidate_term},
+				fields=_ITEM_FIELDS,
+				limit=bounded_limit,
+			)
+			for raw_row in exact_rows or []:
+				_add_to_pool(raw_row)
+	for raw_row in _search_items(cleaned, limit=bounded_limit):
+		_add_to_pool(raw_row)
+	if phrase and _normalize_for_match(phrase) != _normalize_for_match(cleaned):
+		for raw_row in _search_items(phrase, limit=bounded_limit):
+			_add_to_pool(raw_row)
+	if canonical:
+		canonical_rows = frappe.get_all(
+			"Item",
+			filters={"pharma_active_ingredient": canonical},
+			fields=_ITEM_FIELDS,
+			limit=bounded_limit,
+		)
+		for raw_row in canonical_rows or []:
+			_add_to_pool(raw_row)
+		for raw_row in _search_items(canonical, limit=bounded_limit):
+			_add_to_pool(raw_row)
+
+	barcode_codes = []
+	try:
+		barcode_rows = (
+			frappe.get_all("Item Barcode", filters={"barcode": raw_term}, fields=["parent"], limit=5) or []
+		)
+		for raw_row in barcode_rows:
+			parent = (_row_value(raw_row, "parent") or "").strip()
+			if parent and parent not in barcode_codes:
+				barcode_codes.append(parent)
+	except Exception:
+		barcode_codes = []
+	for barcode_code in barcode_codes:
+		_add_to_pool(_fetch_item_row(barcode_code))
+
+	norm_term = _normalize_for_match(raw_term)
+	norm_cleaned = _normalize_for_match(cleaned)
+	phrase_norm = _normalize_for_match(phrase)
+	canonical_norm = _normalize_for_match(canonical)
+	term_strengths = _extract_strength_tokens(cleaned)
+	term_forms = _extract_form_tokens(cleaned)
+
+	scored = []
+	for row in pool.values():
+		reasons = []
+		norm_name = _normalize_for_match(row.item_name)
+		exact_norm = bool(norm_name) and norm_name in (norm_term, norm_cleaned)
+		cand_strengths = _candidate_strengths(row)
+		conflict = bool(term_strengths and cand_strengths and not (term_strengths & cand_strengths))
+		sufficient = _has_sufficient_strength_or_form(cleaned, row)
+		fuzzy = SequenceMatcher(None, norm_cleaned, norm_name).ratio() if norm_cleaned and norm_name else 0.0
+		ingredient_norm = _normalize_for_match(row.pharma_active_ingredient)
+		ingredient_direct = bool(phrase_norm and ingredient_norm == phrase_norm)
+		ingredient_synonym = bool(canonical_norm and ingredient_norm == canonical_norm)
+		candidate_forms = _extract_form_tokens(_row_value(row, "pharma_dosage_form")) | _extract_form_tokens(
+			row.item_name
+		)
+		ingredient_compatible = bool(
+			(ingredient_direct or ingredient_synonym)
+			and term_strengths & cand_strengths
+			and term_forms & candidate_forms
+			and not conflict
+		)
+		if exact_norm:
+			score, via = 95, "exact_normalized_name"
+			reasons.append("Exact normalized item name")
+		elif ingredient_compatible:
+			if ingredient_synonym and not ingredient_direct:
+				score, via = 88, "ingredient_synonym"
+				reasons.append(f"Approved ingredient synonym resolves to {canonical}")
+			else:
+				score, via = 90, "ingredient_strength_form"
+				reasons.append("Ingredient, strength and dosage form match")
+		else:
+			score, via = round(fuzzy * 100), "fuzzy"
+			if fuzzy >= 0.6:
+				reasons.append(f"Fuzzy name similarity {fuzzy:.2f}")
+		if conflict:
+			score = min(score, 40)
+			reasons.append("Strength conflict with catalog item")
+		if exact_norm and not sufficient and not conflict:
+			score = min(score, 50)
+			reasons.append("Missing strength/form identity for auto-match")
+		scored.append(
+			{
+				"row": row,
+				"candidate": _candidate_dict(row, score, via, reasons),
+				"exact_norm": exact_norm,
+				"sufficient": sufficient,
+				"conflict": conflict,
+				"ingredient_compatible": ingredient_compatible,
+				"fuzzy": fuzzy,
+			}
+		)
+	scored.sort(key=lambda entry: (-entry["candidate"]["score"], entry["row"].item_code))
+	by_code = {entry["row"].item_code: entry for entry in scored}
+
+	def _finish(status, matched_entry, via, reason, score_override=None, reasons_override=None):
+		ordered = [
+			entry["candidate"]
+			for entry in scored
+			if entry["candidate"]["score"] >= _CANDIDATE_MIN_SCORE or entry["conflict"]
+		]
+		matched_score = 0
+		if matched_entry is not None:
+			candidate = dict(matched_entry["candidate"])
+			if score_override is not None:
+				candidate["score"] = cint(score_override)
+			candidate["match_via"] = via
+			if reasons_override:
+				candidate["reasons"] = list(reasons_override)
+			matched_score = candidate["score"]
+			ordered = [candidate] + [item for item in ordered if item["item_code"] != candidate["item_code"]]
+		return {
+			"term": raw_term,
+			"status": status,
+			"matched_item": matched_entry["row"].item_code if matched_entry else None,
+			"score": matched_score if matched_entry else (ordered[0]["score"] if ordered else 0),
+			"via": via if matched_entry else None,
+			"reason": reason,
+			"candidates": ordered[:bounded_limit],
+		}
+
+	if code_auto_row is not None and code_auto_row.item_code in by_code:
+		return _finish(
+			"Exact",
+			by_code[code_auto_row.item_code],
+			"item_code",
+			"Exact item code",
+			score_override=100,
+			reasons_override=["Exact item code"],
+		)
+
+	ambiguous = False
+	barcode_entries = [by_code[code] for code in barcode_codes if code in by_code]
+	if len(barcode_entries) == 1:
+		return _finish(
+			"Exact",
+			barcode_entries[0],
+			"barcode",
+			"Exact barcode",
+			score_override=100,
+			reasons_override=["Exact barcode"],
+		)
+	if len(barcode_entries) > 1:
+		ambiguous = True
+
+	exact_entries = [entry for entry in scored if entry["exact_norm"]]
+	if len(exact_entries) == 1:
+		only = exact_entries[0]
+		if only["sufficient"] and not only["conflict"]:
+			return _finish("Exact", only, "exact_normalized_name", "Exact normalized item name")
+	elif len(exact_entries) > 1:
+		ambiguous = True
+
+	ingredient_entries = [entry for entry in scored if entry["ingredient_compatible"]]
+	if len(ingredient_entries) == 1:
+		only = ingredient_entries[0]
+		via = only["candidate"]["match_via"]
+		return _finish(
+			"Exact", only, via, only["candidate"]["reasons"][0] if only["candidate"]["reasons"] else via
+		)
+	if len(ingredient_entries) > 1:
+		ambiguous = True
+
+	fuzzy_entries = sorted(scored, key=lambda entry: (-entry["fuzzy"], entry["row"].item_code))
+	if fuzzy_entries:
+		best = fuzzy_entries[0]
+		second_fuzzy = fuzzy_entries[1]["fuzzy"] if len(fuzzy_entries) > 1 else 0.0
+		if (
+			best["fuzzy"] >= _FUZZY_AUTO_THRESHOLD
+			and best["sufficient"]
+			and not best["conflict"]
+			and best["fuzzy"] - second_fuzzy >= _FUZZY_MARGIN
+		):
+			return _finish("Exact", best, "fuzzy", f"Fuzzy name similarity {best['fuzzy']:.2f}")
+
+	visible = [
+		entry["candidate"]
+		for entry in scored
+		if entry["candidate"]["score"] >= _CANDIDATE_MIN_SCORE or entry["conflict"]
+	]
+	if (
+		not ambiguous
+		and len(visible) >= 2
+		and visible[0]["score"] >= 60
+		and visible[0]["score"] - visible[1]["score"] <= 2
+	):
+		ambiguous = True
+	if ambiguous:
+		frappe.logger("pharma_ai").info(f"Ambiguous drug match (Multiple): {raw_term}")
+		return _finish("Multiple", None, None, "Multiple catalog candidates; pharmacist selection required")
+	frappe.logger("pharma_ai").info(f"No auto-match for drug term (No Match): {raw_term}")
+	return _finish("No Match", None, None, "No catalog item reached the auto-match threshold")
+
+
+def _find_match_candidates(term: str | None, limit: int = 5) -> list[dict]:
+	"""Return non-binding catalog candidates for pharmacist manual selection (#61).
+
+	Candidates carry deterministic score/reasons from :func:`match_drug`; they
+	must never be auto-assigned except through an Exact tier there.
+	"""
+	return match_drug(term, limit=limit)["candidates"]
 
 
 @frappe.whitelist()
@@ -274,62 +562,48 @@ def get_match_candidates(term: str, limit: int = 5) -> list[dict]:
 	return _find_match_candidates(term, limit=bounded_limit)
 
 
+@frappe.whitelist()
+def get_match_result(term: str, limit: int = 5) -> dict:
+	"""Return the full deterministic match result (status/score/reason/candidates) (#61)."""
+	if not frappe.session.user or frappe.session.user == "Guest":
+		frappe.throw(_("Vui lòng đăng nhập để sử dụng hệ thống."), frappe.AuthenticationError)
+	frappe.has_permission("Item", "read", throw=True)
+	bounded_limit = min(max(cint(limit) or 5, 1), 20)
+	return match_drug(term, limit=bounded_limit)
+
+
 def _match_unique(term, limit=5):
-	"""Return the single Item matching ``term`` ONLY on strong exact evidence, else None (AI-02, #73).
+	"""Return the single Item matching ``term`` ONLY on a unique Exact tier hit (#61, #73).
 
-	Trust order (fail closed):
-	1. Exact sellable ``item_code`` (refused if the term is merely an active-ingredient string
-	   with no strength/form identity).
-	2. Unique exact ``item_name`` (original or stripped of trailing parenthetical tags like
-	   ``(ETC)``) **only** when the input includes sufficient strength/form identity.
-
-	Partial/LIKE hits from :func:`_search_items` are NEVER auto-matched — even when only one
-	catalog row matches the substring — and instead remain unmatched candidates requiring
-	explicit pharmacist selection.
+	Trust order (fail closed): exact sellable item_code, exact barcode,
+	unique exact-normalized item_name with sufficient strength/form identity,
+	unique ingredient+strength+form (incl. Approved synonyms), then fuzzy
+	name similarity >= 0.92 with a clear margin. Multiple/No Match -> None.
 	"""
-	term = (term or "").strip()
-	if not term:
-		return None
-
-	exact_code = _fetch_item_row(term)
-	if exact_code and _is_sellable_row(exact_code):
-		ingredient = (exact_code.pharma_active_ingredient or "").strip().lower()
-		if (
-			ingredient
-			and term.lower() == ingredient
-			and not _has_sufficient_strength_or_form(term, exact_code)
-		):
-			frappe.logger("pharma_ai").info(
-				f"Refused weak exact-code match equal to active ingredient without strength/form: {term}"
-			)
-		else:
-			return exact_code
-
-	cleaned = _clean_ocr_drug_term(term)
-	for candidate_term in dict.fromkeys((term, cleaned)):
-		rows = frappe.get_all(
-			"Item",
-			filters={"item_name": candidate_term},
-			fields=_ITEM_FIELDS,
-			limit=2,
-		)
-		exact = [r for r in (_normalize_item_row(raw) for raw in rows or []) if _is_sellable_row(r)]
-		if len(exact) == 1:
-			if _has_sufficient_strength_or_form(cleaned, exact[0]):
-				return exact[0]
-			frappe.logger("pharma_ai").info(
-				f"Refused exact item_name without sufficient strength/form identity: {term} -> {exact[0].item_code}"
-			)
-			return None
-		if len(exact) > 1:
-			frappe.logger("pharma_ai").info(
-				f"Ambiguous drug name (exact item_name): {term} -> {len(exact)} items"
-			)
-			return None
-
-	frappe.logger("pharma_ai").info(
-		f"No exact match with strength/form identity for drug (LIKE auto-match disabled #73): {term}"
-	)
+	result = match_drug(term, limit=limit)
+	if result.get("matched_item"):
+		row = _fetch_item_row(result["matched_item"])
+		if row and _is_sellable_row(row):
+			return row
+		# Fall back to the matched candidate identity (e.g. stubbed catalogs
+		# in unit tests where a re-fetch by code is unavailable).
+		for candidate in result["candidates"]:
+			if candidate["item_code"] == result["matched_item"]:
+				return frappe._dict(
+					item_code=candidate["item_code"],
+					item_name=candidate["item_name"],
+					stock_uom=None,
+					has_batch_no=None,
+					has_serial_no=None,
+					pharma_active_ingredient=candidate["pharma_active_ingredient"],
+					pharma_strength=candidate["pharma_strength"],
+					pharma_dosage_form=candidate["pharma_dosage_form"],
+					pharma_manufacturer_name=None,
+					pharma_registration_number=None,
+					pharma_is_prescription_drug=candidate["is_prescription_drug"],
+					disabled=None,
+					is_stock_item=None,
+				)
 	return None
 
 
@@ -548,8 +822,13 @@ def _attach_batch_and_serial(
 	has_batch = cint(item_flags.get("has_batch_no"))
 	has_serial = cint(item_flags.get("has_serial_no"))
 
-	if has_batch and not suggested_batch:
-		_avail, suggested_batch, _exp = _find_fefo_batch(item_code, sales_warehouse)
+	# AI-R4.2 (#62): the batch suggested at scan time is only a snapshot.
+	# Invoice creation revalidates current stock: for plain batch items the
+	# fresh FEFO batch wins; for serial items the batch of the validated
+	# serials below wins. A stale suggestion never pins an unavailable batch.
+	fresh_batch = None
+	if has_batch:
+		_avail_now, fresh_batch, _exp_now = _find_fefo_batch(item_code, sales_warehouse)
 
 	if has_serial:
 		needed = _validate_serial_qty(item_code, qty)
@@ -559,7 +838,7 @@ def _attach_batch_and_serial(
 				item_code,
 				sales_warehouse,
 				needed,
-				batch_no=suggested_batch if has_batch else None,
+				batch_no=fresh_batch if has_batch else None,
 			)
 		if len(serials) < needed:
 			frappe.throw(
@@ -594,23 +873,30 @@ def _attach_batch_and_serial(
 				),
 				title=_("Serial không hợp lệ"),
 			)
-		if has_batch:
-			if suggested_batch:
-				mismatched_batch = [
-					s for s in serials if active_map.get(s) and active_map.get(s) != suggested_batch
-				]
-				if mismatched_batch:
+		if has_serial and has_batch:
+			if not serials:
+				suggested_batch = fresh_batch
+			else:
+				# Revalidated now: every selected serial must currently be
+				# Active (checked above) and belong to one single batch; that
+				# batch wins over any stale scan-time suggestion.
+				serial_batches = {active_map.get(s) for s in serials if active_map.get(s)}
+				if len(serial_batches) > 1:
 					frappe.throw(
-						_("Serial {0} không thuộc lô {1} đã chọn.").format(
-							", ".join(mismatched_batch), suggested_batch
+						_("Các serial đã chọn thuộc nhiều lô khác nhau ({0}); không thể lập hóa đơn.").format(
+							", ".join(sorted(serial_batches))
 						),
 						title=_("Serial lệch lô"),
 					)
-			elif active_map.get(serials[0]):
-				suggested_batch = active_map.get(serials[0])
-
+				if serial_batches:
+					suggested_batch = serial_batches.pop()
+				else:
+					suggested_batch = fresh_batch
 		item_entry["serial_no"] = "\n".join(serials)
 		item_entry["use_serial_batch_fields"] = 1
+
+	if has_batch and not has_serial:
+		suggested_batch = fresh_batch
 
 	if has_batch and suggested_batch:
 		item_entry["batch_no"] = suggested_batch
@@ -1125,11 +1411,25 @@ def _run_scan(docname: str):
 	for entry in result.get("items") or []:
 		extracted_name = entry.get("extracted_drug_name") or _("Unknown Drug")
 		matched_code = _resolve_matched_item(entry)
-		candidates = []
-		if not matched_code:
+		# AI-R4.1 (#61): deterministic tier result for status/score/reason and
+		# scored candidates. An explicit validated code that differs from the
+		# engine result is kept, but recorded as Manual rather than Exact.
+		match_result = match_drug(extracted_name, limit=5)
+		candidates = match_result["candidates"]
+		if matched_code and matched_code == match_result["matched_item"]:
+			match_status = match_result["status"]
+			match_score = match_result["score"]
+			match_reason = match_result["reason"]
+		elif matched_code:
+			match_status = "Manual"
+			match_score = 100
+			match_reason = "Explicit item code validated against catalog"
+		else:
+			match_status = match_result["status"]
+			match_score = match_result["score"]
+			match_reason = match_result["reason"]
 			# AI-01 / #73: keep the row unresolved and expose partial/LIKE hits
 			# strictly as candidates for explicit pharmacist selection.
-			candidates = _find_match_candidates(extracted_name, limit=5)
 			if candidates:
 				unmatched_names.append(_("{0} ({1} ứng viên gợi ý)").format(extracted_name, len(candidates)))
 			else:
@@ -1182,6 +1482,9 @@ def _run_scan(docname: str):
 				"resolution_status": "Matched" if matched_code else "Unresolved",
 				"resolution_reason": "",
 				"candidate_items": json.dumps(candidates, ensure_ascii=False) if candidates else "",
+				"match_status": match_status,
+				"match_score": match_score,
+				"match_reason": match_reason,
 				"uom": uom,
 				"available_qty": avail_qty,
 				"reserved_qty": reserved_qty,
