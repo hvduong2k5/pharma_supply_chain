@@ -3,6 +3,10 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
+from pharma_supply_chain.intake import (
+	bind_private_file_to_doc,
+	validate_and_read_private_prescription_file,
+)
 from pharma_supply_chain.prescription_state import assert_transition
 
 
@@ -23,10 +27,33 @@ class Prescription(Document):
 	def validate_attachment(self):
 		if not self.attachment:
 			return
-		if not self.attachment.startswith("/private/files/"):
-			frappe.throw(_("Prescription attachment must be private"))
-		if not frappe.db.exists("File", {"file_url": self.attachment, "is_private": 1}):
-			frappe.throw(_("Private prescription file not found"))
+		allowed_links = []
+		source_scan = self.get("source_scan") or self.flags.get("pharma_source_scan")
+		if source_scan:
+			allowed_links.append(("Prescription Scan", source_scan))
+		elif not self.is_new():
+			linked_scan = frappe.db.get_value("Prescription Scan", {"prescription": self.name}, "name")
+			if linked_scan:
+				allowed_links.append(("Prescription Scan", linked_scan))
+		info = validate_and_read_private_prescription_file(
+			self.attachment,
+			target_doctype="Prescription",
+			target_name=self.name if not self.is_new() else None,
+			allowed_source_links=allowed_links or None,
+			read_bytes=False,
+		)
+		self.attachment = info.file_url
+		self.flags._validated_attachment_file = info.file_name
+
+	def after_insert(self):
+		bind_private_file_to_doc(
+			self.flags.get("_validated_attachment_file"), "Prescription", self.name, "attachment"
+		)
+
+	def on_update(self):
+		bind_private_file_to_doc(
+			self.flags.get("_validated_attachment_file"), "Prescription", self.name, "attachment"
+		)
 
 	def validate_status(self, previous):
 		if previous and previous.status != self.status:

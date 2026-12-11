@@ -26,6 +26,18 @@ EXPECTED_PHARMACY_SETTINGS_FIELDS = (
 	"enforce_verifier_segregation",
 	"allow_pharmacist_sales_return",
 	"auto_submit_scan_invoice",
+	"prescription_retention_days",
+)
+EXPECTED_SCAN_INTAKE_FIELDS = (
+	"consent_given",
+	"consent_by",
+	"consent_on",
+	"source_file",
+	"source_file_mime",
+	"source_file_size",
+	"source_file_sha256",
+	"source_file_owner",
+	"retention_until",
 )
 EXPECTED_ITEM_CUSTOM_FIELDS = (
 	"pharma_active_ingredient",
@@ -165,6 +177,9 @@ def run_pre_deploy_check():
 		for status in EXPECTED_SCAN_STATUSES:
 			if status not in scan_options:
 				missing.append(f"Prescription Scan.scan_status option '{status}'")
+		for fieldname in EXPECTED_SCAN_INTAKE_FIELDS:
+			if not scan_meta.has_field(fieldname):
+				missing.append(f"Prescription Scan.{fieldname}")
 
 	if not frappe.db.exists("DocType", "Pharmacy Settings"):
 		missing.append("DocType Pharmacy Settings")

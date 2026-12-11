@@ -4,7 +4,6 @@ import base64
 import datetime
 import io
 import json
-import mimetypes
 import os
 import re
 import time
@@ -18,6 +17,10 @@ from frappe.utils import cint, flt, getdate, today
 
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.dispensing import QTY_TOLERANCE, _fmt_decimal, _stock_quantities_with_uom
+from pharma_supply_chain.intake import (
+	validate_and_read_private_prescription_file,
+	validate_consent,
+)
 
 # Fields read for every catalog row. Plain column names only — no SQL
 # aliases inside API calls: `name` is mapped to `item_code` in Python
@@ -434,30 +437,33 @@ def _safe_site_file_path(base_dir, relative_path):
 	"""Resolve a path and refuse anything escaping base_dir."""
 	base = os.path.realpath(base_dir)
 	path = os.path.realpath(os.path.join(base, relative_path))
-	if path != base and not path.startswith(base + os.sep):
+	try:
+		common = os.path.commonpath([base, path])
+	except ValueError:
+		common = ""
+	if common != base or path == base:
 		return None
 	return path
 
 
-def _load_image_bytes(file_url):
-	if not file_url:
-		return None, None
-	if file_url.startswith("/private/files/"):
-		path = _safe_site_file_path(
-			frappe.get_site_path("private", "files"), file_url[len("/private/files/") :]
-		)
-	elif file_url.startswith("/files/"):
-		path = _safe_site_file_path(frappe.get_site_path("public", "files"), file_url[len("/files/") :])
-	else:
-		return None, None
-
-	if not path or not os.path.isfile(path):
-		return None, None
-	# The path is confined to the site files directory by _safe_site_file_path.
-	with open(path, "rb") as f:  # nosemgrep: frappe-security-file-traversal
-		data = f.read()
-	mime_type = mimetypes.guess_type(path)[0] or "image/png"
-	return data, mime_type
+def _load_image_bytes(
+	file_url,
+	*,
+	target_doctype=None,
+	target_name=None,
+	allowed_source_links=None,
+	settings=None,
+):
+	"""Load private prescription bytes after enforcing File auth, confinement, size, and real MIME (#53)."""
+	info = validate_and_read_private_prescription_file(
+		file_url,
+		target_doctype=target_doctype,
+		target_name=target_name,
+		allowed_source_links=allowed_source_links,
+		settings=settings,
+		read_bytes=True,
+	)
+	return info.bytes, info.mime_type
 
 
 def _strip_json_fences(text):
@@ -646,9 +652,11 @@ def _validate_image_size(image_bytes, settings):
 def _maybe_compress_image(image_bytes, mime_type):
 	"""Downscale large prescription images before sending them to Gemini (AI-08).
 
-	Best effort: any failure (not a real image, Pillow missing, unsupported
-	mode) returns the original bytes unchanged instead of failing the scan.
+	PDF documents are sent as-is. Best effort: any failure (Pillow missing,
+	unsupported mode) returns the original bytes unchanged instead of failing the scan.
 	"""
+	if (mime_type or "").lower() == "application/pdf":
+		return image_bytes, "application/pdf"
 	try:
 		from PIL import Image
 
@@ -714,14 +722,22 @@ def scan_prescription(docname: str):
 	doc = frappe.get_doc("Prescription Scan", docname)
 	doc.check_permission("write")
 
+	validate_consent(doc.consent_given)
 	settings = _get_gemini_settings()
 	api_key = frappe.conf.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
-	image_bytes, _mime_type = _load_image_bytes(doc.prescription_image)
+	allowed_links = [("Prescription", doc.prescription)] if doc.prescription else None
+	image_bytes, _mime_type = _load_image_bytes(
+		doc.prescription_image,
+		target_doctype="Prescription Scan",
+		target_name=doc.name,
+		allowed_source_links=allowed_links,
+		settings=settings,
+	)
+	_validate_image_size(image_bytes, settings)
 
 	if api_key and image_bytes:
 		# Fail fast, before enqueueing: oversized image / quota errors
 		# must surface immediately instead of failing silently later.
-		_validate_image_size(image_bytes, settings)
 		_check_scan_rate_limit()
 		doc.scan_status = "Processing"
 		doc.ai_scan_error = ""
@@ -750,6 +766,7 @@ def _run_scan(docname: str):
 	instead of silently falling back to mock data.
 	"""
 	doc = frappe.get_doc("Prescription Scan", docname)
+	validate_consent(doc.consent_given)
 	sales_warehouse = (
 		frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
 		if frappe.db.exists("DocType", "Pharmacy Settings")
@@ -758,7 +775,15 @@ def _run_scan(docname: str):
 
 	settings = _get_gemini_settings()
 	api_key = frappe.conf.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY")
-	image_bytes, mime_type = _load_image_bytes(doc.prescription_image)
+	allowed_links = [("Prescription", doc.prescription)] if doc.prescription else None
+	image_bytes, mime_type = _load_image_bytes(
+		doc.prescription_image,
+		target_doctype="Prescription Scan",
+		target_name=doc.name,
+		allowed_source_links=allowed_links,
+		settings=settings,
+	)
+	_validate_image_size(image_bytes, settings)
 
 	ai_mode = "Mock Fallback"
 	result = None
@@ -902,6 +927,7 @@ def _create_prescription_record(scan_doc):
 			"items": rx_items,
 		}
 	)
+	rx.flags.pharma_source_scan = scan_doc.name
 	rx.insert()
 	scan_doc.prescription = rx.name
 	scan_doc.save()

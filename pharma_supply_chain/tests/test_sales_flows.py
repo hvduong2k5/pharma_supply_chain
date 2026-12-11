@@ -39,6 +39,7 @@ from pharma_supply_chain.api.prescription_ai import (
 )
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.tests.intake_helpers import create_test_file
 
 COMPANY = "Test Sales Guard Co"
 ABBR = "TSG"
@@ -697,11 +698,14 @@ class TestSalesCustomerRequirements(IntegrationTestCase):
 
 	def test_create_sales_invoice_from_scan_rejects_missing_customer(self):
 		frappe.set_user("Administrator")
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "SCR Patient No Customer",
 				"customer": None,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"verified_by_pharmacist": 1,
 				"scan_status": "Scanned",
 				"items": [
@@ -937,11 +941,14 @@ class TestPrescriptionScanVerificationRBAC(IntegrationTestCase):
 		super().tearDown()
 
 	def _create_scanned_doc(self):
+		fdoc = create_test_file()
 		return frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "Bệnh nhân Kiểm Quyền Scan",
 				"customer": SCAN_CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Scanned",
 				"items": [
 					{
@@ -1264,11 +1271,14 @@ class TestPrescriptionInvoiceSync(IntegrationTestCase):
 			self.assertFalse(r.get("sales_invoice"))
 
 	def test_prescription_scan_invoice_draft_to_invoiced_lifecycle(self):
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "SYNC Scan Patient",
 				"customer": SYNC_CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Scanned",
 				"verified_by_pharmacist": 1,
 				"items": [
@@ -1303,11 +1313,14 @@ class TestPrescriptionInvoiceSync(IntegrationTestCase):
 		self.assertFalse(scan.sales_invoice)
 
 	def test_deleting_draft_invoice_reverts_scan_status(self):
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "SYNC Draft Delete Patient",
 				"customer": SYNC_CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Scanned",
 				"verified_by_pharmacist": 1,
 				"items": [
@@ -1432,11 +1445,14 @@ class TestPrescriptionInvoiceSync(IntegrationTestCase):
 			settings.save(ignore_permissions=True)
 
 	def test_ai_scan_uses_patched_mock_without_real_ai_call(self):
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "SYNC Patched AI Patient",
 				"customer": SYNC_CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 			}
 		).insert(ignore_permissions=True)
 
@@ -1455,11 +1471,14 @@ class TestPrescriptionInvoiceSync(IntegrationTestCase):
 			[{"item_code": SYNC_ETC_ITEM, "prescribed_qty": 2, "uom": "Viên"}],
 			status="Pending Verification",
 		)
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "SYNC Unverified Rx Scan",
 				"customer": SYNC_CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Scanned",
 				"verified_by_pharmacist": 1,
 				"prescription": pending_rx.name,

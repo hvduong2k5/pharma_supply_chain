@@ -724,9 +724,16 @@
 							)}</div>
 						</div>
 						<div class="pp-field">
-							<label class="pp-label">Ảnh đơn thuốc (Private Upload — tùy chọn khi chạy chế độ Demo/Mock)</label>
-							<input type="file" id="scan-new-file" accept="image/*" class="pp-input" />
-							<div id="scan-new-file-hint" class="pp-help">Nếu có cấu hình GEMINI_API_KEY + ảnh, hệ thống gọi Gemini 2.5 Flash Live; nếu không sẽ tự động dùng Mock Fallback an toàn.</div>
+							<label class="pp-label">Tệp đơn thuốc riêng tư (JPG, PNG, PDF ≤ 5 MB) <span class="pp-req">*</span></label>
+							<input type="file" id="scan-new-file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" class="pp-input" />
+							<div id="scan-new-file-hint" class="pp-help">Bắt buộc tải tệp riêng tư (/private/files/). Hệ thống kiểm tra định dạng thực tế, kích thước và quyền sở hữu trên máy chủ.</div>
+						</div>
+						<div class="pp-field">
+							<label class="pp-check-row">
+								<input type="checkbox" id="scan-new-consent" />
+								<span>Bệnh nhân/khách hàng đã đồng ý tiếp nhận và xử lý tệp đơn thuốc (Consent) <span class="pp-req">*</span></span>
+							</label>
+							<input type="text" id="scan-new-consent-note" class="pp-input" placeholder="Ghi chú xác nhận đồng ý (tùy chọn)..." />
 						</div>
 					</div>
 				`,
@@ -782,6 +789,13 @@
 										.value.trim(),
 									customer: document.getElementById("scan-new-customer").value,
 									prescription_image: modalFileUrl,
+									consent_given: document.getElementById("scan-new-consent")
+										.checked
+										? 1
+										: 0,
+									consent_note: document
+										.getElementById("scan-new-consent-note")
+										.value.trim(),
 								}
 							);
 							PP.closeModal();
@@ -941,15 +955,36 @@
 										)}</div>
 									</div>
 									<div class="pp-field">
-										<label class="pp-label">Ảnh đơn thuốc riêng tư (Private File)</label>
-										<div style="display:flex;align-items:center;gap:8px;">
-											<input type="file" id="scan-replace-img" accept="image/*" class="pp-input" />
+										<label class="pp-label">Tệp đơn thuốc riêng tư (Private JPG/PNG/PDF)</label>
+										<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+											<input type="file" id="scan-replace-img" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" class="pp-input" />
 											${
 												activeDoc.prescription_image
 													? `<a href="${PP.escape(
 															activeDoc.prescription_image
-													  )}" target="_blank" rel="noopener" class="pp-pill pp-pill-neutral">🔒 Xem ảnh</a>`
+													  )}" target="_blank" rel="noopener" class="pp-pill pp-pill-neutral">🔒 Xem tệp</a>`
 													: ""
+											}
+										</div>
+										<div class="pp-help">
+											${
+												activeDoc.source_file_mime
+													? `${PP.escape(activeDoc.source_file_mime)} • ${PP.fmtNum(
+															Math.round((activeDoc.source_file_size || 0) / 1024)
+													  )} KB`
+													: ""
+											}${
+												activeDoc.retention_until
+													? ` • Lưu đến: ${PP.fmtDate(activeDoc.retention_until)}`
+													: ""
+											}${
+												activeDoc.consent_given
+													? ` • ✓ Đã ghi nhận Consent${
+															activeDoc.consent_by
+																? ` (${PP.escape(activeDoc.consent_by)})`
+																: ""
+													  }`
+													: ` • ⚠️ Chưa có Consent`
 											}
 										</div>
 									</div>

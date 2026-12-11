@@ -67,6 +67,7 @@ def _get_settings_dict():
 			"expiry_alert_days": 90,
 			"allow_pharmacist_sales_return": 0,
 			"auto_submit_scan_invoice": 0,
+			"prescription_retention_days": 365,
 		}
 	doc = frappe.get_single("Pharmacy Settings")
 	return {
@@ -76,6 +77,7 @@ def _get_settings_dict():
 		"expiry_alert_days": cint(doc.expiry_alert_days if doc.expiry_alert_days is not None else 90),
 		"allow_pharmacist_sales_return": cint(doc.get("allow_pharmacist_sales_return")),
 		"auto_submit_scan_invoice": cint(doc.get("auto_submit_scan_invoice")),
+		"prescription_retention_days": cint(doc.get("prescription_retention_days")) or 365,
 	}
 
 
@@ -1228,6 +1230,12 @@ def list_prescription_scans(limit: int = 20, start: int = 0):
 			"patient_name",
 			"customer",
 			"prescription_image",
+			"consent_given",
+			"consent_by",
+			"consent_on",
+			"source_file_mime",
+			"source_file_size",
+			"retention_until",
 			"scan_status",
 			"ai_mode",
 			"verified_by_pharmacist",
@@ -1252,7 +1260,13 @@ def get_prescription_scan(name: str):
 
 
 @frappe.whitelist()
-def create_prescription_scan(patient_name: str, customer: str = "", prescription_image: str = ""):
+def create_prescription_scan(
+	patient_name: str,
+	customer: str = "",
+	prescription_image: str = "",
+	consent_given: int = 0,
+	consent_note: str = "",
+):
 	_require_authenticated()
 	frappe.has_permission("Prescription Scan", "create", throw=True)
 	doc = frappe.get_doc(
@@ -1260,7 +1274,9 @@ def create_prescription_scan(patient_name: str, customer: str = "", prescription
 			"doctype": "Prescription Scan",
 			"patient_name": (patient_name or "").strip(),
 			"customer": customer or None,
-			"prescription_image": prescription_image or None,
+			"prescription_image": (prescription_image or "").strip() or None,
+			"consent_given": 1 if cint(consent_given) else 0,
+			"consent_note": (consent_note or "").strip(),
 		}
 	)
 	doc.insert()
@@ -1273,6 +1289,8 @@ def update_prescription_scan(
 	prescription_image: str | None = None,
 	customer: str | None = None,
 	items: str | list | None = None,
+	consent_given: int | None = None,
+	consent_note: str | None = None,
 ):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
@@ -1281,9 +1299,13 @@ def update_prescription_scan(
 	sales_wh = settings.get("sales_warehouse")
 
 	if prescription_image is not None:
-		doc.prescription_image = prescription_image or None
+		doc.prescription_image = (prescription_image or "").strip() or None
 	if customer is not None:
 		doc.customer = customer or None
+	if consent_given is not None:
+		doc.consent_given = 1 if cint(consent_given) else 0
+	if consent_note is not None:
+		doc.consent_note = (consent_note or "").strip()
 
 	parsed_items = _parse_json(items, None)
 	if isinstance(parsed_items, list):
@@ -1985,6 +2007,7 @@ def save_pharmacy_settings(
 	expiry_alert_days: int = 90,
 	allow_pharmacist_sales_return: int | None = None,
 	auto_submit_scan_invoice: int | None = None,
+	prescription_retention_days: int | None = None,
 ):
 	_require_authenticated()
 	frappe.has_permission("Pharmacy Settings", "write", throw=True)
@@ -1997,6 +2020,11 @@ def save_pharmacy_settings(
 		doc.allow_pharmacist_sales_return = cint(allow_pharmacist_sales_return)
 	if auto_submit_scan_invoice is not None:
 		doc.auto_submit_scan_invoice = cint(auto_submit_scan_invoice)
+	if prescription_retention_days is not None:
+		days = cint(prescription_retention_days)
+		if days <= 0:
+			frappe.throw(_("Thời hạn lưu trữ tệp đơn thuốc phải lớn hơn 0 ngày."))
+		doc.prescription_retention_days = days
 	doc.save()
 	return _get_settings_dict()
 

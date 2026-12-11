@@ -21,6 +21,7 @@ from pharma_supply_chain.pharma_supply_chain.report.pharma_batch_balance.pharma_
 	execute as run_balance_report,
 )
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.tests.intake_helpers import create_test_file
 
 COMPANY = "Test Pharma RBAC Co"
 ABBR = "TPR"
@@ -376,11 +377,14 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 		release_batch_from_form(batch_id, 30, "Released for AI FEFO test")
 
 		frappe.set_user("Administrator")
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "Nguyen Van AI",
 				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 			}
 		).insert()
 

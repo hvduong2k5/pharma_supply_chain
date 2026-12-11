@@ -68,6 +68,13 @@
    "fieldtype": "Check",
    "default": "0",
    "description": "Tự động Submit hóa đơn bán ngay khi tạo từ Phiên quét AI (mặc định tắt — tạo Hóa đơn nháp để Dược sĩ kiểm tra)."
+  },
+  {
+   "fieldname": "prescription_retention_days",
+   "label": "Prescription File Retention (Days)",
+   "fieldtype": "Int",
+   "default": "365",
+   "description": "Số ngày lưu trữ tệp đơn thuốc riêng tư phục vụ kiểm toán và truy xuất nguồn gốc."
   }
  ],
  "field_order": [
@@ -77,7 +84,8 @@
   "expiry_alert_days",
   "enforce_verifier_segregation",
   "allow_pharmacist_sales_return",
-  "auto_submit_scan_invoice"
+  "auto_submit_scan_invoice",
+  "prescription_retention_days"
  ],
  "track_changes": 1,
  "issingle": 1

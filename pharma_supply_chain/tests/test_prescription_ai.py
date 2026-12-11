@@ -26,6 +26,7 @@ from frappe.utils import add_days, today
 
 from pharma_supply_chain.api import prescription_ai as pai
 from pharma_supply_chain.api.portal import (
+	create_prescription_scan,
 	get_portal_bootstrap,
 	update_prescription_items,
 	update_prescription_scan,
@@ -36,7 +37,9 @@ from pharma_supply_chain.api.prescription_ai import (
 	_find_fefo_batch,
 	_get_gemini_settings,
 	_get_reserved_qty,
+	_load_image_bytes,
 	_match_unique,
+	_maybe_compress_image,
 	_mock_scan_result,
 	_resolve_matched_item,
 	_run_scan,
@@ -47,10 +50,23 @@ from pharma_supply_chain.api.prescription_ai import (
 	scan_prescription,
 	unlink_scan_draft_invoice,
 )
+from pharma_supply_chain.intake import (
+	detect_real_mime,
+	safe_private_file_path,
+	validate_and_read_private_prescription_file,
+)
 from pharma_supply_chain.setup import (
+	EXPECTED_PHARMACY_SETTINGS_FIELDS,
+	EXPECTED_SCAN_INTAKE_FIELDS,
 	ensure_erpnext_prerequisites,
 	install_custom_fields,
 	run_pre_deploy_check,
+)
+from pharma_supply_chain.tests.intake_helpers import (
+	create_test_file,
+	make_jpeg_bytes,
+	make_pdf_bytes,
+	make_png_bytes,
 )
 
 COMPANY = "Test Prescription AI Co"
@@ -545,15 +561,8 @@ class TestScanRateLimit(TestCase):
 class TestPreDeployCheck(TestCase):
 	"""AI-R1.1 (#52): after migrate, scan statuses and settings fields must exist."""
 
-	SETTINGS_FIELDS = (
-		"quarantine_warehouse",
-		"sales_warehouse",
-		"return_warehouse",
-		"expiry_alert_days",
-		"enforce_verifier_segregation",
-		"allow_pharmacist_sales_return",
-		"auto_submit_scan_invoice",
-	)
+	SETTINGS_FIELDS = EXPECTED_PHARMACY_SETTINGS_FIELDS
+	SCAN_INTAKE_FIELDS = EXPECTED_SCAN_INTAKE_FIELDS
 	ITEM_CUSTOM_FIELDS = (
 		"pharma_active_ingredient",
 		"pharma_strength",
@@ -600,7 +609,8 @@ class TestPreDeployCheck(TestCase):
 		def fake_get_meta(doctype):
 			if doctype == "Prescription Scan":
 				return FakeMeta(
-					scan_options="Pending\nProcessing\nScanned\nFailed\nInvoice Draft\nInvoiced\nCancelled"
+					fields=self.SCAN_INTAKE_FIELDS,
+					scan_options="Pending\nProcessing\nScanned\nFailed\nInvoice Draft\nInvoiced\nCancelled",
 				)
 			if doctype == "Pharmacy Settings":
 				# Missing every field except the quarantine warehouse.
@@ -824,11 +834,14 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 		self.assertEqual(settings.enforce_verifier_segregation, 0)
 
 	def _make_scan(self):
+		fdoc = create_test_file()
 		return frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "PAI Test Patient",
 				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Pending",
 			}
 		).insert(ignore_permissions=True)
@@ -1057,11 +1070,14 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 		super().tearDown()
 
 	def _make_verified_scan(self, qty=10, uom="Viên"):
+		fdoc = create_test_file()
 		return frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "PAI Sync Patient",
 				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Scanned",
 				"verified_by_pharmacist": 1,
 				"items": [
@@ -1341,11 +1357,14 @@ class TestAIScanSerialItems(IntegrationTestCase):
 		super().tearDown()
 
 	def _make_scan_with_item(self, item_code, qty=1):
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "PAI Serial Patient",
 				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Scanned",
 				"verified_by_pharmacist": 1,
 			}
@@ -1392,11 +1411,14 @@ class TestAIScanSerialItems(IntegrationTestCase):
 		self.assertEqual(scan.scan_status, "Invoiced")
 
 	def test_serial_item_rejects_fractional_qty(self):
+		fdoc = create_test_file()
 		scan = frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": "PAI Fractional Serial",
 				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Scanned",
 				"verified_by_pharmacist": 1,
 				"items": [
@@ -1453,3 +1475,344 @@ class TestAIScanSerialItems(IntegrationTestCase):
 			create_sales_invoice_from_scan(scan.name)
 		self.assertIn("Serial", str(ctx.exception))
 		self.assertIn(limited_item, str(ctx.exception))
+
+
+class TestPrivatePrescriptionIntake(IntegrationTestCase):
+	"""AI-R1.2 (#53): Private file intake, consent, real MIME, bounded size, confinement, ownership."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		ensure_erpnext_prerequisites(country="Vietnam", currency="VND")
+
+		for email, first_name, roles in (
+			("intake_sales_a@example.com", "Intake Sales A", ["Sales User"]),
+			("intake_sales_b@example.com", "Intake Sales B", ["Sales User"]),
+			("intake_pharm@example.com", "Intake Pharm", ["Sales User", "Pharma Pharmacist"]),
+		):
+			if not frappe.db.exists("User", email):
+				u = frappe.new_doc("User")
+				u.email = email
+				u.first_name = first_name
+				u.user_type = "System User"
+				u.send_welcome_email = 0
+				u.insert(ignore_permissions=True)
+			else:
+				u = frappe.get_doc("User", email)
+			u.set("roles", [{"role": r} for r in roles])
+			u.save(ignore_permissions=True)
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user("Administrator")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		super().tearDown()
+
+	def test_accepts_valid_private_png_jpeg_and_pdf_with_audit_and_retention(self):
+		cases = (
+			("png", f"rx_ok_{frappe.generate_hash(length=6)}.png", make_png_bytes(), "image/png"),
+			("jpg", f"rx_ok_{frappe.generate_hash(length=6)}.jpg", make_jpeg_bytes(), "image/jpeg"),
+			("pdf", f"rx_ok_{frappe.generate_hash(length=6)}.pdf", make_pdf_bytes(), "application/pdf"),
+		)
+		for _label, fname, raw, expected_mime in cases:
+			fdoc = create_test_file(filename=fname, content=raw, is_private=1)
+			scan = frappe.get_doc(
+				{
+					"doctype": "Prescription Scan",
+					"patient_name": f"Intake Valid {fname}",
+					"prescription_image": fdoc.file_url,
+					"consent_given": 1,
+					"consent_note": "Patient agreed verbally at counter",
+				}
+			).insert(ignore_permissions=True)
+
+			self.assertEqual(scan.source_file, fdoc.name)
+			self.assertEqual(scan.source_file_mime, expected_mime)
+			self.assertEqual(scan.source_file_size, len(raw))
+			self.assertEqual(len(scan.source_file_sha256), 64)
+			self.assertEqual(scan.source_file_owner, "Administrator")
+			self.assertEqual(scan.consent_by, "Administrator")
+			self.assertTrue(scan.consent_on)
+			self.assertEqual(str(scan.retention_until), str(add_days(today(), 365)))
+
+			# Unattached private file was bound to this scan for Frappe File RBAC
+			bound = frappe.db.get_value(
+				"File", fdoc.name, ["attached_to_doctype", "attached_to_name"], as_dict=True
+			)
+			self.assertEqual(bound.attached_to_doctype, "Prescription Scan")
+			self.assertEqual(bound.attached_to_name, scan.name)
+
+			loaded_bytes, loaded_mime = _load_image_bytes(
+				scan.prescription_image, target_doctype="Prescription Scan", target_name=scan.name
+			)
+			self.assertEqual(loaded_bytes, raw)
+			self.assertEqual(loaded_mime, expected_mime)
+
+		# PDF passes through _maybe_compress_image untouched
+		pdf_raw = make_pdf_bytes()
+		out_bytes, out_mime = _maybe_compress_image(pdf_raw, "application/pdf")
+		self.assertEqual(out_bytes, pdf_raw)
+		self.assertEqual(out_mime, "application/pdf")
+
+	def test_blocks_path_traversal_arbitrary_urls_and_symlink_escape(self):
+		import os
+		import tempfile
+
+		bad_urls = (
+			"",
+			"   ",
+			"https://evil.example.com/rx.png",
+			"http://localhost/private/files/rx.png",
+			"file:///etc/passwd.png",
+			"data:image/png;base64,iVBORw0KGgo=",
+			"/private/files/../../site_config.json",
+			"/private/files/..%2fsite_config.json",
+			"/private/files/..%5csite_config.json",
+			"/private/files/sub/../../secret.png",
+			"/private/files/rx.png?download=1",
+			"/private/files/rx.png#frag",
+			"/private/files/bad\\slash.png",
+			"/private/files/null\x00byte.png",
+		)
+		for url in bad_urls:
+			with self.assertRaises(frappe.ValidationError, msg=f"Should reject {url!r}"):
+				safe_private_file_path(url)
+			with self.assertRaises(frappe.ValidationError, msg=f"Scan should reject {url!r}"):
+				frappe.get_doc(
+					{
+						"doctype": "Prescription Scan",
+						"patient_name": "Traversal Test",
+						"prescription_image": url,
+						"consent_given": 1,
+					}
+				).insert(ignore_permissions=True)
+
+		# Symlink inside private/files escaping outside site private/files must be blocked
+		private_dir = frappe.get_site_path("private", "files")
+		os.makedirs(private_dir, exist_ok=True)
+		sym_name = f"rx_symlink_{frappe.generate_hash(length=6)}.png"
+		sym_path = os.path.join(private_dir, sym_name)
+		with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+			tmp.write(make_png_bytes())
+			outside_target = tmp.name
+		try:
+			os.symlink(outside_target, sym_path)
+			with self.assertRaises(frappe.ValidationError):
+				safe_private_file_path(f"/private/files/{sym_name}")
+		finally:
+			if os.path.lexists(sym_path):
+				os.unlink(sym_path)
+			if os.path.exists(outside_target):
+				os.unlink(outside_target)
+
+	def test_blocks_public_file_and_unregistered_disk_file(self):
+		import os
+
+		# 1. Public /files/ upload is blocked on scan creation, portal API, and _load_image_bytes
+		pub_file = create_test_file(
+			filename=f"rx_pub_{frappe.generate_hash(length=6)}.png",
+			content=make_png_bytes(),
+			is_private=0,
+		)
+		self.assertTrue(pub_file.file_url.startswith("/files/"))
+		with self.assertRaises(frappe.ValidationError):
+			frappe.get_doc(
+				{
+					"doctype": "Prescription Scan",
+					"patient_name": "Public File Test",
+					"prescription_image": pub_file.file_url,
+					"consent_given": 1,
+				}
+			).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			create_prescription_scan(
+				patient_name="Public Portal Test",
+				prescription_image=pub_file.file_url,
+				consent_given=1,
+			)
+		with self.assertRaises(frappe.ValidationError):
+			_load_image_bytes(pub_file.file_url)
+
+		# 2. File dropped directly into private/files with NO File DocType record is blocked
+		private_dir = frappe.get_site_path("private", "files")
+		os.makedirs(private_dir, exist_ok=True)
+		orphan_name = f"rx_orphan_{frappe.generate_hash(length=6)}.png"
+		orphan_path = os.path.join(private_dir, orphan_name)
+		try:
+			with open(orphan_path, "wb") as handle:
+				handle.write(make_png_bytes())
+			with self.assertRaises(frappe.ValidationError):
+				validate_and_read_private_prescription_file(f"/private/files/{orphan_name}")
+		finally:
+			if os.path.exists(orphan_path):
+				os.unlink(orphan_path)
+
+	def test_blocks_spoofed_mime_and_unsupported_extensions(self):
+		# Fake HTML renamed to .png
+		fake_png = create_test_file(
+			filename=f"rx_fake_{frappe.generate_hash(length=6)}.png",
+			content=b"<html><body><script>alert(1)</script></body></html>",
+			is_private=1,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			validate_and_read_private_prescription_file(fake_png.file_url)
+
+		# Real PDF bytes disguised with .png extension (extension/MIME mismatch)
+		pdf_as_png = create_test_file(
+			filename=f"rx_disguised_{frappe.generate_hash(length=6)}.png",
+			content=make_pdf_bytes(note=f"disguised-{frappe.generate_hash(length=6)}"),
+			is_private=1,
+		)
+		self.assertTrue(pdf_as_png.file_url.endswith(".png"))
+		with self.assertRaises(frappe.ValidationError):
+			validate_and_read_private_prescription_file(pdf_as_png.file_url)
+
+		# Real JPEG bytes disguised with .png extension (extension/MIME mismatch)
+		jpg_as_png = create_test_file(
+			filename=f"rx_jpg_as_png_{frappe.generate_hash(length=6)}.png",
+			content=make_jpeg_bytes(width=11, height=13),
+			is_private=1,
+		)
+		self.assertTrue(jpg_as_png.file_url.endswith(".png"))
+		with self.assertRaises(frappe.ValidationError):
+			validate_and_read_private_prescription_file(jpg_as_png.file_url)
+
+		# Tampered .pdf on disk whose bytes are actually PNG -> blocked by real MIME check
+		tampered_pdf = create_test_file(
+			filename=f"rx_tampered_{frappe.generate_hash(length=6)}.pdf",
+			content=make_pdf_bytes(note=f"tampered-{frappe.generate_hash(length=6)}"),
+			is_private=1,
+		)
+		pdf_disk_path = safe_private_file_path(tampered_pdf.file_url)[0]
+		with open(pdf_disk_path, "wb") as handle:
+			handle.write(make_png_bytes(width=11, height=13))
+		with self.assertRaises(frappe.ValidationError):
+			validate_and_read_private_prescription_file(tampered_pdf.file_url)
+
+		# Unsupported .txt extension
+		txt_file = create_test_file(
+			filename=f"rx_notes_{frappe.generate_hash(length=6)}.txt",
+			content=b"Paracetamol 500mg x 10",
+			is_private=1,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			validate_and_read_private_prescription_file(txt_file.file_url)
+
+		self.assertIsNone(detect_real_mime(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"))
+
+	def test_blocks_oversize_file_before_reading_and_via_bounded_read(self):
+		fdoc = create_test_file(
+			filename=f"rx_big_{frappe.generate_hash(length=6)}.png",
+			content=make_png_bytes(width=64, height=64),
+			is_private=1,
+		)
+		# Tiny limit (~10 bytes): os.path.getsize must reject BEFORE open() is ever called
+		with patch("builtins.open", side_effect=AssertionError("Must check size before opening file")):
+			with self.assertRaises(frappe.ValidationError):
+				validate_and_read_private_prescription_file(
+					fdoc.file_url,
+					settings={"max_image_mb": 0.00001},
+				)
+
+		# TOCTOU defense: if os.path.getsize under-reports, bounded read(max_bytes + 1) still blocks
+		with patch("pharma_supply_chain.intake.os.path.getsize", return_value=5):
+			with self.assertRaises(frappe.ValidationError):
+				validate_and_read_private_prescription_file(
+					fdoc.file_url,
+					settings={"max_image_mb": 0.00001},
+				)
+
+	def test_blocks_no_consent_and_no_file_scan_server_side(self):
+		fdoc = create_test_file(filename=f"rx_noconsent_{frappe.generate_hash(length=6)}.png")
+
+		# Missing consent on Desk/ORM insert
+		with self.assertRaises(frappe.ValidationError):
+			frappe.get_doc(
+				{
+					"doctype": "Prescription Scan",
+					"patient_name": "No Consent Patient",
+					"prescription_image": fdoc.file_url,
+					"consent_given": 0,
+				}
+			).insert(ignore_permissions=True)
+
+		# Missing consent via Portal API
+		with self.assertRaises(frappe.ValidationError):
+			create_prescription_scan(
+				patient_name="No Consent Portal",
+				prescription_image=fdoc.file_url,
+				consent_given=0,
+			)
+
+		# Missing file on Portal API
+		with self.assertRaises(frappe.ValidationError):
+			create_prescription_scan(
+				patient_name="No File Portal",
+				prescription_image="",
+				consent_given=1,
+			)
+
+		# Even if DB is tampered to strip consent or file later, scan_prescription & _run_scan reject
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "Tampered Scan Patient",
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.db.set_value("Prescription Scan", scan.name, "consent_given", 0)
+		with self.assertRaises(frappe.ValidationError):
+			scan_prescription(scan.name)
+		with self.assertRaises(frappe.ValidationError):
+			_run_scan(scan.name)
+
+		frappe.db.set_value("Prescription Scan", scan.name, {"consent_given": 1, "prescription_image": ""})
+		with self.assertRaises(frappe.ValidationError):
+			scan_prescription(scan.name)
+		with self.assertRaises(frappe.ValidationError):
+			_run_scan(scan.name)
+
+	def test_blocks_unauthorized_cross_user_and_cross_doc_private_file_reuse(self):
+		# User A uploads a private file and creates Scan A
+		frappe.set_user("intake_sales_a@example.com")
+		file_a = create_test_file(
+			filename=f"rx_owner_a_{frappe.generate_hash(length=6)}.png",
+			owner="intake_sales_a@example.com",
+		)
+		scan_a = create_prescription_scan(
+			patient_name="Owner A Patient",
+			prescription_image=file_a.file_url,
+			consent_given=1,
+		)
+		unattached_a = create_test_file(
+			filename=f"rx_unattached_a_{frappe.generate_hash(length=6)}.png",
+			owner="intake_sales_a@example.com",
+		)
+
+		# User B cannot hijack User A's attached file onto a new Scan B
+		frappe.set_user("intake_sales_b@example.com")
+		with self.assertRaises(frappe.PermissionError):
+			create_prescription_scan(
+				patient_name="Hijack Attached",
+				prescription_image=file_a.file_url,
+				consent_given=1,
+			)
+
+		# User B cannot hijack User A's unattached private file either
+		with self.assertRaises(frappe.PermissionError):
+			create_prescription_scan(
+				patient_name="Hijack Unattached",
+				prescription_image=unattached_a.file_url,
+				consent_given=1,
+			)
+
+		# Legitimate handoff: Pharmacist (different user) CAN scan Scan A using Scan A's bound file
+		frappe.set_user("intake_pharm@example.com")
+		res = scan_prescription(scan_a["name"])
+		self.assertEqual(res["scan_status"], "Scanned")
