@@ -51,9 +51,7 @@ def validate_result(result: dict, page: int) -> dict:
 		raise ValueError("Invalid OCR text")
 
 	patient_name = result.get("patient_name")
-	if patient_name is not None and (
-		not isinstance(patient_name, str) or len(patient_name) > 200
-	):
+	if patient_name is not None and (not isinstance(patient_name, str) or len(patient_name) > 200):
 		raise ValueError("Invalid OCR patient name")
 	patient_name = patient_name.strip() or None if patient_name is not None else None
 	patient_confidence = result.get("patient_name_confidence")
@@ -139,9 +137,7 @@ def extract_document(data: bytes, mime: str, adapter) -> dict:
 		raise ValueError("Document row limit exceeded")
 	patient_pages = [page for page in pages if page.get("patient_name")]
 	patient_page = (
-		max(patient_pages, key=lambda page: page.get("patient_name_confidence") or 0)
-		if patient_pages
-		else {}
+		max(patient_pages, key=lambda page: page.get("patient_name_confidence") or 0) if patient_pages else {}
 	)
 	return {
 		"pages": pages,

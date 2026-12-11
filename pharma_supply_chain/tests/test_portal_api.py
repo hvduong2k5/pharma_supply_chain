@@ -648,6 +648,12 @@ class TestPortalAPI(IntegrationTestCase):
 			cust["name"],
 		)
 
+	def test_create_prescription_scan_requires_patient_name(self):
+		frappe.set_user("Administrator")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			create_prescription_scan(patient_name="  ", prescription_image="", consent_given=1)
+		self.assertIn("Họ tên bệnh nhân", str(ctx.exception))
+
 	def test_release_non_batch_and_serial_items_from_quarantine(self):
 		mask_code = "TPA-MASK-MED"
 		serial_code = "TPA-OMRON-BP"
