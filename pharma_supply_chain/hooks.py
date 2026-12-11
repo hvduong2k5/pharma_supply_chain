@@ -29,6 +29,7 @@ doctype_js = {
 	"Pharma Mapping Review": "public/js/clinical_governance.js",
 	"Pharma Interaction Evidence": "public/js/clinical_governance.js",
 	"Pharma Interaction Rule": "public/js/clinical_governance.js",
+	"Pharma Knowledge Document": "public/js/pharma_knowledge_document.js",
 }
 
 scheduler_events = {
@@ -36,7 +37,12 @@ scheduler_events = {
 	"cron": {"*/10 * * * *": ["pharma_supply_chain.scan_review.expire_stale_jobs"]},
 }
 doc_events = {
-	"Item": {"validate": "pharma_supply_chain.clinical_data.validate_item_ingredients"},
+	"Item": {
+		"validate": "pharma_supply_chain.clinical_data.validate_item_ingredients",
+		"after_insert": "pharma_supply_chain.knowledge_base.enqueue_item_sync_from_doc",
+		"on_update": "pharma_supply_chain.knowledge_base.enqueue_item_sync_from_doc",
+		"on_trash": "pharma_supply_chain.knowledge_base.enqueue_item_sync_from_doc",
+	},
 	"Sales Invoice": {
 		"validate": [
 			"pharma_supply_chain.quality.invoice",

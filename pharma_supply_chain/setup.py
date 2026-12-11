@@ -66,6 +66,26 @@ EXPECTED_SCAN_ITEM_FIELDS = (
 	"match_score",
 	"match_reason",
 )
+EXPECTED_KNOWLEDGE_DOCUMENT_FIELDS = (
+	"title",
+	"source_type",
+	"item_code",
+	"source_checksum",
+	"sync_status",
+	"access_level",
+	"status",
+	"version",
+)
+EXPECTED_KNOWLEDGE_CHUNK_FIELDS = (
+	"document",
+	"item_code",
+	"chunk_index",
+	"content",
+	"content_hash",
+	"status",
+	"embedding_model",
+	"embedding_json",
+)
 EXPECTED_PRESCRIPTION_GATE_FIELDS = (
 	"consent_given",
 	"source_scan",
@@ -254,6 +274,15 @@ def run_pre_deploy_check():
 	for fieldname in EXPECTED_PRESCRIPTION_GATE_FIELDS:
 		if not rx_meta or not rx_meta.has_field(fieldname):
 			missing.append(f"Prescription.{fieldname}")
+
+	for kb_dt, kb_fields in (
+		("Pharma Knowledge Document", EXPECTED_KNOWLEDGE_DOCUMENT_FIELDS),
+		("Pharma Knowledge Chunk", EXPECTED_KNOWLEDGE_CHUNK_FIELDS),
+	):
+		kb_meta = frappe.get_meta(kb_dt) if frappe.db.exists("DocType", kb_dt) else None
+		for fieldname in kb_fields:
+			if not kb_meta or not kb_meta.has_field(fieldname):
+				missing.append(f"{kb_dt}.{fieldname}")
 
 	for inv_dt in ("Sales Invoice", "POS Invoice"):
 		if frappe.db.exists("DocType", inv_dt):

@@ -31,11 +31,13 @@ THRESHOLDS = {
 	"matching_recall_min": 0.90,
 	"etc_recall_min": 1.0,
 	"inventory_exact_min": 1.0,
+	"rag_top1_min": 1.0,
 }
 
 UNSUPPORTED_CATEGORIES = {
-	"interaction": "Deterministic interaction engine chưa triển khai (task #49/#63).",
-	"rag": "Knowledge Base/RAG chưa triển khai (task #50/#66-#68).",
+	# Interaction findings are measured by the R5 suites
+	# (test_interaction_engine/test_finding_workflow), not this harness.
+	"interaction": "Interaction được đo bằng R5 suites (test_interaction_engine/test_finding_workflow).",
 }
 
 
@@ -93,7 +95,7 @@ def _norm_name(value):
 	return " ".join((value or "").split()).lower()
 
 
-def evaluate_cases(dataset, matcher=None, fefo_fn=None, thresholds=None):
+def evaluate_cases(dataset, matcher=None, fefo_fn=None, rag_fn=None, thresholds=None):
 	"""Score golden cases. ``matcher(term) -> row|None`` and
 	``fefo_fn(case) -> (available_qty, batch_no|None)`` are injected so
 	unit tests can run DB-free fakes while ``run_evaluation`` binds the
@@ -110,6 +112,7 @@ def evaluate_cases(dataset, matcher=None, fefo_fn=None, thresholds=None):
 	matching_predicted = matching_correct = matching_expected = 0
 	etc_tp = etc_fp = etc_fn = 0
 	inventory_total = inventory_correct = 0
+	rag_total = rag_correct = 0
 
 	for case in dataset.get("cases") or []:
 		case_id = case.get("id") or "?"
@@ -180,6 +183,27 @@ def evaluate_cases(dataset, matcher=None, fefo_fn=None, thresholds=None):
 					failures.append(f"{case_id}: false ETC flag for {item.get('term')}")
 			continue
 
+		if category == "rag":
+			if rag_fn is None:
+				unsupported.append(
+					{
+						"id": case_id,
+						"category": category,
+						"reason": "Chưa truyền rag_fn; RAG thật đo bằng run_evaluation (Knowledge Base) khi đã sync.",
+					}
+				)
+				continue
+			rag_total += 1
+			predicted_code = rag_fn(case)
+			if predicted_code == case.get("expected_source_item_code"):
+				rag_correct += 1
+			else:
+				failures.append(
+					f"{case_id}: RAG top-1 {predicted_code or 'None'} != expected "
+					f"{case.get('expected_source_item_code') or 'None'}"
+				)
+			continue
+
 		if category == "inventory":
 			if fefo_fn is None:
 				unsupported.append(
@@ -221,6 +245,7 @@ def evaluate_cases(dataset, matcher=None, fefo_fn=None, thresholds=None):
 		"etc_recall": (etc_tp / (etc_tp + etc_fn)) if (etc_tp + etc_fn) else None,
 		"etc_false_positives": etc_fp,
 		"inventory_exact_rate": (inventory_correct / inventory_total) if inventory_total else None,
+		"rag_top1_accuracy": (rag_correct / rag_total) if rag_total else None,
 	}
 
 	passed = True
@@ -246,6 +271,8 @@ def evaluate_cases(dataset, matcher=None, fefo_fn=None, thresholds=None):
 		metrics["inventory_exact_rate"] < limits["inventory_exact_min"]
 	):
 		passed = False
+	if metrics["rag_top1_accuracy"] is not None and metrics["rag_top1_accuracy"] < limits["rag_top1_min"]:
+		passed = False
 
 	return {
 		"dataset_version": dataset.get("dataset_version"),
@@ -258,6 +285,7 @@ def evaluate_cases(dataset, matcher=None, fefo_fn=None, thresholds=None):
 			"matching_expected": matching_expected,
 			"matching_predicted": matching_predicted,
 			"inventory_total": inventory_total,
+			"rag_total": rag_total,
 		},
 		"unsupported": unsupported,
 		"failures": failures,
@@ -290,13 +318,41 @@ def ensure_synthetic_items(dataset):
 	return sorted(specs)
 
 
+def _prepare_rag_fn(item_codes):
+	"""Sync+embed+approve Knowledge docs for synthetic items; return rag_fn (#68)."""
+	try:
+		from pharma_supply_chain.kb_vector import search_knowledge
+		from pharma_supply_chain.knowledge_base import process_document, sync_item_document
+	except Exception:
+		return None
+	for code in item_codes:
+		docname = sync_item_document(code)
+		if not docname:
+			continue
+		process_document(docname)
+		doc = frappe.get_doc("Pharma Knowledge Document", docname)
+		if (doc.status or "") == "Embedded":
+			doc.status = "Under Review"
+			doc.save(ignore_permissions=True)
+			doc.status = "Approved"
+			doc.review_notes = "Golden evaluation synthetic fixture."
+			doc.save(ignore_permissions=True)
+
+	def rag_fn(case):
+		results = search_knowledge(case.get("question") or "", limit=1)
+		return results[0].get("item_code") if results else None
+
+	return rag_fn
+
+
 def run_evaluation():
 	"""Live evaluation against this site's DB (no external calls)."""
 	from pharma_supply_chain.api.prescription_ai import _match_unique
 
 	dataset = load_dataset()
-	ensure_synthetic_items(dataset)
-	report = evaluate_cases(dataset, matcher=_match_unique, fefo_fn=None)
+	synthetic_codes = ensure_synthetic_items(dataset)
+	rag_fn = _prepare_rag_fn(synthetic_codes)
+	report = evaluate_cases(dataset, matcher=_match_unique, fefo_fn=None, rag_fn=rag_fn)
 	frappe.logger("pharma_ai").info(
 		f"Golden evaluation v{dataset.get('dataset_version')}: passed={report['passed']} "
 		f"metrics={report['metrics']} unsupported={report['counts']['unsupported']}"
