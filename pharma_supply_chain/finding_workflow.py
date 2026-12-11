@@ -14,8 +14,8 @@ import json
 import os
 import time
 
-import requests
 import frappe
+import requests
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
@@ -58,7 +58,9 @@ class PharmaInteractionFinding(Document):
 			return
 		for field in CONTENT_FIELDS:
 			if _norm(self.get(field)) != _norm(before.get(field)):
-				frappe.throw(_("Nội dung finding đã tạo là bất biến; chỉ được chuyển trạng thái kèm ghi chú."))
+				frappe.throw(
+					_("Nội dung finding đã tạo là bất biến; chỉ được chuyển trạng thái kèm ghi chú.")
+				)
 		old_status = before.status or "Open"
 		new_status = self.status or "Open"
 		if new_status == old_status:
@@ -174,10 +176,12 @@ def get_scan_findings(scan: str):
 	)
 	for row in rows:
 		row["ingredient_a_name"] = (
-			frappe.db.get_value("Pharma Active Ingredient", row.ingredient_a, "ingredient_name") or row.ingredient_a
+			frappe.db.get_value("Pharma Active Ingredient", row.ingredient_a, "ingredient_name")
+			or row.ingredient_a
 		)
 		row["ingredient_b_name"] = (
-			frappe.db.get_value("Pharma Active Ingredient", row.ingredient_b, "ingredient_name") or row.ingredient_b
+			frappe.db.get_value("Pharma Active Ingredient", row.ingredient_b, "ingredient_name")
+			or row.ingredient_b
 		)
 	return rows
 

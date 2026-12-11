@@ -155,9 +155,7 @@ class TestFindingWorkflow(TestClinicalIngredients):
 
 	def test_summary_unavailable_without_api_key(self):
 		scan, _name, _e, _r, _findings = self.setup_pair()
-		with patch.dict(frappe.conf, {"gemini_api_key": ""}), patch.dict(
-			os.environ, {"GEMINI_API_KEY": ""}
-		):
+		with patch.dict(frappe.conf, {"gemini_api_key": ""}), patch.dict(os.environ, {"GEMINI_API_KEY": ""}):
 			result = generate_scan_summary(scan.name)
 		self.assertEqual(result["status"], "Unavailable")
 		reloaded = frappe.get_doc("Prescription Scan", scan.name)
@@ -172,8 +170,9 @@ class TestFindingWorkflow(TestClinicalIngredients):
 			captured["prompt"] = prompt
 			return {"summary": "Tóm tắt ZZQA cho dược sĩ.", "citations": [name]}
 
-		with patch.dict(frappe.conf, {"gemini_api_key": "fixture-key"}), patch(
-			"pharma_supply_chain.finding_workflow._call_gemini_text", side_effect=fake_call
+		with (
+			patch.dict(frappe.conf, {"gemini_api_key": "fixture-key"}),
+			patch("pharma_supply_chain.finding_workflow._call_gemini_text", side_effect=fake_call),
 		):
 			result = generate_scan_summary(scan.name)
 		self.assertEqual(result["status"], "Valid")
@@ -187,9 +186,12 @@ class TestFindingWorkflow(TestClinicalIngredients):
 
 	def test_summary_invalid_citation_is_rejected(self):
 		scan, _name, _e, _r, _findings = self.setup_pair()
-		with patch.dict(frappe.conf, {"gemini_api_key": "fixture-key"}), patch(
-			"pharma_supply_chain.finding_workflow._call_gemini_text",
-			return_value={"summary": "Tóm tắt bịa.", "citations": ["FIND-HALLUCINATED"]},
+		with (
+			patch.dict(frappe.conf, {"gemini_api_key": "fixture-key"}),
+			patch(
+				"pharma_supply_chain.finding_workflow._call_gemini_text",
+				return_value={"summary": "Tóm tắt bịa.", "citations": ["FIND-HALLUCINATED"]},
+			),
 		):
 			result = generate_scan_summary(scan.name)
 		self.assertTrue(result["status"].startswith("Rejected"))
