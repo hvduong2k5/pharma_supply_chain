@@ -131,6 +131,10 @@ class PrescriptionScan(Document):
 		if INTERNAL.get():
 			return
 		for field in (
+			"patient_name_confidence",
+			"patient_name_page",
+			"patient_name_bbox",
+			"patient_name_needs_review",
 			"interaction_check_status",
 			"ai_interaction_warning",
 			"ai_summary",
@@ -230,8 +234,33 @@ class PrescriptionScan(Document):
 		if self.get("ocr_attempt") or self.get("review_audit"):
 			frappe.throw(_("Giữ metadata/audit phiên OCR; hủy phiên thay vì xóa."))
 
+	def _audit_patient_name_change(self):
+		# Standard Desk/REST edits of patient_name are audited best-effort
+		# (the sanctioned update_patient_name API carries an explicit reason
+		# and already audits). Internal saves skip to avoid double entries.
+		if self.flags.get("_patient_name_audited"):
+			return
+		from pharma_supply_chain.scan_review import INTERNAL
+
+		if INTERNAL.get():
+			return
+		previous = self.get_doc_before_save()
+		if not previous or previous.get("patient_name") == self.patient_name:
+			return
+		from pharma_supply_chain.scan_review import audit, save_internal
+
+		self.flags._patient_name_audited = True
+		audit(
+			self,
+			"patient_name_correction",
+			{"patient_name": previous.get("patient_name") or ""},
+			{"patient_name": self.patient_name or "", "reason": "desk_edit"},
+		)
+		save_internal(self)
+
 	def on_update(self):
 		bind_private_file_to_doc(self.source_file, "Prescription Scan", self.name, "prescription_image")
+		self._audit_patient_name_change()
 		revoked = self.flags.pop("_verification_revoked_audit", None)
 		if revoked:
 			actor = frappe.session.user or "Administrator"

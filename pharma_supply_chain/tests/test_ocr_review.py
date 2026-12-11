@@ -114,6 +114,58 @@ class TestOCRBoundary(TestCase):
 			with self.assertRaises(ValueError):
 				preprocess(buf.getvalue(), "application/pdf")
 
+	def test_patient_name_bbox_and_confidence_validated(self):
+		def with_patient(**fields):
+			result = extraction()
+			result.update(fields)
+			return result
+
+		valid = validate_result(
+			with_patient(
+				patient_name="Nguyễn Văn An",
+				patient_name_confidence=0.9,
+				patient_name_bbox=[0.1, 0.1, 0.5, 0.2],
+			),
+			1,
+		)
+		self.assertEqual(valid["patient_name"], "Nguyễn Văn An")
+		self.assertEqual(valid["patient_name_bbox"], [0.1, 0.1, 0.5, 0.2])
+		for bad in (
+			with_patient(patient_name_bbox=[0, 0, 2, 1]),
+			with_patient(patient_name_confidence=2),
+			with_patient(patient_name=123),
+		):
+			with self.subTest(bad=bad), self.assertRaises(ValueError):
+				validate_result(bad, 1)
+
+	def test_patient_name_merge_picks_highest_confidence_page(self):
+		writer = PdfWriter()
+		for _ in range(2):
+			writer.add_blank_page(width=200, height=300)
+		buf = io.BytesIO()
+		writer.write(buf)
+
+		def adapter(page):
+			result = extraction()
+			if page["page"] == 1:
+				result.update(
+					patient_name="Nguyễn Văn A",
+					patient_name_confidence=0.5,
+					patient_name_bbox=[0, 0, 0.4, 0.1],
+				)
+			else:
+				result.update(
+					patient_name="Nguyễn Văn An",
+					patient_name_confidence=0.9,
+					patient_name_bbox=[0.1, 0.1, 0.5, 0.2],
+				)
+			return result
+
+		result = extract_document(buf.getvalue(), "application/pdf", adapter)
+		self.assertEqual(result["patient_name"], "Nguyễn Văn An")
+		self.assertEqual(result["patient_name_page"], 2)
+		self.assertEqual(result["patient_name_bbox"], [0.1, 0.1, 0.5, 0.2])
+
 
 class TestReviewContracts(TestCase):
 	def setUp(self):
@@ -355,3 +407,47 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.assertTrue(rx["prescription"])
 		self.doc.reload()
 		self.assertEqual(self.doc.workflow_state, "Prescribed")
+
+	def test_patient_name_low_confidence_blocks_until_pharmacist_confirms(self):
+		self.queue()
+		frappe.db.set_value("Prescription Scan", self.doc.name, "patient_name", "")
+		self.doc.reload()
+		with (
+			patch.object(frappe.db, "commit"),
+			patch(
+				"pharma_supply_chain.api.prescription_ai._get_gemini_settings",
+				return_value={"model": "fixture"},
+			),
+			patch(
+				"pharma_supply_chain.api.prescription_ai._call_gemini_vision",
+				return_value={
+					**extraction(),
+					"patient_name": "Nguyễn Thị B",
+					"patient_name_confidence": 0.5,
+					"patient_name_bbox": [0.1, 0.1, 0.4, 0.2],
+				},
+			),
+			patch.dict(frappe.conf, {"gemini_api_key": "fixture-not-a-secret"}),
+		):
+			review.run_ocr(self.doc.name, self.doc.ocr_job_token, "Administrator")
+		self.doc.reload()
+		self.assertEqual(self.doc.patient_name, "Nguyễn Thị B")
+		self.assertEqual(self.doc.patient_name_needs_review, 1)
+		self.assertTrue(
+			any("tên bệnh nhân" in e.lower() for e in review.hard_errors(self.doc, matching=True))
+		)
+		result = review.update_patient_name(
+			self.doc.name,
+			str(self.doc.modified),
+			"Nguyễn Thị Bích",
+			"Đối chiếu đơn gốc",
+		)
+		self.assertEqual(result.patient_name, "Nguyễn Thị Bích")
+		self.assertFalse(result.patient_name_needs_review)
+		raw = json.loads(result.ocr_result_json)
+		self.assertEqual(raw["patient_name"], "Nguyễn Thị B")
+		corrections = [
+			entry for entry in json.loads(result.review_audit) if entry["action"] == "patient_name_correction"
+		]
+		self.assertEqual(corrections[-1]["before"]["patient_name"], "Nguyễn Thị B")
+		self.assertEqual(corrections[-1]["after"]["patient_name"], "Nguyễn Thị Bích")

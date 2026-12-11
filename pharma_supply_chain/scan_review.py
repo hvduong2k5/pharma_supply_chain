@@ -54,6 +54,10 @@ PROTECTED = (
 	"ocr_model_version",
 	"ocr_prompt_version",
 	"ocr_data_version",
+	"patient_name_confidence",
+	"patient_name_page",
+	"patient_name_bbox",
+	"patient_name_needs_review",
 	# Interaction assessment/summary are system-written (#63/#65): external
 	# scan edits must never forge an assessment or a cited summary.
 	"interaction_check_status",
@@ -89,10 +93,29 @@ def row_signature(doc):
 	return [{key: row.get(key) for key in REVIEW_FIELDS} for row in doc.get("items") or []]
 
 
+def apply_ocr_patient_name(doc, result):
+	"""Fill patient name from OCR when empty; record confidence/page/bbox (#109)."""
+	patient_name = (result or {}).get("patient_name")
+	if not patient_name:
+		return
+	confidence = result.get("patient_name_confidence")
+	doc.patient_name_confidence = confidence
+	doc.patient_name_page = result.get("patient_name_page")
+	bbox = result.get("patient_name_bbox")
+	doc.patient_name_bbox = dumps(bbox) if bbox is not None else None
+	doc.patient_name_needs_review = 1 if confidence is None or flt(confidence) < 0.7 else 0
+	if not (doc.get("patient_name") or "").strip():
+		doc.patient_name = patient_name
+
+
 def hard_errors(doc, *, matching=False) -> list[str]:
 	errors = []
 	if matching and not (doc.get("patient_name") or "").strip():
 		errors.append("Chưa đọc được tên bệnh nhân; Dược sĩ nhập tên sau OCR trước khi tiếp tục.")
+	if cint(doc.get("patient_name_needs_review")):
+		errors.append(
+			"Tên bệnh nhân OCR độ tin cậy thấp/chưa xác nhận; sửa hoặc xác nhận tên trước khi tiếp tục."
+		)
 	if not doc.get("items"):
 		errors.append("Không có dòng thuốc; cần nhập tay và đối chiếu đơn gốc.")
 	for index, row in enumerate(doc.get("items") or [], 1):
@@ -316,8 +339,7 @@ def run_ocr(name: str, job_token: str, actor: str):
 		doc.ocr_prompt_version = PROMPT_VERSION
 		doc.ocr_data_version = DATA_VERSION
 		doc.raw_ocr_text = result["raw_text"]
-		if result.get("patient_name") and (result.get("patient_name_confidence") or 0) >= 0.7:
-			doc.patient_name = result["patient_name"]
+		apply_ocr_patient_name(doc, result)
 		doc.ocr_result_json = dumps(result)
 		doc.set("items", [])
 		for row in result["items"]:
@@ -403,6 +425,28 @@ def review_line(name: str, expected_modified: str, row_name: str, values: str | 
 		frappe.throw(_("Ghi lý do sửa/xác nhận/không đọc được."))
 	row.reviewed = 0 if cint(row.get("unreadable")) else 1
 	row.matched_item = None
+	save_internal(doc)
+	return doc.as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def update_patient_name(name: str, expected_modified: str, patient_name: str, reason: str):
+	frappe.only_for(["Pharma Pharmacist", "System Manager"])
+	doc = locked_doc(name, expected_modified)
+	value = (patient_name or "").strip()
+	if not value or len(value) > 140:
+		frappe.throw(_("Tên bệnh nhân không hợp lệ."))
+	if not (reason or "").strip():
+		frappe.throw(_("Cần lý do sửa/xác nhận tên bệnh nhân."))
+	before_name = doc.get("patient_name") or ""
+	doc.patient_name = value
+	doc.patient_name_needs_review = 0
+	audit(
+		doc,
+		"patient_name_correction",
+		{"patient_name": before_name},
+		{"patient_name": value, "reason": reason.strip()},
+	)
 	save_internal(doc)
 	return doc.as_dict()
 

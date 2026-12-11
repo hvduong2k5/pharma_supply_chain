@@ -1501,8 +1501,8 @@ def create_prescription_scan(
 ):
 	_require_authenticated()
 	frappe.has_permission("Prescription Scan", "create", throw=True)
-	if not (patient_name or "").strip():
-		frappe.throw(_("Vui lòng nhập Họ tên bệnh nhân."))
+	# #109: patient name is extracted by OCR after the scan starts; creating
+	# the session without a typed name is allowed (confirmation is gated later).
 	doc = frappe.get_doc(
 		{
 			"doctype": "Prescription Scan",
