@@ -1,0 +1,19 @@
+{
+ "doctype": "DocType", "name": "Pharma Active Ingredient", "module": "Pharma Supply Chain", "autoname": "Prompt", "track_changes": 1,
+ "field_order": ["ingredient_name", "normalized_name", "normalized_key", "synonyms", "status", "review_notes", "reviewed_by", "reviewed_on"],
+ "fields": [
+  {"fieldname": "ingredient_name", "label": "Canonical Ingredient Name", "fieldtype": "Data", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "normalized_name", "label": "Normalized Name", "fieldtype": "Data", "read_only": 1},
+  {"fieldname": "normalized_key", "label": "Normalized Key", "fieldtype": "Data", "read_only": 1, "unique": 1},
+  {"fieldname": "synonyms", "label": "Synonyms (one per line)", "fieldtype": "Small Text"},
+  {"fieldname": "status", "label": "Status", "fieldtype": "Select", "options": "Draft\nUnder Review\nApproved\nRejected\nRetired", "default": "Draft", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "review_notes", "label": "Review Notes", "fieldtype": "Small Text"},
+  {"fieldname": "reviewed_by", "label": "Reviewed By", "fieldtype": "Link", "options": "User", "read_only": 1},
+  {"fieldname": "reviewed_on", "label": "Reviewed On", "fieldtype": "Datetime", "read_only": 1}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "create": 1, "write": 1, "report": 1, "export": 1},
+  {"role": "Pharma Pharmacist", "read": 1, "create": 1, "write": 1, "report": 1, "export": 1},
+  {"role": "Stock User", "read": 1, "select": 1}
+ ]
+}

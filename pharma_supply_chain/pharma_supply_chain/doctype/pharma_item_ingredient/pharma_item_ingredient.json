@@ -1,0 +1,14 @@
+{
+ "doctype": "DocType", "name": "Pharma Item Ingredient", "module": "Pharma Supply Chain", "istable": 1,
+ "field_order": ["ingredient", "strength", "dosage_form", "route", "mapping_review", "review_status", "reviewed_by", "reviewed_on"],
+ "fields": [
+  {"fieldname": "mapping_review", "label": "Source Mapping Review", "fieldtype": "Link", "options": "Pharma Mapping Review", "read_only": 1},
+  {"fieldname": "ingredient", "label": "Active Ingredient", "fieldtype": "Link", "options": "Pharma Active Ingredient", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "strength", "label": "Strength (including unit)", "fieldtype": "Data", "in_list_view": 1},
+  {"fieldname": "dosage_form", "label": "Dosage Form", "fieldtype": "Data", "in_list_view": 1},
+  {"fieldname": "route", "label": "Administration Route", "fieldtype": "Data"},
+  {"fieldname": "review_status", "label": "Mapping Review Status", "fieldtype": "Select", "options": "Pending\nApproved\nRejected", "default": "Pending", "reqd": 1, "in_list_view": 1},
+  {"fieldname": "reviewed_by", "label": "Reviewed By", "fieldtype": "Link", "options": "User", "read_only": 1},
+  {"fieldname": "reviewed_on", "label": "Reviewed On", "fieldtype": "Datetime", "read_only": 1}
+ ], "permissions": []
+}
