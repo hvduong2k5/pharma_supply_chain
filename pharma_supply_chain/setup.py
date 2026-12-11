@@ -44,6 +44,7 @@ EXPECTED_SCAN_INTAKE_FIELDS = (
 EXPECTED_SCAN_ITEM_FIELDS = (
 	"resolution_status",
 	"resolution_reason",
+	"candidate_items",
 )
 EXPECTED_PRESCRIPTION_GATE_FIELDS = (
 	"consent_given",

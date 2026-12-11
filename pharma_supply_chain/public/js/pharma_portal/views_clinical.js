@@ -1124,6 +1124,24 @@
 																const isUnresolved =
 																	!row.matched_item &&
 																	!isSkipped;
+																let candidateList = [];
+																if (
+																	!row.matched_item &&
+																	row.candidate_items
+																) {
+																	try {
+																		const parsed = JSON.parse(
+																			row.candidate_items
+																		);
+																		if (
+																			Array.isArray(parsed)
+																		) {
+																			candidateList = parsed;
+																		}
+																	} catch (_e) {
+																		candidateList = [];
+																	}
+																}
 																return `
 												<tr class="scan-item-row"${
 													isUnresolved
@@ -1145,6 +1163,35 @@
 														}>${itemSelectHtml(
 																	row.matched_item
 																)}</select>
+														${
+															!row.matched_item &&
+															candidateList.length &&
+															!activeDoc.prescription
+																? `<div style="margin-top:6px;">
+																	<div class="pp-help" style="margin-bottom:4px;">Ứng viên gợi ý (chưa tự gán — bấm để chọn):</div>
+																	<div style="display:flex;flex-wrap:wrap;gap:4px;">
+																		${candidateList
+																			.map(
+																				(c) =>
+																					`<button type="button" class="pp-btn pp-btn-sm scan-pick-cand" data-code="${PP.escape(
+																						c.item_code
+																					)}">${PP.escape(
+																						c.item_code
+																					)} — ${PP.escape(
+																						c.item_name
+																					)}${
+																						c.pharma_strength
+																							? ` (${PP.escape(
+																									c.pharma_strength
+																							  )})`
+																							: ""
+																					}</button>`
+																			)
+																			.join("")}
+																	</div>
+																</div>`
+																: ""
+														}
 														${
 															!row.matched_item
 																? `<div style="margin-top:6px;">
@@ -1421,6 +1468,26 @@
 			if (!activeDoc) return;
 
 			const msgBox = document.getElementById("scan-detail-msg");
+
+			container.querySelectorAll(".scan-pick-cand").forEach((btn) => {
+				btn.onclick = () => {
+					const tr = btn.closest("tr.scan-item-row");
+					if (!tr) return;
+					const code = btn.getAttribute("data-code") || "";
+					const sel = tr.querySelector(".scan-in-match");
+					if (sel && code) {
+						if (!Array.from(sel.options).some((o) => o.value === code)) {
+							const opt = document.createElement("option");
+							opt.value = code;
+							opt.textContent = btn.textContent || code;
+							sel.appendChild(opt);
+						}
+						sel.value = code;
+					}
+					const skipEl = tr.querySelector(".scan-in-skip");
+					if (skipEl) skipEl.checked = false;
+				};
+			});
 
 			PP.bindCustomerPicker({
 				searchInputId: "scan-cust-search",

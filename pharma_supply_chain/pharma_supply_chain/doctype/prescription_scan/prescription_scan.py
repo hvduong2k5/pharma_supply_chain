@@ -53,6 +53,7 @@ class PrescriptionScan(Document):
 			matched = (row.get("matched_item") or "").strip()
 			if matched:
 				row.resolution_status = "Matched"
+				row.candidate_items = ""
 				if frappe.db.exists("Item", matched):
 					row.is_prescription_drug = cint(
 						frappe.db.get_value("Item", matched, "pharma_is_prescription_drug")

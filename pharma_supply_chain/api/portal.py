@@ -19,6 +19,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	_count_available_serials,
 	_find_available_serials,
 	_find_fefo_batch,
+	_find_match_candidates,
 	_parse_serial_list,
 	_validate_serial_qty,
 )
@@ -1388,15 +1389,21 @@ def update_prescription_scan(
 				if matched
 				else ("Skipped" if (r.get("resolution_status") or "").strip() == "Skipped" else "Unresolved")
 			)
+			extracted_name = r.get("extracted_drug_name") or matched or _("Unknown Drug")
+			cand_json = ""
+			if not matched:
+				cands = _find_match_candidates(extracted_name, limit=5)
+				cand_json = json.dumps(cands, ensure_ascii=False) if cands else ""
 			doc.append(
 				"items",
 				{
-					"extracted_drug_name": r.get("extracted_drug_name") or matched or _("Unknown Drug"),
+					"extracted_drug_name": extracted_name,
 					"dosage_instruction": r.get("dosage_instruction") or "",
 					"qty": qty,
 					"matched_item": matched,
 					"resolution_status": res_status,
 					"resolution_reason": (r.get("resolution_reason") or "").strip(),
+					"candidate_items": cand_json,
 					"uom": uom,
 					"available_qty": avail,
 					"suggested_batch": fefo_batch,

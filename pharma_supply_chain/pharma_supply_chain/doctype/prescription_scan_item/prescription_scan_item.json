@@ -10,6 +10,7 @@
   "matched_item",
   "resolution_status",
   "resolution_reason",
+  "candidate_items",
   "uom",
   "available_qty",
   "reserved_qty",
@@ -60,6 +61,13 @@
    "fieldtype": "Small Text",
    "label": "Skip / Resolution Reason",
    "description": "Bắt buộc ghi lý do khi đánh dấu Bỏ qua (Skipped) dòng thuốc không bán."
+  },
+  {
+   "fieldname": "candidate_items",
+   "fieldtype": "Long Text",
+   "label": "Match Candidates (JSON)",
+   "read_only": 1,
+   "description": "Danh sách mã thuốc ứng viên từ tìm kiếm gần đúng (chỉ gợi ý để Dược sĩ chọn tay, không tự động gán)."
   },
   {
    "fieldname": "uom",

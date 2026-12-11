@@ -39,9 +39,11 @@ from pharma_supply_chain.api.prescription_ai import (
 	_call_gemini_vision,
 	_check_scan_rate_limit,
 	_find_fefo_batch,
+	_find_match_candidates,
 	_format_warning_html,
 	_get_gemini_settings,
 	_get_reserved_qty,
+	_has_sufficient_strength_or_form,
 	_load_image_bytes,
 	_match_unique,
 	_maybe_compress_image,
@@ -52,6 +54,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	_validate_image_size,
 	create_prescription_from_scan,
 	create_sales_invoice_from_scan,
+	get_match_candidates,
 	scan_prescription,
 	unlink_scan_draft_invoice,
 )
@@ -181,7 +184,15 @@ def _force_pharmacy_settings(**overrides):
 
 
 def _row(
-	code, name="", ingredient="", stock_uom="Viên", is_etc=0, strength="", disabled=None, is_stock_item=None
+	code,
+	name="",
+	ingredient="",
+	stock_uom="Viên",
+	is_etc=0,
+	strength="",
+	dosage_form="",
+	disabled=None,
+	is_stock_item=None,
 ):
 	return SimpleNamespace(
 		item_code=code,
@@ -190,6 +201,7 @@ def _row(
 		stock_uom=stock_uom,
 		pharma_is_prescription_drug=is_etc,
 		pharma_strength=strength,
+		pharma_dosage_form=dosage_form,
 		disabled=disabled,
 		is_stock_item=is_stock_item,
 	)
@@ -278,18 +290,68 @@ class TestMatchUnique(TestCase):
 		):
 			self.assertIsNone(_match_unique("PARA-500"))
 
-	def test_strips_etc_suffix_before_search(self):
-		row = _row("AMOX-500", "Amoxicillin 500mg", "amoxicillin")
+	def test_strips_etc_suffix_before_exact_name_match(self):
+		row = _row("AMOX-500", "Amoxicillin 500mg", "amoxicillin", strength="500mg")
 
-		def fake_search(term, limit=5):
-			return [] if term.endswith("(ETC)") else [row]
+		def fake_get_all(doctype, **kwargs):
+			name_filter = kwargs.get("filters", {}).get("item_name", "")
+			return [row] if name_filter == "Amoxicillin 500mg" else []
 
 		with (
 			patch.object(pai.frappe.db, "get_value", return_value=None),
-			patch.object(pai.frappe, "get_all", return_value=[]),
-			patch.object(pai, "_search_items", side_effect=fake_search),
+			patch.object(pai.frappe, "get_all", side_effect=fake_get_all),
 		):
 			self.assertEqual(_match_unique("Amoxicillin 500mg (ETC)").item_code, "AMOX-500")
+
+	def test_blocks_weak_unique_like_hit_even_when_only_one_candidate(self):
+		"""AI-R1.5 (#73): a single LIKE hit must NEVER auto-assign a drug."""
+		only_candidate = _row(
+			"PARA-500", "Paracetamol 500mg Tablet", "Paracetamol", strength="500mg", dosage_form="Tablet"
+		)
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=None),
+			patch.object(pai.frappe, "get_all", return_value=[]),
+			patch.object(pai, "_search_items", return_value=[only_candidate]),
+		):
+			self.assertIsNone(_match_unique("Paracetamol"))
+			self.assertIsNone(_match_unique("Para"))
+			self.assertIsNone(_match_unique("Paracetamol 500mg"))
+			cands = _find_match_candidates("Paracetamol")
+			self.assertEqual([c["item_code"] for c in cands], ["PARA-500"])
+
+	def test_blocks_missing_strength_form_or_conflicting_strength_on_exact_name(self):
+		"""AI-R1.5 (#73): exact item_name without strength/form or with conflicting strength stays unmatched."""
+		no_strength_row = _row("PARA-GENERIC", "Paracetamol", "Paracetamol", strength="500mg")
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=None),
+			patch.object(pai.frappe, "get_all", return_value=[no_strength_row]),
+		):
+			self.assertIsNone(_match_unique("Paracetamol"))
+
+		form_only_row = _row("AMOX-CAP", "Amoxicillin Capsule", "Amoxicillin", strength="500mg")
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=None),
+			patch.object(pai.frappe, "get_all", return_value=[form_only_row]),
+		):
+			self.assertIsNone(_match_unique("Amoxicillin Capsule"))
+
+		wrong_strength_row = _row("PARA-650", "Paracetamol 500mg", "Paracetamol", strength="650mg")
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=None),
+			patch.object(pai.frappe, "get_all", return_value=[wrong_strength_row]),
+		):
+			self.assertIsNone(_match_unique("Paracetamol 500mg"))
+
+		weak_code_row = _row("Amoxicillin", "Amoxicillin", "Amoxicillin", strength="500mg")
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=weak_code_row),
+			patch.object(pai.frappe, "get_all", return_value=[weak_code_row]),
+		):
+			self.assertIsNone(_match_unique("Amoxicillin"))
+
+		self.assertFalse(_has_sufficient_strength_or_form("Paracetamol"))
+		self.assertTrue(_has_sufficient_strength_or_form("Paracetamol 500mg"))
+		self.assertTrue(_has_sufficient_strength_or_form("Nước muối 0,9% 500ml"))
 
 
 class TestSearchItems(TestCase):
@@ -2571,3 +2633,148 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		scan.save()
 		inv_res = create_sales_invoice_from_scan(scan.name)
 		self.assertTrue(inv_res["sales_invoice"])
+
+	def test_single_misleading_catalog_candidate_stays_unmatched_and_blocks_rx_and_invoice(self):
+		"""AI-R1.5 (#73): unique weak LIKE hit or missing strength/form remains unmatched and blocks dispense."""
+		mislead_code = "PAI-MISLEAD-CEFIX-500"
+		no_strength_code = "PAI-NOSTRENGTH-01"
+
+		_ensure_item_forced(
+			mislead_code,
+			item_name="ZZMisleadCefixime 500mg Tablet",
+			ingredient="ZZMisleadCefixime",
+			is_etc=1,
+			has_batch_no=0,
+			has_serial_no=0,
+		)
+		frappe.db.set_value(
+			"Item",
+			mislead_code,
+			{"pharma_strength": "500mg", "pharma_dosage_form": "Tablet"},
+			update_modified=False,
+		)
+		_ensure_item_forced(
+			no_strength_code,
+			item_name="ZZNoStrengthOnlyDrug",
+			ingredient="ZZNoStrengthOnlyDrug",
+			is_etc=0,
+			has_batch_no=0,
+			has_serial_no=0,
+		)
+		frappe.db.set_value(
+			"Item",
+			no_strength_code,
+			{"pharma_strength": "250mg", "pharma_dosage_form": "Capsule"},
+			update_modified=False,
+		)
+
+		se = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": COMPANY,
+				"items": [
+					{
+						"item_code": mislead_code,
+						"t_warehouse": S_WH,
+						"qty": 50,
+						"uom": "Viên",
+						"basic_rate": 5000,
+					}
+				],
+			}
+		)
+		se.insert(ignore_permissions=True)
+		se.submit()
+
+		# Verify direct matching behavior against real DB with a single misleading candidate
+		self.assertIsNone(_match_unique("ZZMisleadCefixime"))
+		self.assertIsNone(_match_unique("ZZMisleadCef"))
+		self.assertIsNone(_match_unique("ZZMisleadCefixime 200mg"))
+		self.assertIsNone(_match_unique("ZZNoStrengthOnlyDrug"))
+		# Exact name with explicit strength & form succeeds (even with trailing (ETC) tag)
+		exact_hit = _match_unique("ZZMisleadCefixime 500mg Tablet (ETC)")
+		self.assertIsNotNone(exact_hit)
+		self.assertEqual(exact_hit.item_code, mislead_code)
+
+		# Candidate API exposes the single LIKE hit for manual selection without auto-assigning
+		cands = get_match_candidates("ZZMisleadCefixime")
+		self.assertEqual([c["item_code"] for c in cands], [mislead_code])
+
+		# End-to-end scan: weak/missing-strength OCR rows stay Unresolved with candidates populated
+		fdoc = create_test_file()
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "Weak Match Guard Patient",
+				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		ocr_payload = {
+			"raw_text": "1. ZZMisleadCefixime x 5\n2. ZZNoStrengthOnlyDrug x 2",
+			"items": [
+				{"extracted_drug_name": "ZZMisleadCefixime", "dosage_instruction": "Sáng 1 viên", "qty": 5},
+				{"extracted_drug_name": "ZZNoStrengthOnlyDrug", "dosage_instruction": "Tối 1 viên", "qty": 2},
+			],
+		}
+		with (
+			patch.dict(pai.os.environ, {"GEMINI_API_KEY": "test-key"}),
+			patch.object(pai, "_call_gemini_vision", return_value=ocr_payload),
+		):
+			_run_scan(scan.name)
+
+		scan.reload()
+		self.assertEqual(len(scan.items), 2)
+		for row in scan.items:
+			self.assertFalse(row.matched_item)
+			self.assertEqual(row.resolution_status, "Unresolved")
+
+		row0_cands = json.loads(scan.items[0].candidate_items or "[]")
+		self.assertEqual([c["item_code"] for c in row0_cands], [mislead_code])
+		row1_cands = json.loads(scan.items[1].candidate_items or "[]")
+		self.assertEqual([c["item_code"] for c in row1_cands], [no_strength_code])
+
+		# Verify as Pharmacist -> BOTH Prescription and Invoice creation MUST remain blocked!
+		scan.verified_by_pharmacist = 1
+		scan.save()
+		with self.assertRaises(frappe.ValidationError):
+			create_prescription_from_scan(scan.name)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice_from_scan(scan.name)
+
+		# Pharmacist explicitly resolves row 0 by selecting candidate & skips row 1 with reason -> now succeeds!
+		update_prescription_scan(
+			name=scan.name,
+			items=[
+				{
+					"extracted_drug_name": "ZZMisleadCefixime",
+					"matched_item": mislead_code,
+					"qty": 5,
+					"dosage_instruction": "Sáng 1 viên",
+				},
+				{
+					"extracted_drug_name": "ZZNoStrengthOnlyDrug",
+					"matched_item": "",
+					"resolution_status": "Skipped",
+					"resolution_reason": "Bác sĩ đổi phác đồ, không cấp phát dòng này",
+					"qty": 2,
+				},
+			],
+		)
+		scan.reload()
+		self.assertEqual(scan.items[0].matched_item, mislead_code)
+		self.assertEqual(scan.items[0].resolution_status, "Matched")
+		self.assertFalse(scan.items[0].candidate_items)
+		self.assertEqual(scan.items[1].resolution_status, "Skipped")
+
+		rx_res = create_prescription_from_scan(scan.name)
+		self.assertTrue(rx_res["prescription"])
+		inv_res = create_sales_invoice_from_scan(scan.name)
+		self.assertTrue(inv_res["sales_invoice"])
+		inv = frappe.get_doc("Sales Invoice", inv_res["sales_invoice"])
+		inv.submit()
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoiced")

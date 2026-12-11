@@ -44,10 +44,27 @@ _ITEM_FIELDS = [
 	"has_serial_no",
 	"pharma_active_ingredient",
 	"pharma_strength",
+	"pharma_dosage_form",
 	"pharma_is_prescription_drug",
 	"disabled",
 	"is_stock_item",
 ]
+
+# AI-R1.5 (#73): Require explicit strength or dosage-form identity before auto-matching by name.
+_STRENGTH_RE = re.compile(
+	r"(?<!\w)\d+(?:[.,]\d+)?\s*(?:%|(?:mg|g|kg|mcg|µg|ug|ml|l|iu|ui|mmol|meq|đv|dv)"
+	r"(?:/\d*(?:[.,]\d+)?\s*(?:ml|l|g|mg|viên|gói|ống))?(?!\w))",
+	re.IGNORECASE,
+)
+_DOSAGE_FORM_RE = re.compile(
+	r"(?<!\w)(?:tablets?|tabs?|capsules?|caps?|syrup|suspension|injection|ampoules?|vials?|"
+	r"cream|ointment|gel|drops|spray|sachets?|powder|solution|suppository|inhaler|patch|infusion|"
+	r"lozenge|viên\s+nén|viên\s+nang|viên\s+sủi|viên\s+bao|viên\s+ngậm|viên\s+đặt|viên\s+nhai|"
+	r"siro|hỗn\s+dịch|dung\s+dịch|thuốc\s+tiêm|ống\s+tiêm|bột\s+pha|gói\s+bột|kem\s+bôi|"
+	r"thuốc\s+mỡ|gel\s+bôi|nhỏ\s+mắt|nhỏ\s+mũi|nhỏ\s+tai|xịt\s+mũi|xịt\s+họng|miếng\s+dán|"
+	r"dịch\s+truyền)(?!\w)",
+	re.IGNORECASE,
+)
 
 
 def _row_value(row, key, default=None):
@@ -78,6 +95,7 @@ def _normalize_item_row(row):
 			"has_serial_no": _row_value(row, "has_serial_no"),
 			"pharma_active_ingredient": _row_value(row, "pharma_active_ingredient"),
 			"pharma_strength": _row_value(row, "pharma_strength"),
+			"pharma_dosage_form": _row_value(row, "pharma_dosage_form"),
 			"pharma_is_prescription_drug": _row_value(row, "pharma_is_prescription_drug"),
 			"disabled": _row_value(row, "disabled"),
 			"is_stock_item": _row_value(row, "is_stock_item"),
@@ -150,22 +168,139 @@ def _search_items(term, limit=5):
 	return [found[code] for code in sorted(found)][:limit]
 
 
-def _match_unique(term, limit=5):
-	"""Return the single Item matching ``term``, else None (AI-02).
+def _extract_strength_tokens(text: str | None) -> set[str]:
+	"""Extract normalized strength tokens (e.g. '500 mg' -> '500mg', '0,9%' -> '0.9%')."""
+	if not text:
+		return set()
+	tokens = set()
+	for match in _STRENGTH_RE.finditer(str(text)):
+		normalized = re.sub(r"\s+", "", match.group(0)).replace(",", ".").lower()
+		if normalized:
+			tokens.add(normalized)
+	return tokens
 
-	Trust order: exact item code, then exact item name (deterministic even
-	when other items contain the term, e.g. "TPR Amoxicillin 500mg"), then
-	a unique LIKE search. Ambiguous or missing matches return None and are
-	logged — never guess (AI-01 fail closed).
+
+def _has_sufficient_strength_or_form(term: str, item_row=None) -> bool:
+	"""Return True only when ``term`` carries explicit strength/form identity compatible with ``item_row`` (#73)."""
+	term_text = (term or "").strip()
+	if not term_text:
+		return False
+
+	term_strengths = _extract_strength_tokens(term_text)
+	has_form = bool(_DOSAGE_FORM_RE.search(term_text))
+	if not term_strengths and not has_form:
+		return False
+
+	if item_row is not None:
+		item_strengths = _extract_strength_tokens(_row_value(item_row, "pharma_strength"))
+		if item_strengths:
+			if not term_strengths or not (term_strengths & item_strengths):
+				return False
+
+		name_strengths = _extract_strength_tokens(_row_value(item_row, "item_name"))
+		if name_strengths:
+			if not term_strengths or not (term_strengths & name_strengths):
+				return False
+
+	return True
+
+
+def _clean_ocr_drug_term(term: str | None) -> str:
+	raw = (term or "").strip()
+	if not raw:
+		return ""
+	# OCR names often carry annotations, e.g. "Amoxicillin 500mg (ETC)".
+	return re.sub(r"\s*\([^)]*\)\s*$", "", raw).strip() or raw
+
+
+def _find_match_candidates(term: str | None, limit: int = 5) -> list[dict]:
+	"""Return non-binding catalog candidates for pharmacist manual selection (#73).
+
+	Partial/LIKE hits are surfaced here as candidates only — they must never be
+	auto-assigned by :func:`_match_unique`.
+	"""
+	cleaned = _clean_ocr_drug_term(term)
+	if not cleaned:
+		return []
+
+	seen: dict[str, dict] = {}
+	raw_rows = []
+
+	for candidate_term in dict.fromkeys(((term or "").strip(), cleaned)):
+		if not candidate_term:
+			continue
+		exact_rows = frappe.get_all(
+			"Item",
+			filters={"item_name": candidate_term},
+			fields=_ITEM_FIELDS,
+			limit=limit,
+		)
+		raw_rows.extend(exact_rows or [])
+
+	raw_rows.extend(_search_items(cleaned, limit=limit))
+
+	for raw in raw_rows:
+		row = _normalize_item_row(raw)
+		if not row or not row.item_code or not _is_sellable_row(row):
+			continue
+		if row.item_code in seen:
+			continue
+		seen[row.item_code] = {
+			"item_code": row.item_code,
+			"item_name": row.item_name or row.item_code,
+			"pharma_active_ingredient": row.pharma_active_ingredient or "",
+			"pharma_strength": row.pharma_strength or "",
+			"pharma_dosage_form": row.pharma_dosage_form or "",
+			"is_prescription_drug": cint(row.pharma_is_prescription_drug),
+		}
+		if len(seen) >= limit:
+			break
+
+	return list(seen.values())
+
+
+@frappe.whitelist()
+def get_match_candidates(term: str, limit: int = 5) -> list[dict]:
+	"""Return non-binding catalog match candidates for an OCR drug string (#73)."""
+	if not frappe.session.user or frappe.session.user == "Guest":
+		frappe.throw(_("Vui lòng đăng nhập để sử dụng hệ thống."), frappe.AuthenticationError)
+	frappe.has_permission("Item", "read", throw=True)
+	bounded_limit = min(max(cint(limit) or 5, 1), 20)
+	return _find_match_candidates(term, limit=bounded_limit)
+
+
+def _match_unique(term, limit=5):
+	"""Return the single Item matching ``term`` ONLY on strong exact evidence, else None (AI-02, #73).
+
+	Trust order (fail closed):
+	1. Exact sellable ``item_code`` (refused if the term is merely an active-ingredient string
+	   with no strength/form identity).
+	2. Unique exact ``item_name`` (original or stripped of trailing parenthetical tags like
+	   ``(ETC)``) **only** when the input includes sufficient strength/form identity.
+
+	Partial/LIKE hits from :func:`_search_items` are NEVER auto-matched — even when only one
+	catalog row matches the substring — and instead remain unmatched candidates requiring
+	explicit pharmacist selection.
 	"""
 	term = (term or "").strip()
 	if not term:
 		return None
+
 	exact_code = _fetch_item_row(term)
 	if exact_code and _is_sellable_row(exact_code):
-		return exact_code
-	# OCR names often carry annotations, e.g. "Amoxicillin 500mg (ETC)".
-	cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", term).strip() or term
+		ingredient = (exact_code.pharma_active_ingredient or "").strip().lower()
+		if (
+			ingredient
+			and term.lower() == ingredient
+			and not _has_sufficient_strength_or_form(term, exact_code)
+		):
+			frappe.logger("pharma_ai").info(
+				f"Refused weak exact-code match equal to active ingredient without strength/form: {term}"
+			)
+		else:
+			return exact_code
+
+	cleaned = _clean_ocr_drug_term(term)
 	for candidate_term in dict.fromkeys((term, cleaned)):
 		rows = frappe.get_all(
 			"Item",
@@ -175,19 +310,21 @@ def _match_unique(term, limit=5):
 		)
 		exact = [r for r in (_normalize_item_row(raw) for raw in rows or []) if _is_sellable_row(r)]
 		if len(exact) == 1:
-			return exact[0]
+			if _has_sufficient_strength_or_form(cleaned, exact[0]):
+				return exact[0]
+			frappe.logger("pharma_ai").info(
+				f"Refused exact item_name without sufficient strength/form identity: {term} -> {exact[0].item_code}"
+			)
+			return None
 		if len(exact) > 1:
 			frappe.logger("pharma_ai").info(
 				f"Ambiguous drug name (exact item_name): {term} -> {len(exact)} items"
 			)
 			return None
-	candidates = _search_items(cleaned, limit=limit)
-	if len(candidates) == 1:
-		return candidates[0]
-	if candidates:
-		frappe.logger("pharma_ai").info(f"Ambiguous drug name: {term} -> {len(candidates)} items")
-	else:
-		frappe.logger("pharma_ai").info(f"No catalog match for drug: {term}")
+
+	frappe.logger("pharma_ai").info(
+		f"No exact match with strength/form identity for drug (LIKE auto-match disabled #73): {term}"
+	)
 	return None
 
 
@@ -834,11 +971,17 @@ def _run_scan(docname: str):
 	unmatched_names = []
 	short_serial_warnings = []
 	for entry in result.get("items") or []:
+		extracted_name = entry.get("extracted_drug_name") or _("Unknown Drug")
 		matched_code = _resolve_matched_item(entry)
+		candidates = []
 		if not matched_code:
-			# AI-01: keep the row so the pharmacist can match it by hand,
-			# but flag it instead of silently invoicing a wrong item.
-			unmatched_names.append(entry.get("extracted_drug_name") or _("Unknown Drug"))
+			# AI-01 / #73: keep the row unresolved and expose partial/LIKE hits
+			# strictly as candidates for explicit pharmacist selection.
+			candidates = _find_match_candidates(extracted_name, limit=5)
+			if candidates:
+				unmatched_names.append(_("{0} ({1} ứng viên gợi ý)").format(extracted_name, len(candidates)))
+			else:
+				unmatched_names.append(extracted_name)
 		# Item meta via one normalized row lookup (AI-02): plain `name`
 		# lookup, so stock_uom / ETC flag never depend on row shape.
 		item_meta = _fetch_item_row(matched_code) if matched_code else None
@@ -884,6 +1027,7 @@ def _run_scan(docname: str):
 				"matched_item": matched_code or None,
 				"resolution_status": "Matched" if matched_code else "Unresolved",
 				"resolution_reason": "",
+				"candidate_items": json.dumps(candidates, ensure_ascii=False) if candidates else "",
 				"uom": uom,
 				"available_qty": avail_qty,
 				"reserved_qty": reserved_qty,
