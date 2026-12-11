@@ -1045,7 +1045,15 @@
 								${
 									activeDoc.ai_interaction_warning
 										? `<div style="margin-bottom:16px;border-radius:6px;overflow:hidden;">${activeDoc.ai_interaction_warning}</div>`
-										: ""
+										: `<div style="margin-bottom:16px;padding:10px 12px;border-left:4px solid #64748b;background:#f8fafc;color:#334155;border-radius:6px;">
+											<strong>Kiểm tra tương tác thuốc: Chưa khả dụng / Chưa được đánh giá (${PP.escape(
+												activeDoc.interaction_check_status ||
+													"Not Assessed"
+											)})</strong>
+											<div style="margin-top:4px;font-size:12px;">
+												Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt; hệ thống không dùng kết quả AI/mock làm cảnh báo tương tác. Không có cảnh báo không đồng nghĩa với an toàn — Dược sĩ bắt buộc tự rà soát lâm sàng.
+											</div>
+										</div>`
 								}
 
 								${

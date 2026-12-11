@@ -151,12 +151,12 @@
    "options": "Not Assessed\nAssessed",
    "default": "Not Assessed",
    "read_only": 1,
-   "description": "Trạng thái đánh giá tương tác thuốc tất định (Not Assessed cho đến khi bộ quy tắc tương tác lâm sàng #72 được kích hoạt)."
+   "description": "Trạng thái kiểm tra tương tác thuốc tất định (Not Assessed cho đến khi bộ quy tắc tương tác lâm sàng tất định được kích hoạt)."
   },
   {
    "fieldname": "ai_interaction_warning",
    "fieldtype": "Text Editor",
-   "label": "Clinical & Operational Notices",
+   "label": "Operational & Dispensing Notices",
    "read_only": 1
   },
   {

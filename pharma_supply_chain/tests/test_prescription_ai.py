@@ -39,6 +39,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	_call_gemini_vision,
 	_check_scan_rate_limit,
 	_find_fefo_batch,
+	_format_warning_html,
 	_get_gemini_settings,
 	_get_reserved_qty,
 	_load_image_bytes,
@@ -484,6 +485,31 @@ class TestCallGeminiVision(TestCase):
 				_call_gemini_vision("k", b"img", "image/png", SETTINGS)
 		self.assertEqual(mock_post.call_count, 1)
 		mock_sleep.assert_not_called()
+
+	def test_strips_unsolicited_interaction_warnings_from_gemini_response(self):
+		"""AI-R1.4 (#72): unsolicited model interaction_warnings are dropped at the boundary."""
+		noisy_json = json.dumps(
+			{
+				"raw_text": "1. Paracetamol 500mg x 10",
+				"items": [{"extracted_drug_name": "Paracetamol 500mg", "qty": 10, "dosage_instruction": ""}],
+				"interaction_warnings": ["FABRICATED CRITICAL INTERACTION"],
+			}
+		)
+		resp = FakeResp(200, {"candidates": [{"content": {"parts": [{"text": noisy_json}]}}]})
+		with (
+			patch.object(pai.requests, "post", return_value=resp),
+			patch.object(pai.time, "sleep"),
+		):
+			result = _call_gemini_vision("k", b"img-bytes", "image/png", SETTINGS)
+		self.assertNotIn("interaction_warnings", result)
+
+	def test_format_warning_html_always_shows_not_assessed_never_claims_safety(self):
+		"""AI-R1.4 (#72): empty operational notices still display Not Assessed, never claim safety."""
+		html = _format_warning_html([], [])
+		self.assertIn("Not Assessed", html)
+		self.assertIn("Chưa được đánh giá", html)
+		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", html)
+		self.assertNotIn("Đánh giá lâm sàng AI", html)
 
 
 class TestGeminiSettings(TestCase):
@@ -2494,4 +2520,54 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		scan1.verified_by_pharmacist = 1
 		scan1.save()
 		inv_res = create_sales_invoice_from_scan(scan1.name)
+		self.assertTrue(inv_res["sales_invoice"])
+
+	def test_mock_and_forged_interaction_status_cannot_bypass_not_assessed_or_gate(self):
+		"""AI-R1.4 (#72): fabricated mock warnings & forged Assessed status are blocked."""
+		fdoc = create_test_file()
+		scan = frappe.get_doc(
+			{
+				"doctype": "Prescription Scan",
+				"patient_name": "Mock Suppress Patient",
+				"customer": CUSTOMER,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		# Even if a client/ORM attempts to forge interaction_check_status = Assessed, controller forces Not Assessed
+		scan.interaction_check_status = "Assessed"
+		scan.save(ignore_permissions=True)
+		scan.reload()
+		self.assertEqual(scan.interaction_check_status, "Not Assessed")
+
+		fabricated_mock = {
+			"raw_text": "1. PAI Gate Paracetamol 500mg x 2",
+			"items": [{"extracted_drug_name": "PAI Gate Paracetamol 500mg", "qty": 2, "matched_item": ""}],
+			"interaction_warnings": ["FATAL MOCK INTERACTION: must never surface"],
+		}
+		with (
+			patch.dict(pai.os.environ, {}, clear=False),
+			patch.object(pai.frappe, "conf", frappe._dict()),
+			patch.object(pai, "_mock_scan_result", return_value=fabricated_mock),
+			patch.object(
+				pai,
+				"_match_unique",
+				return_value=_row(GATE_OTC_ITEM, "PAI Gate Paracetamol 500mg", "paracetamol", is_etc=0),
+			),
+		):
+			pai.os.environ.pop("GEMINI_API_KEY", None)
+			res = _run_scan(scan.name)
+
+		self.assertEqual(res["interaction_check_status"], "Not Assessed")
+		scan.reload()
+		self.assertEqual(scan.interaction_check_status, "Not Assessed")
+		self.assertIn("Not Assessed", scan.ai_interaction_warning)
+		self.assertNotIn("FATAL MOCK INTERACTION", scan.ai_interaction_warning)
+		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan.ai_interaction_warning)
+
+		# Fabricated warnings must not block or alter verification / invoice gate
+		scan.verified_by_pharmacist = 1
+		scan.save()
+		inv_res = create_sales_invoice_from_scan(scan.name)
 		self.assertTrue(inv_res["sales_invoice"])

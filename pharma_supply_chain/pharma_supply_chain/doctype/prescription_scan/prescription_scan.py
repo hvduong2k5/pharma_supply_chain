@@ -72,8 +72,9 @@ class PrescriptionScan(Document):
 					row.resolution_status = "Unresolved"
 
 	def _normalize_interaction_status(self):
-		if not (self.get("interaction_check_status") or "").strip():
-			self.interaction_check_status = "Not Assessed"
+		# AI-R1.4 (#72): Until deterministic clinical interaction rules exist,
+		# every scan must remain strictly in Not Assessed state.
+		self.interaction_check_status = "Not Assessed"
 
 	def _validate_verification(self, previous):
 		old_verified = cint(previous.verified_by_pharmacist) if previous else 0

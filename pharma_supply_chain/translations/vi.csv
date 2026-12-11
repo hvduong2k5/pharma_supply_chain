@@ -118,7 +118,8 @@ Scanned,Đã quét
 Invoiced,Đã lập hóa đơn
 AI Mode,Chế độ AI
 Raw OCR Text,Văn bản OCR gốc
-AI Clinical & Interaction Warnings,Cảnh báo lâm sàng & tương tác thuốc (AI)
+Interaction Check Status,Trạng thái kiểm tra tương tác
+Operational & Dispensing Notices,Thông báo vận hành & cấp phát
 Scanned Items,Danh sách thuốc đọc được
 Extracted Drug Name,Tên thuốc đọc từ đơn
 Dosage Instruction,Liều dùng

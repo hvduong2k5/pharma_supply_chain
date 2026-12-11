@@ -1,4 +1,4 @@
-"""AI Prescription OCR, Catalog Matching, FEFO Batch Suggestion & Clinical Warnings."""
+"""AI Prescription OCR, Catalog Matching, FEFO Batch Suggestion & Operational Notices."""
 
 import base64
 import datetime
@@ -549,7 +549,11 @@ def _call_gemini_vision(api_key, image_bytes, mime_type, settings=None):
 		raise ValueError("Empty Gemini candidates")
 	parts = candidates[0].get("content", {}).get("parts", [])
 	raw_content = "".join(p.get("text", "") for p in parts)
-	return json.loads(_strip_json_fences(raw_content))
+	parsed = json.loads(_strip_json_fences(raw_content))
+	if isinstance(parsed, dict):
+		# AI-R1.4 (#72): Drop any unsolicited model interaction_warnings at the boundary.
+		parsed.pop("interaction_warnings", None)
+	return parsed
 
 
 def _mock_scan_result():
