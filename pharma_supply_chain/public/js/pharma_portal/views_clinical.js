@@ -927,7 +927,9 @@
 							const created = await PP.call(
 								"pharma_supply_chain.api.portal.create_prescription_scan",
 								{
-									patient_name: "",
+									patient_name: document
+										.getElementById("scan-new-patient")
+										.value.trim(),
 									customer: document.getElementById("scan-new-customer").value,
 									prescription_image: modalFileUrl,
 									consent_given: document.getElementById("scan-new-consent")
@@ -1092,7 +1094,9 @@
 								<div class="pp-form-grid" style="margin-bottom:14px;">
 									<div class="pp-field">
 										<label class="pp-label">Họ tên bệnh nhân (OCR tự điền)</label>
-										<input type="text" id="scan-patient-name" class="pp-input" value="${PP.escape(activeDoc.patient_name || "")}" ${canEditPatientName ? "" : "disabled"} />
+										<input type="text" id="scan-patient-name" class="pp-input" value="${PP.escape(
+											activeDoc.patient_name || ""
+										)}" ${canEditPatientName ? "" : "disabled"} />
 										<div class="pp-help">OCR tự đọc tên trên đơn. Dược sĩ có thể sửa sau khi quét nếu nhận diện sai hoặc chưa rõ.</div>
 									</div>
 									<div class="pp-field">
@@ -1355,26 +1359,41 @@
 																	}
 																}
 																const canChooseSuggestion =
-																	activeDoc.workflow_state === "Matching" &&
+																	activeDoc.workflow_state ===
+																		"Matching" &&
 																	!activeDoc.prescription;
-																const ragEvidenceHtml = candidateList
-																	.filter((candidate) => candidate.rag_excerpt)
-																	.slice(0, 2)
-																	.map((candidate) => {
-																		const citation = candidate.citation || {};
-																		return (
-																			'<details style="margin-top:5px;">' +
-																			'<summary class="pp-help">' +
-																			PP.escape(candidate.source_label || 'RAG') +
-																			' · nguồn: ' +
-																			PP.escape(citation.title || 'Danh mục thuốc nội bộ') +
-																			'</summary>' +
-																			'<div class="pp-help" style="padding:6px 8px;background:#f8fafc;">' +
-																			PP.escape(candidate.rag_excerpt) +
-																			'</div></details>'
-																		);
-																	})
-																	.join("");
+																const ragEvidenceHtml =
+																	candidateList
+																		.filter(
+																			(candidate) =>
+																				candidate.rag_excerpt
+																		)
+																		.slice(0, 2)
+																		.map((candidate) => {
+																			const citation =
+																				candidate.citation ||
+																				{};
+																			return (
+																				'<details style="margin-top:5px;">' +
+																				'<summary class="pp-help">' +
+																				PP.escape(
+																					candidate.source_label ||
+																						"RAG"
+																				) +
+																				" · nguồn: " +
+																				PP.escape(
+																					citation.title ||
+																						"Danh mục thuốc nội bộ"
+																				) +
+																				"</summary>" +
+																				'<div class="pp-help" style="padding:6px 8px;background:#f8fafc;">' +
+																				PP.escape(
+																					candidate.rag_excerpt
+																				) +
+																				"</div></details>"
+																			);
+																		})
+																		.join("");
 																return `
 												<tr class="scan-item-row"${
 													isUnresolved
@@ -1411,60 +1430,75 @@
 																? '<div style="margin-top:6px;">' +
 																  '<label class="pp-help" style="display:block;margin-bottom:4px;">Gợi ý AI/RAG — Dược sĩ chọn kết quả để khớp:</label>' +
 																  '<select class="pp-input scan-rag-pick" ' +
-																  (canChooseSuggestion ? '' : 'disabled') +
-																  '>' +
-																  (row.matched_item ? '' : '<option value="">Chọn thuốc gợi ý...</option>') +
+																  (canChooseSuggestion
+																		? ""
+																		: "disabled") +
+																  ">" +
+																  (row.matched_item
+																		? ""
+																		: '<option value="">Chọn thuốc gợi ý...</option>') +
 																  candidateList
 																		.map((candidate) => {
 																			const label =
-																				(candidate.item_code || '') +
-																				' — ' +
-																				(candidate.item_name || '') +
+																				(candidate.item_code ||
+																					"") +
+																				" — " +
+																				(candidate.item_name ||
+																					"") +
 																				(candidate.pharma_strength
-																					? ' (' + candidate.pharma_strength + ')'
-																					: '');
+																					? " (" +
+																					  candidate.pharma_strength +
+																					  ")"
+																					: "");
 																			const selected =
-																				row.matched_item === candidate.item_code
-																					? ' selected'
-																					: '';
+																				row.matched_item ===
+																				candidate.item_code
+																					? " selected"
+																					: "";
 																			return (
 																				'<option value="' +
-																				PP.escape(candidate.item_code || '') +
+																				PP.escape(
+																					candidate.item_code ||
+																						""
+																				) +
 																				'" data-label="' +
 																				PP.escape(label) +
 																				'"' +
 																				selected +
-																				'>' +
-																				PP.escape(candidate.source_label || 'Gợi ý') +
-																				' · ' +
+																				">" +
+																				PP.escape(
+																					candidate.source_label ||
+																						"Gợi ý"
+																				) +
+																				" · " +
 																				PP.escape(label) +
-																				'</option>'
+																				"</option>"
 																			);
 																		})
-																		.join('') +
-																  '</select>' +
+																		.join("") +
+																  "</select>" +
 																  '<div class="pp-help" style="margin-top:4px;">' +
 																  (canChooseSuggestion
-																		? 'Chọn xong bấm “Lưu chỉnh sửa nội dung phiên quét”.'
-																		: 'Có thể chọn ở bước “Đối chiếu thuốc”.') +
-																  '</div>' +
+																		? "Chọn xong bấm “Lưu chỉnh sửa nội dung phiên quét”."
+																		: "Có thể chọn ở bước “Đối chiếu thuốc”.") +
+																  "</div>" +
 																  ragEvidenceHtml +
-																  '</div>'
+																  "</div>"
 																: '<div class="pp-help" style="margin-top:6px;"><strong>Kết quả đối chiếu:</strong> ' +
 																  PP.escape(
 																		row.match_reason ||
-																			'Chưa tìm thấy mặt hàng phù hợp trong danh mục.'
+																			"Chưa tìm thấy mặt hàng phù hợp trong danh mục."
 																  ) +
-																  '</div>'
+																  "</div>"
 														}${
-															!row.matched_item
-																? `<div style="margin-top:6px;">
+																	!row.matched_item
+																		? `<div style="margin-top:6px;">
 																	<label class="pp-check-row" style="font-size:12px;">
 																		<input type="checkbox" class="scan-in-skip" ${isSkipped ? "checked" : ""} ${
-																		activeDoc.prescription
-																			? "disabled"
-																			: ""
-																  } />
+																				activeDoc.prescription
+																					? "disabled"
+																					: ""
+																		  } />
 																		<span>Bỏ qua dòng này (Skipped)</span>
 																	</label>
 																	<input type="text" class="pp-input scan-in-skip-reason" style="margin-top:4px;font-size:12px;" placeholder="Lý do bỏ qua (bắt buộc nếu chọn Bỏ qua)..." ${
@@ -1472,13 +1506,15 @@
 																			? "disabled"
 																			: ""
 																	} value="${PP.escape(
-																		row.resolution_reason || ""
-																  )}" />
+																				row.resolution_reason ||
+																					""
+																		  )}" />
 																</div>`
-																: `<input type="hidden" class="scan-in-skip-reason" value="${PP.escape(
-																		row.resolution_reason || ""
-																  )}" />`
-														}
+																		: `<input type="hidden" class="scan-in-skip-reason" value="${PP.escape(
+																				row.resolution_reason ||
+																					""
+																		  )}" />`
+																}
 													</td>
 													<td><input type="number" min="1" step="any" class="pp-input scan-in-qty" ${
 														activeDoc.prescription ? "disabled" : ""
@@ -1858,7 +1894,8 @@
 					if (hidden) hidden.value = code;
 					const searchEl = tr.querySelector(".drug-search");
 					if (searchEl && selectedOption && code) {
-						searchEl.value = selectedOption.dataset.label || selectedOption.textContent.trim();
+						searchEl.value =
+							selectedOption.dataset.label || selectedOption.textContent.trim();
 					}
 					const skipEl = tr.querySelector(".scan-in-skip");
 					if (skipEl) skipEl.checked = false;
