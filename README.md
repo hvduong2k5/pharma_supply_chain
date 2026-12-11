@@ -117,6 +117,12 @@ bench --site pharma.localhost execute pharma_supply_chain.alerts.run_expiry_aler
   ```
   *(Đặt lại `""` nếu muốn quay về chế độ `Mock Fallback`.)*
 - Ảnh đơn thuốc mẫu để kiểm thử upload nằm tại: `docs/samples/sample_prescription.png`.
+- **Công tắc khẩn cấp:** `Pharmacy Settings.enable_ai_scan = 0` sẽ chặn mọi lần quét AI mới (nhập tay của dược sĩ không bị ảnh hưởng) — dùng khi cần dừng tính năng nhanh trong pilot/sự cố, xem runbook tại [docs/ai-go-live.md](docs/ai-go-live.md).
+- **Đánh giá chất lượng (không gọi AI ngoài):**
+  ```bash
+  bench --site pharma.localhost execute pharma_supply_chain.evaluation.run_evaluation
+  ```
+  Ngưỡng regression và trạng thái ký baseline nằm tại [docs/evaluation-baseline.md](docs/evaluation-baseline.md). Số liệu vận hành (tổng phiên, tỉ lệ lỗi, độ trễ, chi phí Gemini ước tính) lấy qua API `pharma_supply_chain.api.ai_metrics.get_ai_scan_metrics` — payload không chứa dữ liệu bệnh nhân.
 
 ### Bước 6: Khởi chạy Server & Truy cập ứng dụng
 

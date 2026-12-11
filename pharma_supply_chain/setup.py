@@ -26,6 +26,7 @@ EXPECTED_PHARMACY_SETTINGS_FIELDS = (
 	"enforce_verifier_segregation",
 	"allow_pharmacist_sales_return",
 	"auto_submit_scan_invoice",
+	"enable_ai_scan",
 )
 EXPECTED_ITEM_CUSTOM_FIELDS = (
 	"pharma_active_ingredient",
@@ -344,6 +345,22 @@ def setup_pharma_defaults():
 		for fieldname, value in defaults.items():
 			if stock_meta.has_field(fieldname):
 				frappe.db.set_single_value("Stock Settings", fieldname, value)
+
+	if frappe.db.exists("DocType", "Pharmacy Settings") and frappe.get_meta("Pharmacy Settings").has_field(
+		"enable_ai_scan"
+	):
+		# AI-R7.3 kill switch defaults ON (meta default "1"), but Frappe
+		# casts a missing Singles row for a Check field to 0 — seed the row
+		# once so migrated/existing sites are not silently disabled. An
+		# explicit stored 0 (operator turned it off) is never overwritten.
+		# tabSingles has no `creation` column, so get_all's default ordering
+		# fails on it — query the table directly (parameterised).
+		has_row = frappe.db.sql(
+			"SELECT value FROM tabSingles WHERE doctype=%s AND field=%s LIMIT 1",
+			("Pharmacy Settings", "enable_ai_scan"),
+		)
+		if not has_row:
+			frappe.db.set_single_value("Pharmacy Settings", "enable_ai_scan", 1)
 
 
 def ensure_erpnext_prerequisites(country="Vietnam", currency="VND"):
