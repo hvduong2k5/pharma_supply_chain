@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import frappe
 from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe.tests import IntegrationTestCase
@@ -381,7 +384,33 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 			}
 		).insert()
 
-		res = scan_prescription(scan.name)
+		# Isolation (#52): the imported 54k catalog has many items with the
+		# same generic names the mock scan returns (e.g. dozens of
+		# "Paracetamol 500mg"), so real name matching is ambiguous and
+		# matches nothing on a fresh site. Patch the matcher to the fixture
+		# items, like the sibling tests in test_prescription_ai.
+		def fake_match(term):
+			if "Ibuprofen" in term:
+				code, name, ingredient, is_etc = "IBU-400", "Ibuprofen 400mg", "ibuprofen", 0
+			elif "Amoxicillin" in term:
+				code, name, ingredient, is_etc = ITEM, "TPR Amoxicillin 500mg", "Amoxicillin", 1
+			elif "Paracetamol" in term:
+				code, name, ingredient, is_etc = "PARA-500", "Paracetamol 500mg", "paracetamol", 0
+			else:
+				return None
+			return SimpleNamespace(
+				item_code=code,
+				item_name=name,
+				pharma_active_ingredient=ingredient,
+				stock_uom="Viên",
+				pharma_is_prescription_drug=is_etc,
+				pharma_strength="",
+				disabled=0,
+				is_stock_item=1,
+			)
+
+		with patch("pharma_supply_chain.api.prescription_ai._match_unique", side_effect=fake_match):
+			res = scan_prescription(scan.name)
 		self.assertEqual(res["scan_status"], "Scanned")
 		self.assertEqual(res["ai_mode"], "Mock Fallback")
 

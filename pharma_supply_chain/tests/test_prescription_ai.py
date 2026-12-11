@@ -47,7 +47,11 @@ from pharma_supply_chain.api.prescription_ai import (
 	scan_prescription,
 	unlink_scan_draft_invoice,
 )
-from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.setup import (
+	ensure_erpnext_prerequisites,
+	install_custom_fields,
+	run_pre_deploy_check,
+)
 
 COMPANY = "Test Prescription AI Co"
 ABBR = "PAI"
@@ -55,6 +59,101 @@ S_WH = f"Sales - {ABBR}"
 Q_WH = f"Quarantine - {ABBR}"
 R_WH = f"Return - {ABBR}"
 CUSTOMER = "PAI Walk-in Customer"
+
+
+def _default_item_group():
+	return frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+
+
+def _ensure_item_forced(
+	code,
+	*,
+	item_name,
+	ingredient="",
+	is_etc=0,
+	stock_uom="Viên",
+	has_batch_no=0,
+	has_serial_no=0,
+	has_expiry_date=0,
+	shelf_life_in_days=0,
+	create_new_batch=0,
+	uoms=None,
+):
+	"""Insert an Item, or force an existing one back to the expected state (#52).
+
+	Fixtures must not depend on whatever a previous run or demo data left
+	behind (wrong item name/ETC flag, disabled item, missing batch flags,
+	...), so pre-existing rows are reset field-by-field. Scalar fields go
+	through ``db.set_value`` so resetting batch/serial flags cannot trip
+	Item validation against historical transactions; the UOM table, when
+	given, is synced through the document instead.
+	"""
+	values = {
+		"item_name": item_name,
+		"item_group": _default_item_group(),
+		"stock_uom": stock_uom,
+		"is_stock_item": 1,
+		"disabled": 0,
+		"has_batch_no": has_batch_no,
+		"has_serial_no": has_serial_no,
+		"has_expiry_date": has_expiry_date,
+		"shelf_life_in_days": shelf_life_in_days,
+		"pharma_active_ingredient": ingredient,
+		"pharma_is_prescription_drug": is_etc,
+	}
+	if has_batch_no:
+		values["create_new_batch"] = create_new_batch
+
+	if not frappe.db.exists("Item", code):
+		doc_values = dict(values)
+		if uoms:
+			doc_values["uoms"] = uoms
+		frappe.get_doc({"doctype": "Item", "item_code": code, **doc_values}).insert(ignore_permissions=True)
+		return
+
+	frappe.db.set_value("Item", code, values, update_modified=False)
+	if uoms is not None:
+		doc = frappe.get_doc("Item", code)
+		doc.uoms = uoms
+		doc.save(ignore_permissions=True)
+
+
+def _ensure_warehouse_forced(full_name, warehouse_name, restricted):
+	"""Insert a warehouse, or force its sale-restriction flag (#52)."""
+	if not frappe.db.exists("Warehouse", full_name):
+		parent_wh = f"All Warehouses - {ABBR}"
+		frappe.get_doc(
+			{
+				"doctype": "Warehouse",
+				"warehouse_name": warehouse_name,
+				"company": COMPANY,
+				"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
+				"pharma_is_restricted_for_sale": restricted,
+			}
+		).insert(ignore_permissions=True)
+		return
+	frappe.db.set_value(
+		"Warehouse", full_name, "pharma_is_restricted_for_sale", restricted, update_modified=False
+	)
+
+
+def _force_pharmacy_settings(**overrides):
+	"""Pin Pharmacy Settings to known values, ignoring leftovers from other tests (#52)."""
+	values = {
+		"quarantine_warehouse": Q_WH,
+		"sales_warehouse": S_WH,
+		"return_warehouse": R_WH,
+		"expiry_alert_days": 90,
+		"enforce_verifier_segregation": 0,
+		"allow_pharmacist_sales_return": 0,
+		"auto_submit_scan_invoice": 0,
+	}
+	values.update(overrides)
+	settings = frappe.get_single("Pharmacy Settings")
+	for fieldname, value in values.items():
+		setattr(settings, fieldname, value)
+	settings.save(ignore_permissions=True)
+	return settings
 
 
 def _row(
@@ -443,6 +542,81 @@ class TestScanRateLimit(TestCase):
 			_check_scan_rate_limit()  # must not raise
 
 
+class TestPreDeployCheck(TestCase):
+	"""AI-R1.1 (#52): after migrate, scan statuses and settings fields must exist."""
+
+	SETTINGS_FIELDS = (
+		"quarantine_warehouse",
+		"sales_warehouse",
+		"return_warehouse",
+		"expiry_alert_days",
+		"enforce_verifier_segregation",
+		"allow_pharmacist_sales_return",
+		"auto_submit_scan_invoice",
+	)
+	ITEM_CUSTOM_FIELDS = (
+		"pharma_active_ingredient",
+		"pharma_strength",
+		"pharma_dosage_form",
+		"pharma_registration_number",
+		"pharma_storage_condition",
+		"pharma_manufacturer_name",
+		"pharma_is_prescription_drug",
+	)
+
+	def test_scan_status_options_include_processing_and_failed(self):
+		options = [
+			opt.strip()
+			for opt in frappe.get_meta("Prescription Scan").get_field("scan_status").options.splitlines()
+			if opt.strip()
+		]
+		self.assertIn("Processing", options)
+		self.assertIn("Failed", options)
+
+	def test_pharmacy_settings_has_expected_fields(self):
+		meta = frappe.get_meta("Pharmacy Settings")
+		for fieldname in self.SETTINGS_FIELDS:
+			self.assertTrue(meta.has_field(fieldname), fieldname)
+
+	def test_run_pre_deploy_check_passes_on_migrated_site(self):
+		result = run_pre_deploy_check()
+		self.assertIn("Processing", result["scan_status_options"])
+		self.assertIn("Failed", result["scan_status_options"])
+		self.assertEqual(set(result["pharmacy_settings_fields"]), set(self.SETTINGS_FIELDS))
+		self.assertEqual(set(result["item_custom_fields"]), set(self.ITEM_CUSTOM_FIELDS))
+
+	def test_run_pre_deploy_check_throws_when_a_field_is_missing(self):
+		class FakeMeta:
+			def __init__(self, fields=(), scan_options=""):
+				self._fields = set(fields)
+				self._scan_options = scan_options
+
+			def has_field(self, fieldname):
+				return fieldname in self._fields
+
+			def get_field(self, fieldname):
+				return SimpleNamespace(options=self._scan_options)
+
+		def fake_get_meta(doctype):
+			if doctype == "Prescription Scan":
+				return FakeMeta(
+					scan_options="Pending\nProcessing\nScanned\nFailed\nInvoice Draft\nInvoiced\nCancelled"
+				)
+			if doctype == "Pharmacy Settings":
+				# Missing every field except the quarantine warehouse.
+				return FakeMeta(fields=("quarantine_warehouse",))
+			return FakeMeta(fields=self.ITEM_CUSTOM_FIELDS)
+
+		with (
+			patch.object(frappe, "get_meta", side_effect=fake_get_meta),
+			patch.object(frappe.db, "exists", return_value=1),
+		):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				run_pre_deploy_check()
+		self.assertIn("auto_submit_scan_invoice", str(ctx.exception))
+		self.assertIn("bench migrate", str(ctx.exception))
+
+
 def _fake_batch_qty(batch_no, item_code, warehouse, for_stock_levels=True, ignore_reserved_stock=False):
 	"""B1: 10 physical, fully reserved. B2: 5 physical, none reserved."""
 	physical = {"B1": 10.0, "B2": 5.0}[batch_no]
@@ -550,22 +724,12 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-		parent_wh = f"All Warehouses - {ABBR}"
 		for full_name, wh_name, restricted in (
 			(Q_WH, "Quarantine", 1),
 			(S_WH, "Sales", 0),
 			(R_WH, "Return", 1),
 		):
-			if not frappe.db.exists("Warehouse", full_name):
-				frappe.get_doc(
-					{
-						"doctype": "Warehouse",
-						"warehouse_name": wh_name,
-						"company": COMPANY,
-						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
-						"pharma_is_restricted_for_sale": restricted,
-					}
-				).insert(ignore_permissions=True)
+			_ensure_warehouse_forced(full_name, wh_name, restricted)
 
 		if not frappe.db.exists("Customer", CUSTOMER):
 			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
@@ -585,37 +749,79 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 			("IBU-400", "Ibuprofen 400mg", "ibuprofen", 0),
 			("AMOX-500", "Amoxicillin 500mg", "amoxicillin", 1),
 		):
-			if not frappe.db.exists("Item", code):
-				ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
-				frappe.get_doc(
-					{
-						"doctype": "Item",
-						"item_code": code,
-						"item_name": name,
-						"item_group": ig,
-						"stock_uom": "Viên",
-						"is_stock_item": 1,
-						"has_batch_no": 1,
-						"create_new_batch": 1,
-						"has_expiry_date": 1,
-						"shelf_life_in_days": 730,
-						"pharma_active_ingredient": ingredient,
-						"pharma_is_prescription_drug": is_etc,
-					}
-				).insert(ignore_permissions=True)
+			_ensure_item_forced(
+				code,
+				item_name=name,
+				ingredient=ingredient,
+				is_etc=is_etc,
+				has_batch_no=1,
+				create_new_batch=1,
+				has_expiry_date=1,
+				shelf_life_in_days=730,
+			)
 
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
-		settings = frappe.get_single("Pharmacy Settings")
-		settings.quarantine_warehouse = Q_WH
-		settings.sales_warehouse = S_WH
-		settings.return_warehouse = R_WH
-		settings.save(ignore_permissions=True)
+		_force_pharmacy_settings()
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		super().tearDown()
+
+	def test_fixture_forces_item_and_settings_back_to_expected_state(self):
+		"""#52: polluted pre-existing Item/Settings are reset by the fixture helpers."""
+		frappe.db.set_value(
+			"Item",
+			"PARA-500",
+			{
+				"item_name": "Polluted Name",
+				"pharma_active_ingredient": "wrong-ingredient",
+				"pharma_is_prescription_drug": 1,
+				"disabled": 1,
+				"is_stock_item": 0,
+			},
+			update_modified=False,
+		)
+		_ensure_item_forced(
+			"PARA-500",
+			item_name="Paracetamol 500mg",
+			ingredient="paracetamol",
+			is_etc=0,
+			has_batch_no=1,
+			create_new_batch=1,
+			has_expiry_date=1,
+			shelf_life_in_days=730,
+		)
+		row = frappe.db.get_value(
+			"Item",
+			"PARA-500",
+			[
+				"item_name",
+				"pharma_active_ingredient",
+				"pharma_is_prescription_drug",
+				"disabled",
+				"is_stock_item",
+			],
+			as_dict=True,
+		)
+		self.assertEqual(row["item_name"], "Paracetamol 500mg")
+		self.assertEqual(row["pharma_active_ingredient"], "paracetamol")
+		self.assertEqual(row["pharma_is_prescription_drug"], 0)
+		self.assertEqual(row["disabled"], 0)
+		self.assertEqual(row["is_stock_item"], 1)
+
+		settings = frappe.get_single("Pharmacy Settings")
+		settings.auto_submit_scan_invoice = 1
+		settings.enforce_verifier_segregation = 1
+		settings.save(ignore_permissions=True)
+		_force_pharmacy_settings()
+		settings.reload()
+		self.assertEqual(settings.quarantine_warehouse, Q_WH)
+		self.assertEqual(settings.sales_warehouse, S_WH)
+		self.assertEqual(settings.return_warehouse, R_WH)
+		self.assertEqual(settings.auto_submit_scan_invoice, 0)
+		self.assertEqual(settings.enforce_verifier_segregation, 0)
 
 	def _make_scan(self):
 		return frappe.get_doc(
@@ -636,8 +842,21 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 		self.assertEqual(len(doc.items), 3)
 
 	def test_scan_flags_etc_items(self):
+		# #52: patch the matcher (like the sibling tests below) so the result
+		# does not depend on the site catalog containing other items with the
+		# same generic name (e.g. several "Amoxicillin 500mg" rows), which
+		# would make the real name search ambiguous.
 		scan = self._make_scan()
-		scan_prescription(scan.name)
+
+		def fake_match(term):
+			if "Ibuprofen" in term:
+				return _row("IBU-400", "Ibuprofen 400mg", "ibuprofen")
+			if "Amoxicillin" in term:
+				return _row("AMOX-500", "Amoxicillin 500mg", "amoxicillin", is_etc=1)
+			return _row("PARA-500", "Paracetamol 500mg", "paracetamol")
+
+		with patch.object(pai, "_match_unique", side_effect=fake_match):
+			scan_prescription(scan.name)
 		doc = frappe.get_doc("Prescription Scan", scan.name)
 		amox = next(i for i in doc.items if "Amoxicillin" in i.extracted_drug_name)
 		self.assertEqual(amox.is_prescription_drug, 1)
@@ -703,7 +922,12 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 		self.assertEqual(doc.scan_status, "Processing")
 
 	def test_catalog_size_does_not_affect_matching(self):
-		"""AI-02: matching uses DB search, so catalog size does not matter."""
+		"""AI-02: matching uses DB search, so catalog size does not matter.
+
+		#52: the searched item uses a synthetic unique name ("ZZQA ...")
+		so a real catalog row with the same generic name ("Cetirizine
+		10mg") cannot make the exact-name search ambiguous.
+		"""
 		ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
 		for i in range(25):
 			code = f"ZZ-JUNK-{i:03d}"
@@ -719,19 +943,8 @@ class TestPrescriptionScanFlow(IntegrationTestCase):
 						"pharma_active_ingredient": "junk",
 					}
 				).insert(ignore_permissions=True)
-		if not frappe.db.exists("Item", "ZZ-CET-500"):
-			frappe.get_doc(
-				{
-					"doctype": "Item",
-					"item_code": "ZZ-CET-500",
-					"item_name": "Cetirizine 10mg",
-					"item_group": ig,
-					"stock_uom": "Viên",
-					"is_stock_item": 1,
-					"pharma_active_ingredient": "cetirizine",
-				}
-			).insert(ignore_permissions=True)
-		row = _match_unique("Cetirizine 10mg")
+		_ensure_item_forced("ZZ-CET-500", item_name="ZZQA Cetirizine 10mg", ingredient="zzqa-cetirizine")
+		row = _match_unique("ZZQA Cetirizine 10mg")
 		self.assertIsNotNone(row)
 		self.assertEqual(row.item_code, "ZZ-CET-500")
 
@@ -783,22 +996,12 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-		parent_wh = f"All Warehouses - {ABBR}"
 		for full_name, wh_name, restricted in (
 			(Q_WH, "Quarantine", 1),
 			(S_WH, "Sales", 0),
 			(R_WH, "Return", 1),
 		):
-			if not frappe.db.exists("Warehouse", full_name):
-				frappe.get_doc(
-					{
-						"doctype": "Warehouse",
-						"warehouse_name": wh_name,
-						"company": COMPANY,
-						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
-						"pharma_is_restricted_for_sale": restricted,
-					}
-				).insert(ignore_permissions=True)
+			_ensure_warehouse_forced(full_name, wh_name, restricted)
 
 		if not frappe.db.exists("Customer", CUSTOMER):
 			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
@@ -813,25 +1016,16 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-		if not frappe.db.exists("Item", SYNC_PAI_ITEM):
-			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
-			frappe.get_doc(
-				{
-					"doctype": "Item",
-					"item_code": SYNC_PAI_ITEM,
-					"item_name": "PAI Sync Paracetamol 500mg",
-					"item_group": ig,
-					"stock_uom": "Viên",
-					"is_stock_item": 1,
-					"has_batch_no": 0,
-					"pharma_active_ingredient": "paracetamol",
-					"pharma_is_prescription_drug": 0,
-					"uoms": [
-						{"uom": "Viên", "conversion_factor": 1},
-						{"uom": "Vỉ", "conversion_factor": 10},
-					],
-				}
-			).insert(ignore_permissions=True)
+		_ensure_item_forced(
+			SYNC_PAI_ITEM,
+			item_name="PAI Sync Paracetamol 500mg",
+			ingredient="paracetamol",
+			is_etc=0,
+			uoms=[
+				{"uom": "Viên", "conversion_factor": 1},
+				{"uom": "Vỉ", "conversion_factor": 10},
+			],
+		)
 
 		se = frappe.get_doc(
 			{
@@ -855,18 +1049,11 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
-		settings = frappe.get_single("Pharmacy Settings")
-		settings.quarantine_warehouse = Q_WH
-		settings.sales_warehouse = S_WH
-		settings.return_warehouse = R_WH
-		settings.auto_submit_scan_invoice = 0
-		settings.save(ignore_permissions=True)
+		_force_pharmacy_settings()
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
-		settings = frappe.get_single("Pharmacy Settings")
-		settings.auto_submit_scan_invoice = 0
-		settings.save(ignore_permissions=True)
+		_force_pharmacy_settings()
 		super().tearDown()
 
 	def _make_verified_scan(self, qty=10, uom="Viên"):
@@ -1052,22 +1239,12 @@ class TestAIScanSerialItems(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-		parent_wh = f"All Warehouses - {ABBR}"
 		for full_name, wh_name, restricted in (
 			(Q_WH, "Quarantine", 1),
 			(S_WH, "Sales", 0),
 			(R_WH, "Return", 1),
 		):
-			if not frappe.db.exists("Warehouse", full_name):
-				frappe.get_doc(
-					{
-						"doctype": "Warehouse",
-						"warehouse_name": wh_name,
-						"company": COMPANY,
-						"parent_warehouse": parent_wh if frappe.db.exists("Warehouse", parent_wh) else None,
-						"pharma_is_restricted_for_sale": restricted,
-					}
-				).insert(ignore_permissions=True)
+			_ensure_warehouse_forced(full_name, wh_name, restricted)
 
 		if not frappe.db.exists("Customer", CUSTOMER):
 			cg = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "All Customer Groups"
@@ -1082,28 +1259,20 @@ class TestAIScanSerialItems(IntegrationTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-		ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
 		for code, name, has_batch, has_serial in (
 			(SER_BATCH_ONLY_ITEM, "PAI Batch Only Drug", 1, 0),
 			(SER_ONLY_ITEM, "PAI Serial Only Device", 0, 1),
 			(SER_BATCH_ITEM, "PAI Batch+Serial Pump", 1, 1),
 		):
-			if not frappe.db.exists("Item", code):
-				frappe.get_doc(
-					{
-						"doctype": "Item",
-						"item_code": code,
-						"item_name": name,
-						"item_group": ig,
-						"stock_uom": "Viên",
-						"is_stock_item": 1,
-						"has_batch_no": has_batch,
-						"create_new_batch": 0,
-						"has_expiry_date": has_batch,
-						"shelf_life_in_days": 365 if has_batch else 0,
-						"has_serial_no": has_serial,
-					}
-				).insert(ignore_permissions=True)
+			_ensure_item_forced(
+				code,
+				item_name=name,
+				has_batch_no=has_batch,
+				create_new_batch=0,
+				has_serial_no=has_serial,
+				has_expiry_date=has_batch,
+				shelf_life_in_days=365 if has_batch else 0,
+			)
 
 		cls.batch_only_id = "PAI-LOT-BO-01"
 		cls.batch_ser_id = "PAI-LOT-BS-01"
@@ -1165,12 +1334,7 @@ class TestAIScanSerialItems(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
-		settings = frappe.get_single("Pharmacy Settings")
-		settings.quarantine_warehouse = Q_WH
-		settings.sales_warehouse = S_WH
-		settings.return_warehouse = R_WH
-		settings.auto_submit_scan_invoice = 0
-		settings.save(ignore_permissions=True)
+		_force_pharmacy_settings()
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -1256,20 +1420,13 @@ class TestAIScanSerialItems(IntegrationTestCase):
 	def test_serial_item_insufficient_stock_raises_vietnamese_error(self):
 		# Seed an independent item with only 1 active serial so other tests don't interfere
 		limited_item = "PAI-SER-LIMITED"
-		if not frappe.db.exists("Item", limited_item):
-			ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
-			frappe.get_doc(
-				{
-					"doctype": "Item",
-					"item_code": limited_item,
-					"item_name": "PAI Limited Serial Device",
-					"item_group": ig,
-					"stock_uom": "Viên",
-					"is_stock_item": 1,
-					"has_batch_no": 0,
-					"has_serial_no": 1,
-				}
-			).insert(ignore_permissions=True)
+		_ensure_item_forced(
+			limited_item,
+			item_name="PAI Limited Serial Device",
+			has_batch_no=0,
+			has_serial_no=1,
+		)
+		if not frappe.db.exists("Serial No", "PAI-LIM-01"):
 			se = frappe.get_doc(
 				{
 					"doctype": "Stock Entry",

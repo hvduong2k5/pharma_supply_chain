@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - main-dev
   pull_request:
 
 concurrency:
@@ -97,6 +98,18 @@ jobs:
           bench build
         env:
           CI: 'Yes'
+
+      # AI-R1.1 (#52): the site above is freshly installed, so explicitly
+      # re-run the deploy path (migrate + clear-cache) and verify the
+      # migrated schema on it before tests. This catches DocType/custom
+      # field drift (e.g. scan_status Processing/Failed, Pharmacy
+      # Settings fields) the same way a pre-deploy check would.
+      - name: Pre-deploy check (migrate + clear-cache)
+        working-directory: /home/runner/frappe-bench
+        run: |
+          bench --site test_site migrate
+          bench --site test_site clear-cache
+          bench --site test_site execute pharma_supply_chain.setup.run_pre_deploy_check
 
       - name: Run Tests
         working-directory: /home/runner/frappe-bench
