@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from decimal import Decimal
 
 import frappe
@@ -1159,6 +1160,175 @@ def _run_scan(docname: str):
 	}
 
 
+_SCAN_LOCK_TIMEOUT_SECONDS = 30
+_SCAN_LOCK_BLOCKING_TIMEOUT_SECONDS = 15
+
+
+def _lock_scan_row(docname: str, *, allow_snapshot_restart: bool = False):
+	"""Acquire an InnoDB row-level FOR UPDATE lock on ``tabPrescription Scan`` (#76).
+
+	Returning the current-read row guarantees overlapping callers observe
+	committed ``prescription`` / ``sales_invoice`` transitions. Under MariaDB's
+	``innodb_snapshot_isolation``, a connection whose read-only snapshot began
+	before a concurrent peer committed an update to this scan row receives
+	Error 1020 (``frappe.QueryDeadlockError``); when ``allow_snapshot_restart``
+	is True (outermost lock entry before any writes), rolling back the stale
+	read-only snapshot and retrying starts a fresh snapshot that sees the
+	committed transition cleanly.
+	"""
+	attempts = 3 if allow_snapshot_restart else 1
+	for attempt in range(attempts):
+		try:
+			rows = frappe.db.sql(
+				"""
+				SELECT name, prescription, sales_invoice, scan_status
+				FROM `tabPrescription Scan`
+				WHERE name = %s
+				FOR UPDATE
+				""",
+				(docname,),
+				as_dict=True,
+			)
+			return rows[0] if rows else None
+		except frappe.QueryDeadlockError:
+			if not allow_snapshot_restart or attempt + 1 >= attempts:
+				raise
+			frappe.db.rollback()
+	return None
+
+
+def _current_read_prescription(rx_name: str | None) -> str | None:
+	if not rx_name:
+		return None
+	rows = frappe.db.sql(
+		"SELECT name FROM `tabPrescription` WHERE name = %s LOCK IN SHARE MODE",
+		(rx_name,),
+		as_dict=True,
+	)
+	return rows[0]["name"] if rows else None
+
+
+def _find_active_prescription_for_scan(docname: str) -> str | None:
+	rows = frappe.db.sql(
+		"""
+		SELECT name
+		FROM `tabPrescription`
+		WHERE source_scan = %s
+		  AND IFNULL(status, '') NOT IN ('Cancelled', 'Rejected')
+		ORDER BY creation ASC
+		LIMIT 1
+		LOCK IN SHARE MODE
+		""",
+		(docname,),
+		as_dict=True,
+	)
+	return rows[0]["name"] if rows else None
+
+
+def _current_read_active_invoice(inv_name: str | None):
+	if not inv_name:
+		return None
+	rows = frappe.db.sql(
+		"""
+		SELECT name, docstatus
+		FROM `tabSales Invoice`
+		WHERE name = %s
+		LOCK IN SHARE MODE
+		""",
+		(inv_name,),
+		as_dict=True,
+	)
+	if not rows or cint(rows[0]["docstatus"]) == 2:
+		return None
+	return rows[0]
+
+
+def _find_submitted_invoice_for_prescription(rx_name: str | None):
+	if not rx_name:
+		return None
+	rows = frappe.db.sql(
+		"""
+		SELECT name, docstatus
+		FROM `tabSales Invoice`
+		WHERE pharma_prescription = %s
+		  AND docstatus = 1
+		  AND IFNULL(is_return, 0) = 0
+		ORDER BY creation ASC
+		LIMIT 1
+		LOCK IN SHARE MODE
+		""",
+		(rx_name,),
+		as_dict=True,
+	)
+	return rows[0] if rows else None
+
+
+def _acquire_scan_cache_lock(docname: str):
+	"""Acquire a best-effort distributed Redis lock for a Prescription Scan transition."""
+	site = getattr(frappe.local, "site", "") or "default"
+	lock_key = f"pharma_scan_transition:{site}:{docname}"
+	try:
+		cache = frappe.cache()
+		if hasattr(cache, "lock"):
+			cache_lock = cache.lock(
+				lock_key,
+				timeout=_SCAN_LOCK_TIMEOUT_SECONDS,
+				blocking_timeout=_SCAN_LOCK_BLOCKING_TIMEOUT_SECONDS,
+			)
+			acquired = bool(
+				cache_lock.acquire(
+					blocking=True,
+					blocking_timeout=_SCAN_LOCK_BLOCKING_TIMEOUT_SECONDS,
+				)
+			)
+			if not acquired:
+				frappe.throw(
+					_(
+						"Phiên quét {0} đang được xử lý bởi yêu cầu khác. Vui lòng thử lại sau giây lát."
+					).format(docname),
+					title=_("Đang xử lý đồng thời"),
+				)
+			return cache_lock, True
+	except frappe.ValidationError:
+		raise
+	except Exception:
+		# Redis/cache lock is best-effort; InnoDB FOR UPDATE still serializes DB writers.
+		return None, False
+	return None, False
+
+
+@contextmanager
+def _scan_transition_lock(docname: str):
+	"""Serialize Prescription / Sales Invoice creation for a single scan (#76).
+
+	Combines a re-entrant distributed Redis lock (best-effort across workers)
+	with an InnoDB ``SELECT ... FOR UPDATE`` row lock on ``tabPrescription Scan``
+	so concurrent clicks or retries cannot create duplicate documents.
+	"""
+	held = getattr(frappe.local, "_pharma_scan_locks", None)
+	if held is None:
+		held = set()
+		frappe.local._pharma_scan_locks = held
+
+	if docname in held:
+		yield _lock_scan_row(docname, allow_snapshot_restart=False)
+		return
+
+	cache_lock, acquired_cache_lock = _acquire_scan_cache_lock(docname)
+
+	held.add(docname)
+	try:
+		locked_row = _lock_scan_row(docname, allow_snapshot_restart=True)
+		yield locked_row
+	finally:
+		held.discard(docname)
+		if cache_lock is not None and acquired_cache_lock:
+			try:
+				cache_lock.release()
+			except Exception:
+				pass
+
+
 def _format_skipped_rows_summary(skipped_rows) -> str:
 	parts = []
 	for row in skipped_rows or []:
@@ -1169,84 +1339,110 @@ def _format_skipped_rows_summary(skipped_rows) -> str:
 
 
 def _create_prescription_record(scan_doc, partial_sale_reason: str | None = None):
-	if scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription):
-		return scan_doc.prescription
+	with _scan_transition_lock(scan_doc.name) as locked_row:
+		existing_rx = _current_read_prescription(
+			(locked_row or {}).get("prescription") or scan_doc.prescription
+		)
+		if existing_rx:
+			scan_doc.prescription = existing_rx
+			return existing_rx
 
-	matched_rows, skipped_rows = assert_scan_ready_for_dispense(scan_doc, require_verified=True)
+		# Recover an already-created active Prescription linked via source_scan
+		# so a stale scan.prescription cannot produce a duplicate Prescription.
+		reverse_rx = _find_active_prescription_for_scan(scan_doc.name)
+		if reverse_rx:
+			if scan_doc.prescription != reverse_rx:
+				scan_doc.reload()
+				scan_doc.prescription = reverse_rx
+				scan_doc.flags.pharma_lifecycle_link = True
+				scan_doc.save()
+			return reverse_rx
 
-	rx_items = []
-	for row in matched_rows:
-		uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
-		rx_items.append(
+		scan_doc.reload()
+		if scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription):
+			return scan_doc.prescription
+
+		matched_rows, skipped_rows = assert_scan_ready_for_dispense(scan_doc, require_verified=True)
+
+		rx_items = []
+		for row in matched_rows:
+			uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
+			rx_items.append(
+				{
+					"item_code": row.matched_item,
+					"prescribed_qty": flt(row.qty) or 1,
+					"uom": uom,
+					"instructions": row.dosage_instruction or "",
+				}
+			)
+
+		explicit_reason = (partial_sale_reason or "").strip() or (
+			scan_doc.get("partial_sale_reason") or ""
+		).strip()
+		skip_summary = _format_skipped_rows_summary(skipped_rows)
+		if skipped_rows:
+			if explicit_reason and skip_summary not in explicit_reason:
+				effective_partial_reason = f"{explicit_reason} | {skip_summary}"
+			else:
+				effective_partial_reason = explicit_reason or skip_summary
+		else:
+			effective_partial_reason = explicit_reason
+
+		can_verify = bool({"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()))
+		rx = frappe.get_doc(
 			{
-				"item_code": row.matched_item,
-				"prescribed_qty": flt(row.qty) or 1,
-				"uom": uom,
-				"instructions": row.dosage_instruction or "",
+				"doctype": "Prescription",
+				"naming_series": "RX-.YYYY.-.#####",
+				"patient_name": scan_doc.patient_name,
+				"customer": scan_doc.customer or None,
+				"prescription_date": today(),
+				"attachment": scan_doc.prescription_image,
+				"consent_given": 1,
+				"source_scan": scan_doc.name,
+				"partial_dispense_reason": effective_partial_reason or None,
+				"status": "Verified" if can_verify else "Pending Verification",
+				"items": rx_items,
 			}
 		)
+		rx.flags.pharma_source_scan = scan_doc.name
+		rx.insert()
+		scan_doc.prescription = rx.name
+		if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
+			scan_doc.partial_sale_reason = effective_partial_reason
+		scan_doc.flags.pharma_lifecycle_link = True
+		scan_doc.save()
 
-	explicit_reason = (partial_sale_reason or "").strip() or (
-		scan_doc.get("partial_sale_reason") or ""
-	).strip()
-	skip_summary = _format_skipped_rows_summary(skipped_rows)
-	if skipped_rows:
-		if explicit_reason and skip_summary not in explicit_reason:
-			effective_partial_reason = f"{explicit_reason} | {skip_summary}"
-		else:
-			effective_partial_reason = explicit_reason or skip_summary
-	else:
-		effective_partial_reason = explicit_reason
+		if skipped_rows:
+			actor = frappe.session.user or "Administrator"
+			audit_msg = _(
+				"[Bán một phần / Bỏ qua dòng] Tạo đơn thuốc {0} từ phiên quét {1} (người thực hiện: {2}). "
+				"Dòng bỏ qua: {3}. Lý do: {4}"
+			).format(rx.name, scan_doc.name, actor, skip_summary, effective_partial_reason)
+			add_audit_comment("Prescription", rx.name, audit_msg)
+			add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
 
-	can_verify = bool({"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()))
-	rx = frappe.get_doc(
-		{
-			"doctype": "Prescription",
-			"naming_series": "RX-.YYYY.-.#####",
-			"patient_name": scan_doc.patient_name,
-			"customer": scan_doc.customer or None,
-			"prescription_date": today(),
-			"attachment": scan_doc.prescription_image,
-			"consent_given": 1,
-			"source_scan": scan_doc.name,
-			"partial_dispense_reason": effective_partial_reason or None,
-			"status": "Verified" if can_verify else "Pending Verification",
-			"items": rx_items,
-		}
-	)
-	rx.flags.pharma_source_scan = scan_doc.name
-	rx.insert()
-	scan_doc.prescription = rx.name
-	if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
-		scan_doc.partial_sale_reason = effective_partial_reason
-	scan_doc.flags.pharma_lifecycle_link = True
-	scan_doc.save()
-
-	if skipped_rows:
-		actor = frappe.session.user or "Administrator"
-		audit_msg = _(
-			"[Bán một phần / Bỏ qua dòng] Tạo đơn thuốc {0} từ phiên quét {1} (người thực hiện: {2}). "
-			"Dòng bỏ qua: {3}. Lý do: {4}"
-		).format(rx.name, scan_doc.name, actor, skip_summary, effective_partial_reason)
-		add_audit_comment("Prescription", rx.name, audit_msg)
-		add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
-
-	return rx.name
+		return rx.name
 
 
 @frappe.whitelist()
 def create_prescription_from_scan(docname: str, partial_sale_reason: str = ""):
-	scan_doc = frappe.get_doc("Prescription Scan", docname)
-	scan_doc.check_permission("write")
-	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
-		frappe.throw(
-			_("Chỉ Dược sĩ (Pharma Pharmacist) mới được tạo Đơn thuốc từ phiên quét AI."),
-			frappe.PermissionError,
-		)
-	if not scan_doc.verified_by_pharmacist:
-		frappe.throw(_("Pharmacist must verify the scanned result before creating a Prescription."))
-	rx_name = _create_prescription_record(scan_doc, partial_sale_reason=partial_sale_reason)
-	return {"prescription": rx_name}
+	with _scan_transition_lock(docname) as locked_row:
+		scan_doc = frappe.get_doc("Prescription Scan", docname)
+		scan_doc.check_permission("write")
+		if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
+			frappe.throw(
+				_("Chỉ Dược sĩ (Pharma Pharmacist) mới được tạo Đơn thuốc từ phiên quét AI."),
+				frappe.PermissionError,
+			)
+		if not scan_doc.verified_by_pharmacist:
+			frappe.throw(_("Pharmacist must verify the scanned result before creating a Prescription."))
+
+		existing_rx = _current_read_prescription((locked_row or {}).get("prescription"))
+		if existing_rx:
+			return {"prescription": existing_rx}
+
+		rx_name = _create_prescription_record(scan_doc, partial_sale_reason=partial_sale_reason)
+		return {"prescription": rx_name}
 
 
 def _analyze_prescription_vs_scan(rx_items, scan_items) -> dict:
@@ -1289,221 +1485,285 @@ def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
 
 @frappe.whitelist()
 def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
-	scan_doc = frappe.get_doc("Prescription Scan", docname)
-	scan_doc.check_permission("write")
-	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
-		frappe.throw(
-			_("Chỉ Dược sĩ (Pharma Pharmacist) mới được tạo Hóa đơn bán từ phiên quét AI."),
-			frappe.PermissionError,
+	with _scan_transition_lock(docname) as locked_row:
+		scan_doc = frappe.get_doc("Prescription Scan", docname)
+		scan_doc.check_permission("write")
+		if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
+			frappe.throw(
+				_("Chỉ Dược sĩ (Pharma Pharmacist) mới được tạo Hóa đơn bán từ phiên quét AI."),
+				frappe.PermissionError,
+			)
+		if not scan_doc.verified_by_pharmacist:
+			frappe.throw(_("Pharmacist verification is required before creating a Sales Invoice."))
+
+		# AI-R1.8 (#76): Check current-read locked row first so overlapping
+		# requests always reuse the Sales Invoice just committed by a peer.
+		locked_inv = _current_read_active_invoice(
+			(locked_row or {}).get("sales_invoice") or scan_doc.sales_invoice
 		)
-	if not scan_doc.verified_by_pharmacist:
-		frappe.throw(_("Pharmacist verification is required before creating a Sales Invoice."))
-	if scan_doc.sales_invoice and frappe.db.exists("Sales Invoice", scan_doc.sales_invoice):
-		inv_docstatus = cint(frappe.db.get_value("Sales Invoice", scan_doc.sales_invoice, "docstatus"))
+		if locked_inv:
+			inv_docstatus = cint(locked_inv["docstatus"])
+			return {
+				"sales_invoice": locked_inv["name"],
+				"prescription": (locked_row or {}).get("prescription") or scan_doc.prescription,
+				"docstatus": inv_docstatus,
+				"scan_status": (locked_row or {}).get("scan_status")
+				or ("Invoiced" if inv_docstatus == 1 else "Invoice Draft"),
+			}
+
+		effective_rx = _current_read_prescription(
+			(locked_row or {}).get("prescription") or scan_doc.prescription
+		) or _find_active_prescription_for_scan(scan_doc.name)
+		if effective_rx:
+			submitted_inv = _find_submitted_invoice_for_prescription(effective_rx)
+			if submitted_inv:
+				if (
+					scan_doc.sales_invoice != submitted_inv["name"]
+					or scan_doc.prescription != effective_rx
+					or scan_doc.scan_status != "Invoiced"
+				):
+					if not frappe.db.exists("Prescription", effective_rx):
+						frappe.db.commit()
+						locked_row = _lock_scan_row(docname)
+						scan_doc = frappe.get_doc("Prescription Scan", docname)
+					scan_doc.prescription = effective_rx
+					scan_doc.sales_invoice = submitted_inv["name"]
+					scan_doc.scan_status = "Invoiced"
+					scan_doc.flags.pharma_lifecycle_link = True
+					scan_doc.save()
+				return {
+					"sales_invoice": submitted_inv["name"],
+					"prescription": effective_rx,
+					"docstatus": cint(submitted_inv["docstatus"]),
+					"scan_status": "Invoiced",
+				}
+			if not frappe.db.exists("Prescription", effective_rx):
+				# Another transaction committed this Prescription after our REPEATABLE READ
+				# snapshot started; refresh the read view and re-acquire the row lock.
+				frappe.db.commit()
+				locked_row = _lock_scan_row(docname)
+				scan_doc = frappe.get_doc("Prescription Scan", docname)
+				locked_inv = _current_read_active_invoice(
+					(locked_row or {}).get("sales_invoice") or scan_doc.sales_invoice
+				)
+				if locked_inv:
+					inv_docstatus = cint(locked_inv["docstatus"])
+					return {
+						"sales_invoice": locked_inv["name"],
+						"prescription": (locked_row or {}).get("prescription") or scan_doc.prescription,
+						"docstatus": inv_docstatus,
+						"scan_status": (locked_row or {}).get("scan_status")
+						or ("Invoiced" if inv_docstatus == 1 else "Invoice Draft"),
+					}
+			if scan_doc.prescription != effective_rx:
+				scan_doc.prescription = effective_rx
+				scan_doc.flags.pharma_lifecycle_link = True
+				scan_doc.save()
+
+		sales_warehouse = frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+		if not sales_warehouse:
+			frappe.throw(_("Configure Pharmacy Settings first."))
+
+		# AI-R1.3 (#54): Unconditionally enforce private evidence, consent, verification,
+		# and zero unresolved rows on EVERY path (even when a Prescription already exists).
+		matched_rows, skipped_rows = assert_scan_ready_for_dispense(scan_doc, require_verified=True)
+		explicit_reason = (partial_sale_reason or "").strip() or (
+			scan_doc.get("partial_sale_reason") or ""
+		).strip()
+
+		has_rx = bool(scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription))
+		if not has_rx:
+			has_etc = any(
+				cint(row.is_prescription_drug)
+				or cint(frappe.get_cached_value("Item", row.matched_item, "pharma_is_prescription_drug"))
+				for row in matched_rows
+			)
+			if has_etc:
+				rx_name = _create_prescription_record(scan_doc, partial_sale_reason=explicit_reason)
+				scan_doc.prescription = rx_name
+				has_rx = True
+
+		company = frappe.db.get_value("Warehouse", sales_warehouse, "company")
+		company_currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
+		customer = (scan_doc.customer or "").strip()
+		if not customer:
+			frappe.throw(_("Vui lòng chọn Khách hàng."))
+		if not frappe.db.exists("Customer", {"name": customer, "disabled": 0}):
+			frappe.throw(_("Khách hàng {0} không tồn tại hoặc đã bị vô hiệu hóa.").format(customer))
+
+		selling_pl = (
+			frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling"
+		)
+		if not frappe.db.exists("Price List", selling_pl):
+			selling_pl = None
+
+		inv = frappe.new_doc("Sales Invoice")
+		inv.company = company
+		inv.customer = customer
+		inv.currency = company_currency
+		inv.conversion_rate = 1
+		if selling_pl:
+			inv.selling_price_list = selling_pl
+			inv.price_list_currency = (
+				frappe.db.get_value("Price List", selling_pl, "currency") or company_currency
+			)
+			inv.plc_conversion_rate = 1
+		inv.posting_date = today()
+		inv.due_date = today()
+		inv.update_stock = 1
+		inv.set_warehouse = sales_warehouse
+
+		partial_audit_parts = []
+		effective_partial_reason = explicit_reason
+		if skipped_rows:
+			skip_summary = _format_skipped_rows_summary(skipped_rows)
+			partial_audit_parts.append(_("Bỏ qua dòng phiên quét: {0}").format(skip_summary))
+			if effective_partial_reason and skip_summary not in effective_partial_reason:
+				effective_partial_reason = f"{effective_partial_reason} | {skip_summary}"
+			elif not effective_partial_reason:
+				effective_partial_reason = skip_summary
+
+		rx = None
+		serial_by_item = {row.matched_item: row.serial_no for row in matched_rows if row.get("serial_no")}
+		if has_rx:
+			rx = validate_verified_prescription(scan_doc.prescription)
+			inv.pharma_prescription = rx.name
+			comparison = _analyze_prescription_vs_scan(rx.items, matched_rows)
+			if comparison["omission_diffs"]:
+				rx_reason = effective_partial_reason or (rx.get("partial_dispense_reason") or "").strip()
+				if not rx_reason:
+					frappe.throw(
+						_(
+							"Đơn thuốc {0} lược bớt hoặc giảm số lượng so với phiên quét {1}: {2}. "
+							"Bắt buộc nhập Lý do bán một phần (partial_sale_reason) để tiếp tục."
+						).format(rx.name, scan_doc.name, "; ".join(comparison["omission_diffs"])),
+						title=_("Thiếu lý do bán một phần"),
+					)
+				effective_partial_reason = rx_reason
+				partial_audit_parts.append(
+					_("Đơn thuốc lược bớt/giảm so với phiên quét: {0}").format(
+						"; ".join(comparison["omission_diffs"])
+					)
+				)
+			elif comparison["all_diffs"]:
+				frappe.msgprint(
+					_(
+						"Đơn thuốc {0} và phiên quét đang khác nhau ở: {1}. Hóa đơn sẽ dùng số liệu của đơn thuốc."
+					).format(rx.name, "; ".join(comparison["all_diffs"])),
+					indicator="orange",
+					alert=True,
+				)
+			batch_by_item = {
+				row.matched_item: row.suggested_batch for row in matched_rows if row.suggested_batch
+			}
+			for row in rx.items:
+				uom = row.uom or frappe.db.get_value("Item", row.item_code, "stock_uom")
+				item_entry = {
+					"item_code": row.item_code,
+					"qty": flt(row.prescribed_qty) or 1,
+					"uom": uom,
+					"warehouse": sales_warehouse,
+				}
+				_attach_batch_and_serial(
+					item_entry,
+					row.item_code,
+					item_entry["qty"],
+					sales_warehouse,
+					suggested_batch=batch_by_item.get(row.item_code),
+					saved_serial_no=serial_by_item.get(row.item_code),
+				)
+				inv.append("items", item_entry)
+		else:
+			for row in matched_rows:
+				uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
+				item_entry = {
+					"item_code": row.matched_item,
+					"qty": flt(row.qty) or 1,
+					"uom": uom,
+					"warehouse": sales_warehouse,
+				}
+				_attach_batch_and_serial(
+					item_entry,
+					row.matched_item,
+					item_entry["qty"],
+					sales_warehouse,
+					suggested_batch=row.suggested_batch,
+					saved_serial_no=row.get("serial_no"),
+				)
+				inv.append("items", item_entry)
+
+		if effective_partial_reason:
+			inv.pharma_partial_sale_reason = effective_partial_reason
+
+		assert_prescription_allowed(inv.items, inv.get("pharma_prescription"), invoice_name=inv.name)
+		inv.insert()
+		if cint(frappe.db.get_single_value("Pharmacy Settings", "auto_submit_scan_invoice")):
+			inv.submit()
+		scan_doc.sales_invoice = inv.name
+		scan_doc.scan_status = "Invoiced" if inv.docstatus == 1 else "Invoice Draft"
+		if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
+			scan_doc.partial_sale_reason = effective_partial_reason
+		scan_doc.flags.pharma_lifecycle_link = True
+		scan_doc.save()
+
+		if partial_audit_parts and effective_partial_reason:
+			actor = frappe.session.user or "Administrator"
+			audit_msg = _(
+				"[Bán một phần / Lược dòng] Tạo hóa đơn {0} từ phiên quét {1} (người lập: {2}). {3}. Lý do: {4}"
+			).format(
+				inv.name,
+				scan_doc.name,
+				actor,
+				"; ".join(partial_audit_parts),
+				effective_partial_reason,
+			)
+			add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
+			if rx:
+				if not (rx.get("partial_dispense_reason") or "").strip():
+					frappe.db.set_value(
+						"Prescription", rx.name, "partial_dispense_reason", effective_partial_reason
+					)
+				add_audit_comment("Prescription", rx.name, audit_msg)
+
 		return {
-			"sales_invoice": scan_doc.sales_invoice,
+			"sales_invoice": inv.name,
 			"prescription": scan_doc.prescription,
-			"docstatus": inv_docstatus,
+			"docstatus": inv.docstatus,
 			"scan_status": scan_doc.scan_status,
 		}
-
-	sales_warehouse = frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
-	if not sales_warehouse:
-		frappe.throw(_("Configure Pharmacy Settings first."))
-
-	# AI-R1.3 (#54): Unconditionally enforce private evidence, consent, verification,
-	# and zero unresolved rows on EVERY path (even when a Prescription already exists).
-	matched_rows, skipped_rows = assert_scan_ready_for_dispense(scan_doc, require_verified=True)
-	explicit_reason = (partial_sale_reason or "").strip() or (
-		scan_doc.get("partial_sale_reason") or ""
-	).strip()
-
-	has_rx = bool(scan_doc.prescription and frappe.db.exists("Prescription", scan_doc.prescription))
-	if not has_rx:
-		has_etc = any(
-			cint(row.is_prescription_drug)
-			or cint(frappe.get_cached_value("Item", row.matched_item, "pharma_is_prescription_drug"))
-			for row in matched_rows
-		)
-		if has_etc:
-			_create_prescription_record(scan_doc, partial_sale_reason=explicit_reason)
-			has_rx = True
-
-	company = frappe.db.get_value("Warehouse", sales_warehouse, "company")
-	company_currency = frappe.db.get_value("Company", company, "default_currency") or "VND"
-	customer = (scan_doc.customer or "").strip()
-	if not customer:
-		frappe.throw(_("Vui lòng chọn Khách hàng."))
-	if not frappe.db.exists("Customer", {"name": customer, "disabled": 0}):
-		frappe.throw(_("Khách hàng {0} không tồn tại hoặc đã bị vô hiệu hóa.").format(customer))
-
-	selling_pl = frappe.db.get_single_value("Selling Settings", "selling_price_list") or "Standard Selling"
-	if not frappe.db.exists("Price List", selling_pl):
-		selling_pl = None
-
-	inv = frappe.new_doc("Sales Invoice")
-	inv.company = company
-	inv.customer = customer
-	inv.currency = company_currency
-	inv.conversion_rate = 1
-	if selling_pl:
-		inv.selling_price_list = selling_pl
-		inv.price_list_currency = (
-			frappe.db.get_value("Price List", selling_pl, "currency") or company_currency
-		)
-		inv.plc_conversion_rate = 1
-	inv.posting_date = today()
-	inv.due_date = today()
-	inv.update_stock = 1
-	inv.set_warehouse = sales_warehouse
-
-	partial_audit_parts = []
-	effective_partial_reason = explicit_reason
-	if skipped_rows:
-		skip_summary = _format_skipped_rows_summary(skipped_rows)
-		partial_audit_parts.append(_("Bỏ qua dòng phiên quét: {0}").format(skip_summary))
-		if effective_partial_reason and skip_summary not in effective_partial_reason:
-			effective_partial_reason = f"{effective_partial_reason} | {skip_summary}"
-		elif not effective_partial_reason:
-			effective_partial_reason = skip_summary
-
-	rx = None
-	serial_by_item = {row.matched_item: row.serial_no for row in matched_rows if row.get("serial_no")}
-	if has_rx:
-		rx = validate_verified_prescription(scan_doc.prescription)
-		inv.pharma_prescription = rx.name
-		comparison = _analyze_prescription_vs_scan(rx.items, matched_rows)
-		if comparison["omission_diffs"]:
-			rx_reason = effective_partial_reason or (rx.get("partial_dispense_reason") or "").strip()
-			if not rx_reason:
-				frappe.throw(
-					_(
-						"Đơn thuốc {0} lược bớt hoặc giảm số lượng so với phiên quét {1}: {2}. "
-						"Bắt buộc nhập Lý do bán một phần (partial_sale_reason) để tiếp tục."
-					).format(rx.name, scan_doc.name, "; ".join(comparison["omission_diffs"])),
-					title=_("Thiếu lý do bán một phần"),
-				)
-			effective_partial_reason = rx_reason
-			partial_audit_parts.append(
-				_("Đơn thuốc lược bớt/giảm so với phiên quét: {0}").format(
-					"; ".join(comparison["omission_diffs"])
-				)
-			)
-		elif comparison["all_diffs"]:
-			frappe.msgprint(
-				_(
-					"Đơn thuốc {0} và phiên quét đang khác nhau ở: {1}. Hóa đơn sẽ dùng số liệu của đơn thuốc."
-				).format(rx.name, "; ".join(comparison["all_diffs"])),
-				indicator="orange",
-				alert=True,
-			)
-		batch_by_item = {row.matched_item: row.suggested_batch for row in matched_rows if row.suggested_batch}
-		for row in rx.items:
-			uom = row.uom or frappe.db.get_value("Item", row.item_code, "stock_uom")
-			item_entry = {
-				"item_code": row.item_code,
-				"qty": flt(row.prescribed_qty) or 1,
-				"uom": uom,
-				"warehouse": sales_warehouse,
-			}
-			_attach_batch_and_serial(
-				item_entry,
-				row.item_code,
-				item_entry["qty"],
-				sales_warehouse,
-				suggested_batch=batch_by_item.get(row.item_code),
-				saved_serial_no=serial_by_item.get(row.item_code),
-			)
-			inv.append("items", item_entry)
-	else:
-		for row in matched_rows:
-			uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
-			item_entry = {
-				"item_code": row.matched_item,
-				"qty": flt(row.qty) or 1,
-				"uom": uom,
-				"warehouse": sales_warehouse,
-			}
-			_attach_batch_and_serial(
-				item_entry,
-				row.matched_item,
-				item_entry["qty"],
-				sales_warehouse,
-				suggested_batch=row.suggested_batch,
-				saved_serial_no=row.get("serial_no"),
-			)
-			inv.append("items", item_entry)
-
-	if effective_partial_reason:
-		inv.pharma_partial_sale_reason = effective_partial_reason
-
-	assert_prescription_allowed(inv.items, inv.get("pharma_prescription"), invoice_name=inv.name)
-	inv.insert()
-	if cint(frappe.db.get_single_value("Pharmacy Settings", "auto_submit_scan_invoice")):
-		inv.submit()
-	scan_doc.sales_invoice = inv.name
-	scan_doc.scan_status = "Invoiced" if inv.docstatus == 1 else "Invoice Draft"
-	if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
-		scan_doc.partial_sale_reason = effective_partial_reason
-	scan_doc.flags.pharma_lifecycle_link = True
-	scan_doc.save()
-
-	if partial_audit_parts and effective_partial_reason:
-		actor = frappe.session.user or "Administrator"
-		audit_msg = _(
-			"[Bán một phần / Lược dòng] Tạo hóa đơn {0} từ phiên quét {1} (người lập: {2}). {3}. Lý do: {4}"
-		).format(
-			inv.name,
-			scan_doc.name,
-			actor,
-			"; ".join(partial_audit_parts),
-			effective_partial_reason,
-		)
-		add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
-		if rx:
-			if not (rx.get("partial_dispense_reason") or "").strip():
-				frappe.db.set_value(
-					"Prescription", rx.name, "partial_dispense_reason", effective_partial_reason
-				)
-			add_audit_comment("Prescription", rx.name, audit_msg)
-
-	return {
-		"sales_invoice": inv.name,
-		"prescription": scan_doc.prescription,
-		"docstatus": inv.docstatus,
-		"scan_status": scan_doc.scan_status,
-	}
 
 
 @frappe.whitelist()
 def unlink_scan_draft_invoice(docname: str):
 	"""Unlink a draft Sales Invoice from Prescription Scan and revert scan_status to Scanned."""
-	scan_doc = frappe.get_doc("Prescription Scan", docname)
-	scan_doc.check_permission("write")
-	if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
-		frappe.throw(
-			_("Chỉ Dược sĩ (Pharma Pharmacist) mới được hủy liên kết hóa đơn nháp trên phiên quét AI."),
-			frappe.PermissionError,
-		)
-	if not scan_doc.sales_invoice:
+	with _scan_transition_lock(docname):
+		scan_doc = frappe.get_doc("Prescription Scan", docname)
+		scan_doc.check_permission("write")
+		if not {"System Manager", "Pharma Pharmacist"}.intersection(frappe.get_roles()):
+			frappe.throw(
+				_("Chỉ Dược sĩ (Pharma Pharmacist) mới được hủy liên kết hóa đơn nháp trên phiên quét AI."),
+				frappe.PermissionError,
+			)
+		if not scan_doc.sales_invoice:
+			return {
+				"name": scan_doc.name,
+				"scan_status": scan_doc.scan_status,
+				"sales_invoice": None,
+			}
+		if frappe.db.exists("Sales Invoice", scan_doc.sales_invoice):
+			inv_docstatus = cint(frappe.db.get_value("Sales Invoice", scan_doc.sales_invoice, "docstatus"))
+			if inv_docstatus == 1:
+				frappe.throw(
+					_("Hóa đơn {0} đã Submit; vui lòng hủy hóa đơn trước khi hủy liên kết.").format(
+						scan_doc.sales_invoice
+					)
+				)
+		scan_doc.sales_invoice = None
+		scan_doc.scan_status = "Scanned"
+		scan_doc.flags.pharma_lifecycle_link = True
+		scan_doc.save()
 		return {
 			"name": scan_doc.name,
 			"scan_status": scan_doc.scan_status,
 			"sales_invoice": None,
 		}
-	if frappe.db.exists("Sales Invoice", scan_doc.sales_invoice):
-		inv_docstatus = cint(frappe.db.get_value("Sales Invoice", scan_doc.sales_invoice, "docstatus"))
-		if inv_docstatus == 1:
-			frappe.throw(
-				_("Hóa đơn {0} đã Submit; vui lòng hủy hóa đơn trước khi hủy liên kết.").format(
-					scan_doc.sales_invoice
-				)
-			)
-	scan_doc.sales_invoice = None
-	scan_doc.scan_status = "Scanned"
-	scan_doc.save()
-	return {
-		"name": scan_doc.name,
-		"scan_status": scan_doc.scan_status,
-		"sales_invoice": None,
-	}

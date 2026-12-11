@@ -15,6 +15,7 @@ Run with:
 
 import datetime
 import json
+import threading
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
@@ -2983,3 +2984,227 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 			self.assertNotIn(secret_key, body)
 			self.assertNotIn(patient_pii, body)
 			self.assertNotIn(b64_chunk, body)
+
+	def test_idempotent_retries_and_reverse_link_recovery_for_rx_and_invoice(self):
+		"""AI-R1.8 (#76): Row lock FOR UPDATE, retried calls, and reverse-link recovery prevent duplicates."""
+		frappe.set_user(GATE_PHARMACIST)
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+					"is_prescription_drug": 1,
+				}
+			],
+			verified=1,
+		)
+
+		# 1. Verify _lock_scan_row issues FOR UPDATE on tabPrescription Scan
+		seen_sql = []
+		real_sql = frappe.db.sql
+
+		def spy_sql(query, *args, **kwargs):
+			seen_sql.append(str(query))
+			return real_sql(query, *args, **kwargs)
+
+		with patch.object(frappe.db, "sql", side_effect=spy_sql):
+			rx1 = create_prescription_from_scan(scan.name)["prescription"]
+			rx2 = create_prescription_from_scan(scan.name)["prescription"]
+
+		self.assertEqual(rx1, rx2)
+		self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan.name}), 1)
+		self.assertTrue(
+			any("tabPrescription Scan" in q and "FOR UPDATE" in q.upper() for q in seen_sql),
+			"Expected SELECT ... FOR UPDATE on tabPrescription Scan",
+		)
+
+		# 2. Reverse-link recovery: stale blank scan.prescription must re-link existing Rx, not duplicate
+		frappe.db.set_value("Prescription Scan", scan.name, "prescription", None, update_modified=False)
+		rx3 = create_prescription_from_scan(scan.name)["prescription"]
+		self.assertEqual(rx3, rx1)
+		self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan.name}), 1)
+		self.assertEqual(frappe.db.get_value("Prescription Scan", scan.name, "prescription"), rx1)
+
+		# 3. Retried create_sales_invoice_from_scan returns the exact same Draft invoice
+		inv1 = create_sales_invoice_from_scan(scan.name)
+		inv2 = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(inv1["sales_invoice"], inv2["sales_invoice"])
+		self.assertEqual(
+			frappe.db.count("Sales Invoice", {"pharma_prescription": rx1, "docstatus": ["in", [0, 1]]}),
+			1,
+		)
+
+		# 4. Submit invoice, simulate stale blank scan.sales_invoice -> recovers submitted invoice
+		inv_doc = frappe.get_doc("Sales Invoice", inv1["sales_invoice"])
+		inv_doc.submit()
+		frappe.db.set_value(
+			"Prescription Scan",
+			scan.name,
+			{"sales_invoice": None, "scan_status": "Scanned"},
+			update_modified=False,
+		)
+		inv3 = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(inv3["sales_invoice"], inv1["sales_invoice"])
+		self.assertEqual(inv3["docstatus"], 1)
+		self.assertEqual(inv3["scan_status"], "Invoiced")
+		self.assertEqual(
+			frappe.db.count("Sales Invoice", {"pharma_prescription": rx1, "docstatus": ["in", [0, 1]]}),
+			1,
+		)
+
+	def test_concurrent_create_prescription_and_invoice_from_same_scan_never_duplicates(self):
+		"""AI-R1.8 (#76): Overlapping concurrent threads create at most 1 Rx and 1 Sales Invoice per scan."""
+		site = frappe.local.site
+		sites_path = frappe.local.sites_path
+		created_files = []
+		created_scans = []
+
+		def make_committed_etc_scan(label):
+			frappe.set_user(GATE_PHARMACIST)
+			fdoc = create_test_file(
+				filename=f"rx_conc_{label}_{frappe.generate_hash(length=6)}.png",
+				owner=GATE_PHARMACIST,
+			)
+			created_files.append(fdoc.name)
+			scan = frappe.get_doc(
+				{
+					"doctype": "Prescription Scan",
+					"patient_name": f"Concurrent Patient {label}",
+					"customer": CUSTOMER,
+					"prescription_image": fdoc.file_url,
+					"consent_given": 1,
+					"scan_status": "Scanned",
+					"verified_by_pharmacist": 1,
+					"items": [
+						{
+							"extracted_drug_name": "Amoxicillin 500mg",
+							"matched_item": GATE_ETC_ITEM,
+							"qty": 2,
+							"uom": "Viên",
+							"is_prescription_drug": 1,
+						}
+					],
+				}
+			).insert(ignore_permissions=True)
+			created_scans.append(scan.name)
+			frappe.db.commit()
+			return scan.name
+
+		def run_pair(target_fn, docname, *, disable_cache_lock=False):
+			barrier = threading.Barrier(2)
+			results = []
+			errors = []
+
+			def worker():
+				try:
+					frappe.init(site=site, sites_path=sites_path)
+					frappe.connect()
+					frappe.set_user(GATE_PHARMACIST)
+					# Open a read view before waiting to verify REPEATABLE READ safety too.
+					frappe.db.get_value("Prescription Scan", docname, "scan_status")
+					barrier.wait(timeout=15)
+					res = target_fn(docname)
+					frappe.db.commit()
+					results.append(res)
+				except Exception as exc:
+					try:
+						frappe.db.rollback()
+					except Exception:
+						pass
+					errors.append(exc)
+				finally:
+					frappe.destroy()
+
+			t1 = threading.Thread(target=worker)
+			t2 = threading.Thread(target=worker)
+			if disable_cache_lock:
+				with patch.object(pai, "_acquire_scan_cache_lock", return_value=(None, False)):
+					t1.start()
+					t2.start()
+					t1.join(timeout=30)
+					t2.join(timeout=30)
+			else:
+				t1.start()
+				t2.start()
+				t1.join(timeout=30)
+				t2.join(timeout=30)
+			self.assertFalse(t1.is_alive(), "Worker thread 1 timed out")
+			self.assertFalse(t2.is_alive(), "Worker thread 2 timed out")
+			self.assertEqual(errors, [], f"Concurrent workers raised errors: {errors!r}")
+			self.assertEqual(len(results), 2)
+			return results
+
+		try:
+			# Case 1: Concurrent create_prescription_from_scan
+			scan_rx = make_committed_etc_scan("rx")
+			rx_results = run_pair(create_prescription_from_scan, scan_rx)
+			frappe.db.commit()
+			self.assertEqual(rx_results[0]["prescription"], rx_results[1]["prescription"])
+			self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan_rx}), 1)
+
+			# Case 2: Concurrent create_sales_invoice_from_scan (creates Rx + Draft Invoice atomically)
+			scan_inv = make_committed_etc_scan("inv")
+			inv_results = run_pair(create_sales_invoice_from_scan, scan_inv)
+			frappe.db.commit()
+			self.assertEqual(inv_results[0]["prescription"], inv_results[1]["prescription"])
+			self.assertEqual(inv_results[0]["sales_invoice"], inv_results[1]["sales_invoice"])
+			self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan_inv}), 1)
+			self.assertEqual(
+				frappe.db.count("Sales Invoice", {"pharma_prescription": inv_results[0]["prescription"]}),
+				1,
+			)
+
+			# Case 3: Concurrent create_sales_invoice_from_scan with Redis offline (DB FOR UPDATE only)
+			scan_db_only = make_committed_etc_scan("dbonly")
+			db_results = run_pair(create_sales_invoice_from_scan, scan_db_only, disable_cache_lock=True)
+			frappe.db.commit()
+			self.assertEqual(db_results[0]["prescription"], db_results[1]["prescription"])
+			self.assertEqual(db_results[0]["sales_invoice"], db_results[1]["sales_invoice"])
+			self.assertEqual(frappe.db.count("Prescription", {"source_scan": scan_db_only}), 1)
+			self.assertEqual(
+				frappe.db.count("Sales Invoice", {"pharma_prescription": db_results[0]["prescription"]}),
+				1,
+			)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.db.commit()
+			for scan_name in created_scans:
+				rx_names = frappe.get_all("Prescription", filters={"source_scan": scan_name}, pluck="name")
+				inv_names = set()
+				scan_inv_name = frappe.db.get_value("Prescription Scan", scan_name, "sales_invoice")
+				if scan_inv_name:
+					inv_names.add(scan_inv_name)
+				for rx_name in rx_names:
+					for si_name in frappe.get_all(
+						"Sales Invoice", filters={"pharma_prescription": rx_name}, pluck="name"
+					):
+						inv_names.add(si_name)
+				frappe.db.set_value(
+					"Prescription Scan",
+					scan_name,
+					{"sales_invoice": None, "prescription": None, "prescription_image": None},
+					update_modified=False,
+				)
+				for si_name in inv_names:
+					if frappe.db.exists("Sales Invoice", si_name):
+						si = frappe.get_doc("Sales Invoice", si_name)
+						if si.docstatus == 1:
+							si.cancel()
+						frappe.delete_doc("Sales Invoice", si_name, force=True, ignore_permissions=True)
+				if frappe.db.exists("Prescription Scan", scan_name):
+					frappe.delete_doc("Prescription Scan", scan_name, force=True, ignore_permissions=True)
+				for rx_name in rx_names:
+					if frappe.db.exists("Prescription", rx_name):
+						frappe.db.set_value(
+							"Prescription",
+							rx_name,
+							{"source_scan": None, "attachment": None},
+							update_modified=False,
+						)
+						frappe.delete_doc("Prescription", rx_name, force=True, ignore_permissions=True)
+			for file_name in created_files:
+				if frappe.db.exists("File", file_name):
+					frappe.delete_doc("File", file_name, force=True, ignore_permissions=True)
+			frappe.db.commit()
