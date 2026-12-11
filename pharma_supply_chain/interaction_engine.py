@@ -86,7 +86,12 @@ def evaluate_ingredients(ingredients: Iterable[str], on_date=None) -> dict:
 			findings_by_key.setdefault(key, finding)
 	findings = sorted(
 		findings_by_key.values(),
-		key=lambda f: (SEVERITY_RANK.get(f["severity"], 4), f["ingredient_a"], f["ingredient_b"], f["rule"] or ""),
+		key=lambda f: (
+			SEVERITY_RANK.get(f["severity"], 4),
+			f["ingredient_a"],
+			f["ingredient_b"],
+			f["rule"] or "",
+		),
 	)
 	pairs_with_rules = len({(f["ingredient_a"], f["ingredient_b"]) for f in findings})
 	if len(unique) < 2:
