@@ -1480,13 +1480,16 @@ class TestAIScanSerialItems(IntegrationTestCase):
 				"prescription_image": fdoc.file_url,
 				"consent_given": 1,
 				"scan_status": "Scanned",
-				"verified_by_pharmacist": 1,
+				"verified_by_pharmacist": 0,
 			}
 		).insert(ignore_permissions=True)
 		update_prescription_scan(
 			name=scan.name,
 			items=[{"extracted_drug_name": item_code, "matched_item": item_code, "qty": qty}],
 		)
+		scan.reload()
+		scan.verified_by_pharmacist = 1
+		scan.save(ignore_permissions=True)
 		scan.reload()
 		return scan
 
@@ -2773,6 +2776,10 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertEqual(scan.items[0].resolution_status, "Matched")
 		self.assertFalse(scan.items[0].candidate_items)
 		self.assertEqual(scan.items[1].resolution_status, "Skipped")
+		# AI-R1.6 (#74): Material edit of items cleared prior verification; pharmacist must re-verify.
+		self.assertEqual(scan.verified_by_pharmacist, 0)
+		scan.verified_by_pharmacist = 1
+		scan.save()
 
 		rx_res = create_prescription_from_scan(scan.name)
 		self.assertTrue(rx_res["prescription"])
@@ -2782,3 +2789,111 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		inv.submit()
 		scan.reload()
 		self.assertEqual(scan.scan_status, "Invoiced")
+
+	def test_material_edits_after_verification_reject_non_verifier_and_revoke_for_verifier(self):
+		"""AI-R1.6 (#74): non-verifiers cannot alter verified scan; verifier edits revoke verification + audit."""
+		sales_mgr = "gate_sales_mgr@example.com"
+		if not frappe.db.exists("User", sales_mgr):
+			u = frappe.new_doc("User")
+			u.email = sales_mgr
+			u.first_name = "Gate Sales Mgr"
+			u.user_type = "System User"
+			u.send_welcome_email = 0
+			u.insert(ignore_permissions=True)
+		else:
+			u = frappe.get_doc("User", sales_mgr)
+		u.set("roles", [{"role": "Sales Manager"}])
+		u.save(ignore_permissions=True)
+
+		frappe.set_user(GATE_PHARMACIST)
+		scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "PAI Gate Paracetamol 500mg",
+					"matched_item": GATE_OTC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+				}
+			],
+			verified=1,
+		)
+		self.assertEqual(scan.verified_by_pharmacist, 1)
+		self.assertEqual(scan.verified_by, GATE_PHARMACIST)
+
+		# 1. Sales User & Sales Manager are blocked on BOTH Portal API and generic ORM save + re-scan
+		for non_verifier in (GATE_SALES_USER, sales_mgr):
+			frappe.set_user(non_verifier)
+			with self.assertRaises(frappe.PermissionError):
+				update_prescription_scan(
+					name=scan.name,
+					items=[{"extracted_drug_name": "Tampered", "matched_item": GATE_OTC_ITEM, "qty": 99}],
+				)
+			doc = frappe.get_doc("Prescription Scan", scan.name)
+			doc.patient_name = "Tampered Patient"
+			with self.assertRaises(frappe.PermissionError):
+				doc.save()
+			with self.assertRaises(frappe.PermissionError):
+				scan_prescription(scan.name)
+
+		# Verification remains intact after blocked tamper attempts
+		frappe.set_user("Administrator")
+		scan.reload()
+		self.assertEqual(scan.verified_by_pharmacist, 1)
+		self.assertEqual(scan.patient_name, "PAI Gate Scan Patient")
+
+		# 2. Pharmacist material edit via Portal API atomically revokes verification + records audit comment
+		frappe.set_user(GATE_PHARMACIST)
+		updated = update_prescription_scan(
+			name=scan.name,
+			items=[
+				{
+					"extracted_drug_name": "PAI Gate Paracetamol 500mg",
+					"matched_item": GATE_OTC_ITEM,
+					"qty": 6,
+					"uom": "Viên",
+				}
+			],
+		)
+		self.assertEqual(updated["verified_by_pharmacist"], 0)
+		self.assertFalse(updated["verified_by"])
+		self.assertFalse(updated["verified_on"])
+
+		# Cannot create Rx or Invoice until re-verified
+		with self.assertRaises(frappe.ValidationError):
+			create_prescription_from_scan(scan.name)
+		with self.assertRaises(frappe.ValidationError):
+			create_sales_invoice_from_scan(scan.name)
+
+		comments = frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Prescription Scan", "reference_name": scan.name},
+			pluck="content",
+		)
+		self.assertTrue(any("[Thu hồi xác minh]" in (c or "") and "items" in (c or "") for c in comments))
+
+		# 3. Re-verify, then test generic ORM edit (replacing prescription_image) ALSO revokes verification
+		scan.reload()
+		scan.verified_by_pharmacist = 1
+		scan.save()
+		self.assertEqual(scan.verified_by_pharmacist, 1)
+
+		new_file = create_test_file(
+			filename=f"rx_replace_{frappe.generate_hash(length=6)}.jpg",
+			content=make_jpeg_bytes(),
+			owner=GATE_PHARMACIST,
+		)
+		scan.prescription_image = new_file.file_url
+		scan.save()
+		scan.reload()
+		self.assertEqual(scan.verified_by_pharmacist, 0)
+		self.assertFalse(scan.verified_by)
+
+		# 4. Re-verify, create Invoice Draft -> material edit is frozen while draft invoice is linked
+		scan.verified_by_pharmacist = 1
+		scan.save()
+		inv_res = create_sales_invoice_from_scan(scan.name)
+		self.assertEqual(inv_res["scan_status"], "Invoice Draft")
+		scan.reload()
+		scan.patient_name = "Edit While Draft Linked"
+		with self.assertRaises(frappe.ValidationError):
+			scan.save()

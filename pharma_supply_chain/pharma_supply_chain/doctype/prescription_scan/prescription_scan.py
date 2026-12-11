@@ -1,8 +1,9 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, now_datetime
+from frappe.utils import cint, flt, now_datetime
 
+from pharma_supply_chain.dispensing import add_audit_comment
 from pharma_supply_chain.intake import (
 	bind_private_file_to_doc,
 	compute_retention_until,
@@ -11,6 +12,40 @@ from pharma_supply_chain.intake import (
 )
 
 VERIFIER_ROLES = {"Pharma Pharmacist", "System Manager"}
+MATERIAL_HEADER_FIELDS = (
+	"patient_name",
+	"customer",
+	"prescription_image",
+	"consent_given",
+	"partial_sale_reason",
+)
+
+
+def _normalize_scalar(fieldname: str, value):
+	if fieldname == "consent_given":
+		return cint(value)
+	return (value or "").strip() if isinstance(value, str) else (value or "")
+
+
+def _items_material_signature(doc) -> list[tuple]:
+	sig = []
+	for row in doc.get("items") or []:
+		matched = (row.get("matched_item") or "").strip()
+		res_status = (row.get("resolution_status") or ("Matched" if matched else "Unresolved")).strip()
+		sig.append(
+			(
+				(row.get("extracted_drug_name") or "").strip(),
+				matched,
+				res_status,
+				(row.get("resolution_reason") or "").strip(),
+				round(flt(row.get("qty")), 6),
+				(row.get("uom") or "").strip(),
+				(row.get("dosage_instruction") or "").strip(),
+				(row.get("serial_no") or "").strip(),
+				cint(row.get("is_prescription_drug")),
+			)
+		)
+	return sig
 
 
 class PrescriptionScan(Document):
@@ -77,12 +112,67 @@ class PrescriptionScan(Document):
 		# every scan must remain strictly in Not Assessed state.
 		self.interaction_check_status = "Not Assessed"
 
+	def _detect_material_changes(self, previous) -> list[str]:
+		if not previous:
+			return []
+		changed = []
+		is_lifecycle_link = bool(self.flags.get("pharma_lifecycle_link"))
+		for fieldname in MATERIAL_HEADER_FIELDS:
+			if is_lifecycle_link and fieldname == "partial_sale_reason":
+				continue
+			if _normalize_scalar(fieldname, previous.get(fieldname)) != _normalize_scalar(
+				fieldname, self.get(fieldname)
+			):
+				changed.append(fieldname)
+		if _items_material_signature(previous) != _items_material_signature(self):
+			changed.append("items")
+		return changed
+
 	def _validate_verification(self, previous):
 		old_verified = cint(previous.verified_by_pharmacist) if previous else 0
 		new_verified = cint(self.verified_by_pharmacist)
+		is_verifier = bool(VERIFIER_ROLES.intersection(frappe.get_roles()))
+		changed_fields = self._detect_material_changes(previous)
+
+		# AI-R1.6 (#74): Block material edits once a Sales Invoice is linked.
+		if (
+			previous
+			and previous.get("sales_invoice")
+			and previous.get("scan_status") in ("Invoice Draft", "Invoiced")
+			and changed_fields
+			and not self.flags.get("pharma_lifecycle_link")
+		):
+			frappe.throw(
+				_(
+					"Phiên quét đã gắn hóa đơn {0} — không thể chỉnh sửa nội dung ({1}). "
+					"Vui lòng hủy hoặc gỡ hóa đơn nháp trước."
+				).format(previous.sales_invoice, ", ".join(changed_fields)),
+				title=_("Phiên quét đã khóa theo hóa đơn"),
+			)
+
+		# AI-R1.6 (#74): Material changes after pharmacist verification:
+		# - Non-verifiers (Sales User / Sales Manager) are strictly rejected.
+		# - Verifiers atomically revoke verification and record an audit comment.
+		if old_verified and changed_fields:
+			if not is_verifier:
+				frappe.throw(
+					_(
+						"Phiên quét đã được Dược sĩ xác minh — chỉ Dược sĩ hoặc Quản trị hệ thống mới "
+						"được chỉnh sửa nội dung ({0}) sau xác minh."
+					).format(", ".join(changed_fields)),
+					frappe.PermissionError,
+				)
+			self.verified_by_pharmacist = 0
+			self.verified_by = None
+			self.verified_on = None
+			self.flags._verification_revoked_audit = {
+				"old_verified_by": previous.get("verified_by") or "",
+				"changed_fields": changed_fields,
+			}
+			return
 
 		if new_verified != old_verified:
-			if not VERIFIER_ROLES.intersection(frappe.get_roles()):
+			if not is_verifier:
 				frappe.throw(
 					_(
 						"Chỉ Dược sĩ (Pharma Pharmacist) hoặc Quản trị hệ thống mới được xác minh phiên quét đơn thuốc."
@@ -104,3 +194,16 @@ class PrescriptionScan(Document):
 
 	def on_update(self):
 		bind_private_file_to_doc(self.source_file, "Prescription Scan", self.name, "prescription_image")
+		revoked = self.flags.pop("_verification_revoked_audit", None)
+		if revoked:
+			actor = frappe.session.user or "Administrator"
+			fields_text = ", ".join(revoked.get("changed_fields") or [])
+			old_verifier = revoked.get("old_verified_by") or _("N/A")
+			add_audit_comment(
+				"Prescription Scan",
+				self.name,
+				_(
+					"[Thu hồi xác minh] Phiên quét bị chỉnh sửa ({0}) bởi {1} sau khi đã xác minh bởi {2}. "
+					"Trạng thái xác minh đã tự động đặt về chưa xác minh — cần Dược sĩ rà soát và xác minh lại."
+				).format(fields_text, actor, old_verifier),
+			)

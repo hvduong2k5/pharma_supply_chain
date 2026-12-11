@@ -904,6 +904,16 @@ def scan_prescription(docname: str):
 	doc = frappe.get_doc("Prescription Scan", docname)
 	doc.check_permission("write")
 
+	if cint(doc.verified_by_pharmacist) and not {"System Manager", "Pharma Pharmacist"}.intersection(
+		frappe.get_roles()
+	):
+		frappe.throw(
+			_(
+				"Phiên quét đã được Dược sĩ xác minh — chỉ Dược sĩ hoặc Quản trị hệ thống mới được quét lại AI."
+			),
+			frappe.PermissionError,
+		)
+
 	if not _ai_scan_enabled():
 		frappe.throw(
 			_("Tính năng quét đơn AI đang tắt trong Pharmacy Settings. Hãy bật lại để quét đơn mới.")
@@ -1158,6 +1168,7 @@ def _create_prescription_record(scan_doc, partial_sale_reason: str | None = None
 	scan_doc.prescription = rx.name
 	if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
 		scan_doc.partial_sale_reason = effective_partial_reason
+	scan_doc.flags.pharma_lifecycle_link = True
 	scan_doc.save()
 
 	if skipped_rows:
@@ -1383,6 +1394,7 @@ def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 	scan_doc.scan_status = "Invoiced" if inv.docstatus == 1 else "Invoice Draft"
 	if effective_partial_reason and not (scan_doc.get("partial_sale_reason") or "").strip():
 		scan_doc.partial_sale_reason = effective_partial_reason
+	scan_doc.flags.pharma_lifecycle_link = True
 	scan_doc.save()
 
 	if partial_audit_parts and effective_partial_reason:

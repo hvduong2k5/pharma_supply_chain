@@ -1620,11 +1620,18 @@
 
 			document.getElementById("scan-save-btn").onclick = async () => {
 				const btn = document.getElementById("scan-save-btn");
+				const wasVerified = Boolean(activeDoc && activeDoc.verified_by_pharmacist);
 				btn.disabled = true;
 				msgBox.innerHTML = "";
 				try {
 					await saveCurrentEdits();
-					PP.toast("Đã lưu chỉnh sửa nội dung phiên quét.");
+					if (wasVerified && !activeDoc.verified_by_pharmacist) {
+						PP.toast(
+							"Đã lưu chỉnh sửa — trạng thái xác minh của Dược sĩ đã tự động hủy để rà soát lại."
+						);
+					} else {
+						PP.toast("Đã lưu chỉnh sửa nội dung phiên quét.");
+					}
 					render();
 				} catch (err) {
 					btn.disabled = false;
