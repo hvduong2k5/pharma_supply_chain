@@ -6,12 +6,23 @@ the offline hashing embedder — no external embedding/vector services.
 
 import math
 from unittest import TestCase
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
 
 from pharma_supply_chain.evaluation import _prepare_rag_fn, ensure_synthetic_items, load_dataset
-from pharma_supply_chain.kb_vector import HashingEmbedder, cosine_similarity, get_vector_adapter
+from pharma_supply_chain.kb_vector import (
+	HashingEmbedder,
+	MariaDBVectorAdapter,
+	QdrantVectorAdapter,
+	cosine_similarity,
+	effective_access_level,
+	get_vector_adapter,
+)
+from pharma_supply_chain.kb_vector import (
+	search_knowledge as kb_search_knowledge,
+)
 from pharma_supply_chain.knowledge_base import (
 	answer_with_citations,
 	ingest_uploaded_document,
@@ -69,6 +80,49 @@ def _chunk_names(docname):
 	)
 
 
+class _FakePoint:
+	def __init__(self, chunk_id, score=0.9):
+		self.payload = {"chunk": chunk_id}
+		self.score = score
+
+
+class _FakeQdrantClient:
+	def __init__(self, points):
+		self.points = points
+		self.query_filter = "unset"
+		self.upserted = []
+		self.deleted = []
+
+	def query_points(self, collection_name=None, query=None, limit=None, query_filter=None):
+		self.query_filter = query_filter
+
+		class _Response:
+			pass
+
+		response = _Response()
+		response.points = self.points[:limit]
+		return response
+
+	def get_collection(self, name):
+		return {"name": name}
+
+	def create_collection(self, **kwargs):
+		raise AssertionError("collection should already exist in fake")
+
+	def upsert(self, collection_name=None, points=None):
+		self.upserted = list(points or [])
+
+	def delete(self, collection_name=None, points_selector=None):
+		self.deleted.append(points_selector)
+
+
+class _RaisingAdapter:
+	name = "qdrant"
+
+	def search(self, query, limit=5, roles=None):
+		raise RuntimeError("qdrant down")
+
+
 class TestHashingEmbedder(TestCase):
 	def test_deterministic_unit_vectors(self):
 		embedder = HashingEmbedder()
@@ -85,6 +139,17 @@ class TestHashingEmbedder(TestCase):
 
 	def test_factory_defaults_to_mariadb_adapter(self):
 		self.assertEqual(get_vector_adapter().name, "mariadb")
+
+	def test_effective_access_restricted_wins(self):
+		self.assertEqual(effective_access_level("Internal", "Restricted"), "Restricted")
+		self.assertEqual(effective_access_level("Restricted", "Internal"), "Restricted")
+		self.assertEqual(effective_access_level("Internal", "Internal"), "Internal")
+
+	def test_search_knowledge_empty_and_outage_return_no_results(self):
+		with patch("pharma_supply_chain.kb_vector.get_vector_adapter", return_value=_RaisingAdapter()):
+			self.assertEqual(kb_search_knowledge(""), [])
+			self.assertEqual(kb_search_knowledge("   "), [])
+			self.assertEqual(kb_search_knowledge("paracetamol"), [])
 
 
 class TestKnowledgeBaseFlow(IntegrationTestCase):
@@ -185,6 +250,113 @@ class TestKnowledgeBaseFlow(IntegrationTestCase):
 			frappe.db.set_value("Pharma Knowledge Document", docname, "access_level", "Internal")
 		results = search_knowledge("ZZQA KB Paracetamol 500mg Tablet", limit=5)
 		self.assertEqual(results[0]["item_code"], PARA_CODE)
+
+	def test_qdrant_and_mariadb_share_effective_access_policy(self):
+		# Document Restricted + chunk Internal must hide the chunk from
+		# non-pharmacist roles on BOTH backends (#113 regression).
+		docname = _sync_embed_approve(PARA_CODE)
+		chunk_id = frappe.db.get_value(
+			"Pharma Knowledge Chunk",
+			{"document": docname, "status": "Embedded"},
+			"name",
+			order_by="chunk_index asc",
+		)
+		self.assertEqual(
+			frappe.db.get_value("Pharma Knowledge Chunk", chunk_id, "access_level") or "Internal",
+			"Internal",
+		)
+		frappe.db.set_value("Pharma Knowledge Document", docname, "access_level", "Restricted")
+		try:
+			fake = _FakeQdrantClient([_FakePoint(chunk_id)])
+			qdrant = QdrantVectorAdapter(url="http://fake-qdrant")
+			qdrant._client = lambda: fake
+			for roles, visible in (
+				(["Sales User"], False),
+				(["Pharma Pharmacist"], True),
+				(["System Manager"], True),
+			):
+				qdrant_ids = [
+					row["chunk_id"]
+					for row in qdrant.search("ZZQA KB Paracetamol 500mg Tablet", limit=5, roles=roles)
+				]
+				mariadb_ids = [
+					row["chunk_id"]
+					for row in MariaDBVectorAdapter().search(
+						"ZZQA KB Paracetamol 500mg Tablet", limit=5, roles=roles
+					)
+					if row["chunk_id"] == chunk_id
+				]
+				self.assertEqual(chunk_id in qdrant_ids, visible, roles)
+				self.assertEqual(chunk_id in mariadb_ids, visible, roles)
+		finally:
+			frappe.db.set_value("Pharma Knowledge Document", docname, "access_level", "Internal")
+
+	def test_qdrant_upsert_payload_uses_effective_access(self):
+		# Stub qdrant_client.models so the payload contract is exercised
+		# even where the real client library is not installed.
+		import sys
+		import types
+
+		class _PointStruct:
+			def __init__(self, id=None, vector=None, payload=None):
+				self.id = id
+				self.vector = vector
+				self.payload = payload
+
+		class _VectorParams:
+			def __init__(self, size=None, distance=None):
+				self.size = size
+				self.distance = distance
+
+		class _Distance:
+			COSINE = "Cosine"
+
+		models = types.ModuleType("qdrant_client.models")
+		models.PointStruct = _PointStruct
+		models.VectorParams = _VectorParams
+		models.Distance = _Distance
+		client_module = types.ModuleType("qdrant_client")
+		client_module.models = models
+		docname = _sync_embed_approve(PARA_CODE)
+		chunk = frappe.get_doc(
+			"Pharma Knowledge Chunk",
+			frappe.db.get_value(
+				"Pharma Knowledge Chunk",
+				{"document": docname, "status": "Embedded"},
+				"name",
+				order_by="chunk_index asc",
+			),
+		)
+		fake = _FakeQdrantClient([])
+		qdrant = QdrantVectorAdapter(url="http://fake-qdrant")
+		qdrant._client = lambda: fake
+		with patch.dict(
+			sys.modules,
+			{"qdrant_client": client_module, "qdrant_client.models": models},
+		):
+			count = qdrant.upsert_chunks(
+				[
+					{
+						"name": chunk.name,
+						"document": docname,
+						"item_code": PARA_CODE,
+						"chunk_index": chunk.chunk_index,
+						"chunk_access_level": "Internal",
+						"document_access_level": "Restricted",
+						"document_status": "Approved",
+						"source_type": "Site Item",
+						"version": 1,
+						"vector": HashingEmbedder().embed(chunk.content or ""),
+					}
+				]
+			)
+		self.assertEqual(count, 1)
+		point = fake.upserted[0]
+		self.assertEqual(str(point.id), QdrantVectorAdapter.point_id(chunk.name))
+		self.assertEqual(point.payload["chunk"], chunk.name)
+		self.assertEqual(point.payload["status"], "Embedded")
+		self.assertEqual(point.payload["access_level"], "Restricted")
+		self.assertEqual(point.payload["document_status"], "Approved")
 
 	def test_stale_chunk_and_retired_document_are_excluded(self):
 		docname = _sync_embed_approve(PARA_CODE)
