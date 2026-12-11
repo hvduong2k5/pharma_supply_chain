@@ -21,6 +21,7 @@ from pharma_supply_chain.api.portal import (
 	get_prescription_detail,
 	list_batch_releases,
 	list_drug_recalls,
+	list_items,
 	list_prescriptions,
 	list_quarantine_non_batch_items,
 	pos_checkout,
@@ -852,3 +853,42 @@ class TestPortalAPI(IntegrationTestCase):
 		self.assertEqual(sinv_res["docstatus"], 1)
 		self.assertEqual(sinv_res["grand_total"], 25000)
 		self.assertEqual(get_batch_qty(batch_no=batch_id, item_code=uom_item, warehouse=S_WH), 70)
+
+	def test_list_items_search_fields_and_pagination(self):
+		# #91: catalog picker search by code/name/ingredient/registration + paging.
+		ig = frappe.db.get_value("Item Group", {"is_group": 0}, "name") or "All Item Groups"
+		codes = []
+		for i in range(3):
+			code = f"TPA-SRCH91-{i}"
+			codes.append(code)
+			if not frappe.db.exists("Item", code):
+				frappe.get_doc(
+					{
+						"doctype": "Item",
+						"item_code": code,
+						"item_name": f"TPA Search91 Drug {i}",
+						"item_group": ig,
+						"stock_uom": "Viên",
+						"is_stock_item": 1,
+						"pharma_active_ingredient": "ZZQASRCHING91",
+						"pharma_registration_number": f"ZZQA-REG91-{i}",
+					}
+				).insert(ignore_permissions=True)
+		by_ingredient = list_items(search="ZZQASRCHING91", limit=100)
+		self.assertEqual({it["item_code"] for it in by_ingredient["items"]}, set(codes))
+		by_registration = list_items(search="ZZQA-REG91-1", limit=100)
+		self.assertEqual([it["item_code"] for it in by_registration["items"]], [codes[1]])
+		by_name = list_items(search="Search91 Drug 2", limit=100)
+		self.assertEqual([it["item_code"] for it in by_name["items"]], [codes[2]])
+		by_code = list_items(search=codes[0], limit=100)
+		self.assertEqual([it["item_code"] for it in by_code["items"]], [codes[0]])
+		page1 = list_items(search="ZZQASRCHING91", limit=2, start=0)
+		self.assertEqual(len(page1["items"]), 2)
+		self.assertTrue(page1["has_next"])
+		self.assertEqual(page1["total"], 3)
+		page2 = list_items(search="ZZQASRCHING91", limit=2, start=2)
+		self.assertEqual(len(page2["items"]), 1)
+		self.assertFalse(page2["has_next"])
+		# LIKE wildcards in the query are literal substrings, not patterns.
+		wildcard = list_items(search="ZZQA%", limit=100)
+		self.assertEqual(wildcard["items"], [])
