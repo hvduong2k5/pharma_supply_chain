@@ -227,8 +227,10 @@
 	/* 2. Master Data: Danh mục thuốc & vật tư (Item) */
 	PP.views.items = async function (container, initialSearch = "") {
 		const caps = PP.state.boot.capabilities || {};
+		const NON_DRUG_GROUPS = new Set(["Thiết bị y tế", "Vật tư y tế"]);
 		let searchVal = initialSearch || "";
 		let groupVal = "";
+		let prescriptionVal = "";
 		const page = PP.pageState();
 		let parties = { item_groups: [] };
 
@@ -236,6 +238,7 @@
 			const res = await PP.call("pharma_supply_chain.api.portal.list_items", {
 				search: searchVal,
 				item_group: groupVal,
+				prescription_filter: prescriptionVal,
 				limit: 20,
 				start: append ? page.start : 0,
 			});
@@ -244,6 +247,13 @@
 		}
 
 		function renderList() {
+			const hasActiveFilter = Boolean(searchVal || groupVal || prescriptionVal);
+			const rxLabel =
+				prescriptionVal === "etc"
+					? "Thuốc kê đơn (ETC)"
+					: prescriptionVal === "otc"
+					? "Thuốc không kê đơn (OTC)"
+					: "Tất cả";
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
@@ -261,14 +271,24 @@
 				</div>
 
 				<div class="pp-panel">
-					<div class="pp-filter-bar">
-						<div class="pp-field" style="min-width:260px;">
+					<div class="pp-filter-bar" style="flex-wrap:wrap;gap:10px;align-items:flex-end;">
+						<div class="pp-field" style="min-width:240px;">
 							<label class="pp-label">Tìm kiếm</label>
 							<input type="text" id="pp-item-search" class="pp-input" placeholder="Mã thuốc, tên, hoạt chất, số ĐK..." value="${PP.escape(
 								searchVal
 							)}" />
 						</div>
-						<div class="pp-field" style="min-width:210px;">
+						<div class="pp-field" style="min-width:190px;">
+							<label class="pp-label">Phân loại thuốc</label>
+							<select id="pp-item-rx-filter" class="pp-select">
+								<option value="" ${prescriptionVal === "" ? "selected" : ""}>Tất cả</option>
+								<option value="etc" ${prescriptionVal === "etc" ? "selected" : ""}>Thuốc kê đơn (ETC)</option>
+								<option value="otc" ${
+									prescriptionVal === "otc" ? "selected" : ""
+								}>Thuốc không kê đơn (OTC)</option>
+							</select>
+						</div>
+						<div class="pp-field" style="min-width:200px;">
 							<label class="pp-label">Nhóm hàng (Item Group)</label>
 							<select id="pp-item-group-filter" class="pp-select">
 								<option value="">Tất cả nhóm hàng</option>
@@ -282,7 +302,25 @@
 									.join("")}
 							</select>
 						</div>
-						<button class="pp-btn" id="pp-item-filter-btn">Lọc</button>
+						<div style="display:flex;gap:8px;align-items:center;">
+							<button class="pp-btn" id="pp-item-filter-btn">Lọc</button>
+							${hasActiveFilter ? `<button class="pp-btn" id="pp-item-reset-btn">Xóa lọc</button>` : ""}
+						</div>
+					</div>
+					<div style="padding:8px 16px;border-bottom:1px solid var(--pp-border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+						<span class="pp-help">Hiển thị <strong>${page.rows.length}</strong> / <strong>${
+				page.total
+			}</strong> mặt hàng${
+				hasActiveFilter
+					? ` · Bộ lọc: <strong>${PP.escape(rxLabel)}</strong>${
+							groupVal ? ` · Nhóm: <strong>${PP.escape(groupVal)}</strong>` : ""
+					  }${
+							searchVal
+								? ` · Từ khóa: <strong>"${PP.escape(searchVal)}"</strong>`
+								: ""
+					  }`
+					: ""
+			}</span>
 					</div>
 					<div class="pp-table-wrap">
 						<table class="pp-table">
@@ -304,14 +342,21 @@
 										? page.rows
 												.map((it, idx) => {
 													const badges = [];
-													if (it.pharma_is_prescription_drug)
+													if (NON_DRUG_GROUPS.has(it.item_group)) {
+														badges.push(
+															`<span class="pp-pill pp-pill-neutral">${PP.escape(
+																it.item_group
+															)}</span>`
+														);
+													} else if (it.pharma_is_prescription_drug) {
 														badges.push(
 															`<span class="pp-pill pp-pill-quarantine">ETC Kê đơn</span>`
 														);
-													else
+													} else {
 														badges.push(
-															`<span class="pp-pill pp-pill-teal">OTC / Thường</span>`
+															`<span class="pp-pill pp-pill-teal">OTC Không kê đơn</span>`
 														);
+													}
 													if (it.has_batch_no)
 														badges.push(
 															`<span class="pp-pill pp-pill-neutral">Theo lô</span>`
@@ -340,7 +385,13 @@
 													`;
 												})
 												.join("")
-										: `<tr><td colspan="8" class="pp-empty">Không tìm thấy mặt hàng phù hợp.</td></tr>`
+										: `<tr><td colspan="8" class="pp-empty">${
+												hasActiveFilter
+													? `Không có mặt hàng nào khớp bộ lọc hiện tại (${PP.escape(
+															rxLabel
+													  )}).`
+													: "Không tìm thấy mặt hàng phù hợp."
+										  }</td></tr>`
 								}
 							</tbody>
 						</table>
@@ -349,12 +400,30 @@
 				</div>
 			`;
 
-			document.getElementById("pp-item-filter-btn").onclick = async () => {
+			const applyFilters = async () => {
 				searchVal = document.getElementById("pp-item-search").value.trim();
 				groupVal = document.getElementById("pp-item-group-filter").value;
+				prescriptionVal = document.getElementById("pp-item-rx-filter").value;
 				await load(false);
 				renderList();
 			};
+			document.getElementById("pp-item-filter-btn").onclick = applyFilters;
+			document.getElementById("pp-item-rx-filter").onchange = applyFilters;
+			document.getElementById("pp-item-group-filter").onchange = applyFilters;
+			document.getElementById("pp-item-search").onkeydown = (e) => {
+				if (e.key === "Enter") applyFilters();
+			};
+
+			const resetBtn = document.getElementById("pp-item-reset-btn");
+			if (resetBtn) {
+				resetBtn.onclick = async () => {
+					searchVal = "";
+					groupVal = "";
+					prescriptionVal = "";
+					await load(false);
+					renderList();
+				};
+			}
 
 			const moreBtn = document.getElementById("pp-item-more");
 			if (moreBtn)
@@ -1024,7 +1093,7 @@
 	PP.views["purchase-receipts"] = async function (container) {
 		const settings = PP.state.boot.settings || {};
 		const caps = (PP.state.boot && PP.state.boot.capabilities) || {};
-		const [prs, supplierInit, items, existingBatches] = await Promise.all([
+		const [prs, supplierInit, itemInit, existingBatches] = await Promise.all([
 			PP.list("pharma_supply_chain.api.portal.list_purchase_receipts", { limit: 100 }),
 			PP.call("pharma_supply_chain.api.suppliers.search_suppliers", {
 				query: "",
@@ -1032,9 +1101,81 @@
 				offset: 0,
 				include_disabled: 1,
 			}).catch(() => ({ items: [], total: 0, has_more: false, supplier_groups: [] })),
-			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
+			PP.call("pharma_supply_chain.api.portal.list_items", {
+				search: "",
+				active_only: 1,
+				limit: 20,
+				start: 0,
+			}).catch(() => ({ items: [], total: 0, has_next: false })),
 			PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }).catch(() => []),
 		]);
+
+		const itemCatalogByCode = {};
+		function cacheItems(list) {
+			(list || []).forEach((it) => {
+				if (it && it.item_code) itemCatalogByCode[it.item_code] = it;
+			});
+		}
+		const initialItems = (itemInit && itemInit.items) || [];
+		cacheItems(initialItems);
+
+		function makeRowPickerState() {
+			return {
+				query: "",
+				items: initialItems.slice(),
+				total: Number((itemInit && itemInit.total) || initialItems.length),
+				has_next: Boolean(itemInit && itemInit.has_next),
+			};
+		}
+
+		function formatPrItemOption(it) {
+			if (!it) return "";
+			const extra = [it.pharma_active_ingredient, it.pharma_registration_number]
+				.filter(Boolean)
+				.join(" · ");
+			return `${it.item_code} — ${it.item_name || it.item_code}${
+				extra ? ` (${extra})` : ""
+			}`;
+		}
+
+		function renderPrItemOptions(picker, selectedCode) {
+			const list = (picker && picker.items ? picker.items : []).slice();
+			if (selectedCode && !list.some((it) => it.item_code === selectedCode)) {
+				const cached = itemCatalogByCode[selectedCode] || {
+					item_code: selectedCode,
+					item_name: selectedCode,
+				};
+				list.unshift(cached);
+			}
+			if (!list.length) {
+				return `<option value="">-- Không tìm thấy mặt hàng --</option>`;
+			}
+			return (
+				`<option value="">-- Chọn mặt hàng --</option>` +
+				list
+					.map(
+						(it) =>
+							`<option value="${PP.escape(it.item_code)}" ${
+								it.item_code === selectedCode ? "selected" : ""
+							}>${PP.escape(formatPrItemOption(it))}</option>`
+					)
+					.join("")
+			);
+		}
+
+		function prItemHintText(picker) {
+			const shown = (picker && picker.items ? picker.items : []).length;
+			const total = Number((picker && picker.total) || 0);
+			if (total === 0) {
+				return picker && picker.query
+					? `Không tìm thấy mặt hàng khớp "${picker.query}".`
+					: "Chưa có mặt hàng nào trong danh mục.";
+			}
+			if (total > shown) {
+				return `Hiển thị ${shown}/${total} mặt hàng — nhập từ khóa hoặc bấm Tải thêm.`;
+			}
+			return `Hiển thị ${shown}/${total} mặt hàng.`;
+		}
 
 		const initialSuppliers = (supplierInit && supplierInit.items) || [];
 		const firstActiveSupplier = initialSuppliers.find((s) => !s.disabled) || null;
@@ -1078,22 +1219,18 @@
 			return `${prefix}-${String(seq).padStart(2, "0")}`;
 		}
 
-		const firstItem = items[0] || {
-			item_code: "PARA-500",
-			stock_uom: "Viên",
-			buy_rate: 800,
-			has_batch_no: 1,
-		};
+		const firstItem = initialItems[0] || null;
 		let showForm = false;
 		let rowsDraft = [
 			{
-				item_code: firstItem.item_code || "PARA-500",
+				item_code: firstItem ? firstItem.item_code : "",
 				qty: 50,
-				uom: firstItem.stock_uom || "Viên",
-				rate: firstItem.buy_rate || 800,
+				uom: firstItem ? firstItem.stock_uom || "" : "",
+				rate: firstItem ? firstItem.buy_rate || 0 : 0,
 				batch_no: "",
 				expiry_date: suggestExpiryForItem(firstItem),
 				serial_no: "",
+				picker: makeRowPickerState(),
 			},
 		];
 
@@ -1266,9 +1403,8 @@
 								<tbody>
 									${rowsDraft
 										.map((r, idx) => {
-											const itemObj = items.find(
-												(it) => it.item_code === r.item_code
-											);
+											if (!r.picker) r.picker = makeRowPickerState();
+											const itemObj = itemCatalogByCode[r.item_code] || null;
 											const needsBatch = !itemObj || !!itemObj.has_batch_no;
 											const uoms = PP.getItemUoms(itemObj);
 											const activeUom =
@@ -1285,25 +1421,19 @@
 											);
 											return `
 										<tr data-pr-idx="${idx}">
-											<td>
+											<td style="min-width:280px;">
+												<div style="display:flex;gap:4px;align-items:center;margin-bottom:4px;">
+													<input type="search" class="pp-input pr-item-search" data-idx="${idx}" placeholder="Tìm mã, tên, hoạt chất, số ĐK..." value="${PP.escape(
+												r.picker.query || ""
+											)}" />
+													<button type="button" class="pp-btn pp-btn-sm pr-item-more" data-idx="${idx}" style="display:${
+												r.picker.has_next ? "inline-flex" : "none"
+											};white-space:nowrap;">Tải thêm</button>
+												</div>
 												<select class="pp-select pr-item-sel" data-idx="${idx}">
-													${items
-														.map(
-															(it) =>
-																`<option value="${PP.escape(
-																	it.item_code
-																)}" ${
-																	it.item_code === r.item_code
-																		? "selected"
-																		: ""
-																}>${PP.escape(
-																	it.item_code
-																)} — ${PP.escape(
-																	it.item_name
-																)}</option>`
-														)
-														.join("")}
+													${renderPrItemOptions(r.picker, r.item_code)}
 												</select>
+												<div class="pp-help pr-item-hint" data-idx="${idx}">${PP.escape(prItemHintText(r.picker))}</div>
 											</td>
 											<td>
 												<input type="number" min="1" class="pp-input pr-qty" data-idx="${idx}" value="${Number(
@@ -1419,6 +1549,10 @@
 			container.querySelectorAll("tr[data-pr-idx]").forEach((tr) => {
 				const i = Number(tr.getAttribute("data-pr-idx"));
 				const uomEl = tr.querySelector(".pr-uom");
+				const searchEl = tr.querySelector(".pr-item-search");
+				const existingPicker =
+					(rowsDraft[i] && rowsDraft[i].picker) || makeRowPickerState();
+				if (searchEl) existingPicker.query = searchEl.value;
 				rowsDraft[i] = {
 					item_code: tr.querySelector(".pr-item-sel").value,
 					qty: Number(tr.querySelector(".pr-qty").value || 0),
@@ -1427,6 +1561,7 @@
 					batch_no: tr.querySelector(".pr-batch").value.trim(),
 					expiry_date: tr.querySelector(".pr-exp").value,
 					serial_no: tr.querySelector(".pr-serial").value.trim().replace(/,/g, "\n"),
+					picker: existingPicker,
 				};
 			});
 		}
@@ -1451,16 +1586,90 @@
 				};
 			}
 
+			async function fetchRowItems(idx, append = false) {
+				const row = rowsDraft[idx];
+				if (!row) return;
+				if (!row.picker) row.picker = makeRowPickerState();
+				const res = await PP.call("pharma_supply_chain.api.portal.list_items", {
+					search: (row.picker.query || "").trim(),
+					active_only: 1,
+					limit: 20,
+					start: append ? row.picker.items.length : 0,
+				});
+				const nextItems = (res && res.items) || [];
+				cacheItems(nextItems);
+				if (append) {
+					const seen = new Set(row.picker.items.map((it) => it.item_code));
+					row.picker.items = [
+						...row.picker.items,
+						...nextItems.filter((it) => !seen.has(it.item_code)),
+					];
+				} else {
+					row.picker.items = nextItems;
+				}
+				row.picker.total = Number((res && res.total) || row.picker.items.length);
+				row.picker.has_next = Boolean(res && res.has_next);
+
+				const tr = container.querySelector(`tr[data-pr-idx="${idx}"]`);
+				if (!tr) return;
+				const selEl = tr.querySelector(".pr-item-sel");
+				const hintEl = tr.querySelector(".pr-item-hint");
+				const moreBtn = tr.querySelector(".pr-item-more");
+				if (selEl) {
+					const currentCode = selEl.value || row.item_code;
+					selEl.innerHTML = renderPrItemOptions(row.picker, currentCode);
+					if (currentCode) selEl.value = currentCode;
+				}
+				if (hintEl) hintEl.textContent = prItemHintText(row.picker);
+				if (moreBtn) {
+					moreBtn.style.display = row.picker.has_next ? "inline-flex" : "none";
+					moreBtn.disabled = false;
+				}
+			}
+
+			container.querySelectorAll(".pr-item-search").forEach((inp) => {
+				let timer = null;
+				inp.oninput = () => {
+					const idx = Number(inp.getAttribute("data-idx"));
+					if (!rowsDraft[idx]) return;
+					if (!rowsDraft[idx].picker) rowsDraft[idx].picker = makeRowPickerState();
+					rowsDraft[idx].picker.query = inp.value;
+					clearTimeout(timer);
+					timer = setTimeout(async () => {
+						try {
+							await fetchRowItems(idx, false);
+						} catch (err) {
+							PP.toast(err.message, "error");
+						}
+					}, 250);
+				};
+			});
+
+			container.querySelectorAll(".pr-item-more").forEach((btn) => {
+				btn.onclick = async () => {
+					const idx = Number(btn.getAttribute("data-idx"));
+					btn.disabled = true;
+					try {
+						await fetchRowItems(idx, true);
+					} catch (err) {
+						btn.disabled = false;
+						PP.toast(err.message, "error");
+					}
+				};
+			});
+
 			container.querySelectorAll(".pr-item-sel").forEach((sel) => {
 				sel.onchange = () => {
 					syncRowsFromDom();
 					const idx = Number(sel.getAttribute("data-idx"));
-					const found = items.find((it) => it.item_code === sel.value);
+					const found = itemCatalogByCode[sel.value] || null;
 					if (found) {
+						rowsDraft[idx].item_code = found.item_code;
 						rowsDraft[idx].uom = found.stock_uom || "";
 						rowsDraft[idx].rate = found.buy_rate || 0;
 						rowsDraft[idx].batch_no = "";
 						rowsDraft[idx].expiry_date = suggestExpiryForItem(found);
+						rowsDraft[idx].serial_no = "";
 					}
 					render();
 				};
@@ -1470,7 +1679,7 @@
 				sel.onchange = () => {
 					syncRowsFromDom();
 					const idx = Number(sel.getAttribute("data-idx"));
-					const found = items.find((it) => it.item_code === rowsDraft[idx].item_code);
+					const found = itemCatalogByCode[rowsDraft[idx].item_code] || null;
 					const cf = PP.getConversionFactor(found, sel.value);
 					rowsDraft[idx].uom = sel.value;
 					if (found) {
@@ -1507,9 +1716,7 @@
 						"";
 					rowsDraft[idx].batch_no = buildAutoBatchCode(rowsDraft[idx].item_code, prDate);
 					if (!rowsDraft[idx].expiry_date) {
-						const found = items.find(
-							(it) => it.item_code === rowsDraft[idx].item_code
-						);
+						const found = itemCatalogByCode[rowsDraft[idx].item_code] || null;
 						rowsDraft[idx].expiry_date = suggestExpiryForItem(found);
 					}
 					render();
@@ -1518,19 +1725,16 @@
 
 			document.getElementById("pr-add-row").onclick = () => {
 				syncRowsFromDom();
-				const defItem = items[0] || {
-					item_code: "PARA-500",
-					stock_uom: "Viên",
-					buy_rate: 800,
-				};
+				const defItem = initialItems[0] || null;
 				rowsDraft.push({
-					item_code: defItem.item_code || "PARA-500",
+					item_code: defItem ? defItem.item_code : "",
 					qty: 10,
-					uom: defItem.stock_uom || "Viên",
-					rate: defItem.buy_rate || 800,
+					uom: defItem ? defItem.stock_uom || "" : "",
+					rate: defItem ? defItem.buy_rate || 0 : 0,
 					batch_no: "",
 					expiry_date: suggestExpiryForItem(defItem),
 					serial_no: "",
+					picker: makeRowPickerState(),
 				});
 				render();
 			};
@@ -1560,6 +1764,24 @@
 					).innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn hoặc tạo mới <strong>Nhà cung cấp</strong> trước khi nhập kho.</div>`;
 					return;
 				}
+				const invalidRowIdx = rowsDraft.findIndex((r) => !r.item_code);
+				if (invalidRowIdx !== -1) {
+					document.getElementById(
+						"pp-pr-err"
+					).innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn <strong>Mặt hàng</strong> cho dòng #${
+						invalidRowIdx + 1
+					}.</div>`;
+					return;
+				}
+				const payloadItems = rowsDraft.map((r) => ({
+					item_code: r.item_code,
+					qty: r.qty,
+					uom: r.uom,
+					rate: r.rate,
+					batch_no: r.batch_no,
+					expiry_date: r.expiry_date,
+					serial_no: r.serial_no,
+				}));
 				const submitBtn = document.getElementById("pr-submit-btn");
 				submitBtn.disabled = true;
 				submitBtn.textContent = "Đang ghi sổ kho...";
@@ -1572,7 +1794,7 @@
 								supplier: selectedSupplier,
 								warehouse: document.getElementById("pr-warehouse").value,
 								posting_date: document.getElementById("pr-date").value,
-								items: rowsDraft,
+								items: payloadItems,
 								submit: 1,
 							},
 						}

@@ -448,13 +448,38 @@ def _get_uom_conversion_factor(item_code: str, uom: str, stock_uom: str) -> floa
 	return flt(cf) or 1.0
 
 
+NON_DRUG_ITEM_GROUPS = ("Thiết bị y tế", "Vật tư y tế")
+
+
 @frappe.whitelist()
-def list_items(search: str = "", item_group: str = "", limit: int = 20, start: int = 0):
+def list_items(
+	search: str = "",
+	item_group: str = "",
+	prescription_filter: str = "",
+	active_only: int = 0,
+	limit: int = 20,
+	start: int = 0,
+):
 	_require_authenticated()
 	settings = _get_settings_dict()
-	filters = {"is_stock_item": 1}
+	filters = [["is_stock_item", "=", 1]]
+
+	if cint(active_only):
+		filters.append(["disabled", "=", 0])
+
 	if item_group:
-		filters["item_group"] = item_group
+		filters.append(["item_group", "=", item_group])
+
+	rx_mode = (prescription_filter or "").strip().lower()
+	rx_flag = ""
+	if rx_mode in ("etc", "prescription", "1"):
+		filters.append(["pharma_is_prescription_drug", "=", 1])
+		filters.append(["item_group", "not in", list(NON_DRUG_ITEM_GROUPS)])
+		rx_flag = "etc"
+	elif rx_mode in ("otc", "non_prescription", "0"):
+		filters.append(["pharma_is_prescription_drug", "=", 0])
+		filters.append(["item_group", "not in", list(NON_DRUG_ITEM_GROUPS)])
+		rx_flag = "otc"
 
 	kw = (search or "").strip()
 	or_filters = None
@@ -472,18 +497,33 @@ def list_items(search: str = "", item_group: str = "", limit: int = 20, start: i
 	limit = min(max(cint(limit) or 20, 1), 100)
 	start = max(cint(start), 0)
 
-	if or_filters:
-		total = frappe.db.sql(
-			"""select count(*) from `tabItem`
-			   where is_stock_item = 1
-			     and (%(item_group)s = '' or item_group = %(item_group)s)
-			     and (item_code like %(like)s or item_name like %(like)s
-			          or pharma_active_ingredient like %(like)s
-			          or pharma_registration_number like %(like)s)""",
-			{"item_group": item_group or "", "like": like},
-		)[0][0]
-	else:
-		total = frappe.db.count("Item", filters)
+	total = frappe.db.sql(
+		"""select count(*) from `tabItem`
+		   where is_stock_item = 1
+		     and (%(active_only)s = 0 or IFNULL(disabled, 0) = 0)
+		     and (%(item_group)s = '' or item_group = %(item_group)s)
+		     and (
+		          %(rx_flag)s = ''
+		          or (%(rx_flag)s = 'etc' and IFNULL(pharma_is_prescription_drug, 0) = 1
+		              and IFNULL(item_group, '') not in %(non_drug_groups)s)
+		          or (%(rx_flag)s = 'otc' and IFNULL(pharma_is_prescription_drug, 0) = 0
+		              and IFNULL(item_group, '') not in %(non_drug_groups)s)
+		     )
+		     and (
+		          %(like)s = ''
+		          or item_code like %(like)s
+		          or item_name like %(like)s
+		          or pharma_active_ingredient like %(like)s
+		          or pharma_registration_number like %(like)s
+		     )""",
+		{
+			"active_only": 1 if cint(active_only) else 0,
+			"item_group": item_group or "",
+			"rx_flag": rx_flag,
+			"non_drug_groups": NON_DRUG_ITEM_GROUPS,
+			"like": like,
+		},
+	)[0][0]
 
 	items = frappe.get_all(
 		"Item",
