@@ -277,6 +277,14 @@
 	};
 
 	PP.uploadPrivateFile = async function (file, doctype, docname) {
+		const allowedExt = [".jpg", ".jpeg", ".png", ".pdf"];
+		const lowerName = String((file && file.name) || "").toLowerCase();
+		if (!allowedExt.some((ext) => lowerName.endsWith(ext))) {
+			throw new Error("Chỉ chấp nhận tệp đơn thuốc định dạng JPG, PNG hoặc PDF.");
+		}
+		if (file && file.size > 5 * 1024 * 1024) {
+			throw new Error("Tệp đơn thuốc vượt quá giới hạn 5 MB.");
+		}
 		const csrf = (window.PHARMA_BOOT && window.PHARMA_BOOT.csrf_token) || "";
 		const fd = new FormData();
 		fd.append("file", file, file.name);

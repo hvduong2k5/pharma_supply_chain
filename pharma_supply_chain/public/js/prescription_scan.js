@@ -11,7 +11,7 @@ frappe.ui.form.on("Prescription Scan", {
 		if (status === "Pending") {
 			frm.set_intro(
 				__(
-					"Nhấn 'Quét đơn AI' để trích xuất tên thuốc, khớp tồn kho FEFO và kiểm tra cảnh báo tương tác. Kết quả AI chỉ mang tính gợi ý."
+					"Nhấn 'Quét đơn AI' để trích xuất tên thuốc và gợi ý lô FEFO. Kiểm tra tương tác giữ ở trạng thái Not Assessed — Dược sĩ bắt buộc rà soát lâm sàng trước khi xác minh."
 				),
 				"blue"
 			);
@@ -37,12 +37,19 @@ frappe.ui.form.on("Prescription Scan", {
 						"⚠️ Chế độ giả lập (Mock Fallback) — dữ liệu mẫu, không phải AI thực; vui lòng đối chiếu ảnh đơn gốc trước khi xác minh."
 				  )
 				: "";
+			const interactionNotice =
+				" " +
+				__(
+					"Kiểm tra tương tác thuốc: Chưa được đánh giá (Not Assessed) — Dược sĩ bắt buộc rà soát lâm sàng."
+				);
 			if (frm.doc.verified_by_pharmacist) {
 				frm.set_intro(
 					__(
 						"Đã quét đơn{0} và Dược sĩ đã xác nhận. Có thể tạo Đơn thuốc hoặc Hóa đơn bán.",
 						[mode]
-					) + mockBanner,
+					) +
+						interactionNotice +
+						mockBanner,
 					isMock ? "orange" : "green"
 				);
 			} else {
@@ -50,7 +57,9 @@ frappe.ui.form.on("Prescription Scan", {
 					__(
 						"Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc hoặc Hóa đơn bán.",
 						[mode]
-					) + mockBanner,
+					) +
+						interactionNotice +
+						mockBanner,
 					"orange"
 				);
 			}
@@ -163,7 +172,10 @@ frappe.ui.form.on("Prescription Scan", {
 				}
 				frappe.call({
 					method: "pharma_supply_chain.api.prescription_ai.create_prescription_from_scan",
-					args: { docname: frm.doc.name },
+					args: {
+						docname: frm.doc.name,
+						partial_sale_reason: frm.doc.partial_sale_reason || "",
+					},
 					freeze: true,
 					callback(r) {
 						if (r.message && r.message.prescription) {
@@ -190,7 +202,10 @@ frappe.ui.form.on("Prescription Scan", {
 				}
 				frappe.call({
 					method: "pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan",
-					args: { docname: frm.doc.name },
+					args: {
+						docname: frm.doc.name,
+						partial_sale_reason: frm.doc.partial_sale_reason || "",
+					},
 					freeze: true,
 					callback(r) {
 						if (r.message && r.message.sales_invoice) {

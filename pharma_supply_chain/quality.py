@@ -73,9 +73,17 @@ def validate_purchase_receipt(doc, method=None):
 
 
 def invoice(doc, method=None):
+	from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 	from pharma_supply_chain.batch_controls import validate_invoice
 
+	is_sales_doc = doc.doctype in ("Sales Invoice", "POS Invoice")
 	if doc.doctype == "Sales Invoice" and not doc.get("update_stock"):
+		if not doc.get("is_return"):
+			assert_prescription_allowed(
+				doc.get("items") or [],
+				doc.get("pharma_prescription"),
+				invoice_name=doc.name,
+			)
 		return
 
 	quarantine, return_wh = _get_restricted_warehouses()
@@ -97,24 +105,14 @@ def invoice(doc, method=None):
 					title=_("Return Warehouse Violation"),
 				)
 
-	if not doc.get("is_return") and doc.doctype in ("Sales Invoice", "POS Invoice"):
-		if not doc.get("pharma_prescription") and method == "validate":
-			etc_items = [
-				row.item_code
-				for row in (doc.get("items") or [])
-				if row.get("item_code")
-				and frappe.db.get_value("Item", row.item_code, "pharma_is_prescription_drug")
-			]
-			if etc_items:
-				frappe.msgprint(
-					_(
-						"Prescription Drug (ETC) detected ({0}) without a linked Verified Prescription."
-					).format(", ".join(sorted(set(etc_items)))),
-					indicator="orange",
-					alert=True,
-				)
-
 	validate_invoice(doc, method)
+
+	if is_sales_doc and not doc.get("is_return"):
+		assert_prescription_allowed(
+			doc.get("items") or [],
+			doc.get("pharma_prescription"),
+			invoice_name=doc.name,
+		)
 
 
 validate_outward_document = invoice

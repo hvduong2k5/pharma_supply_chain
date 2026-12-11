@@ -8,6 +8,9 @@
   "dosage_instruction",
   "qty",
   "matched_item",
+  "resolution_status",
+  "resolution_reason",
+  "candidate_items",
   "uom",
   "available_qty",
   "reserved_qty",
@@ -44,6 +47,27 @@
    "label": "Matched Item",
    "options": "Item",
    "in_list_view": 1
+  },
+  {
+   "fieldname": "resolution_status",
+   "fieldtype": "Select",
+   "label": "Resolution Status",
+   "options": "Unresolved\nMatched\nSkipped",
+   "default": "Unresolved",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "resolution_reason",
+   "fieldtype": "Small Text",
+   "label": "Skip / Resolution Reason",
+   "description": "Bắt buộc ghi lý do khi đánh dấu Bỏ qua (Skipped) dòng thuốc không bán."
+  },
+  {
+   "fieldname": "candidate_items",
+   "fieldtype": "Long Text",
+   "label": "Match Candidates (JSON)",
+   "read_only": 1,
+   "description": "Danh sách mã thuốc ứng viên từ tìm kiếm gần đúng (chỉ gợi ý để Dược sĩ chọn tay, không tự động gán)."
   },
   {
    "fieldname": "uom",

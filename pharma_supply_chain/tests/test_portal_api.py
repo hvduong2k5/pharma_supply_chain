@@ -33,6 +33,7 @@ from pharma_supply_chain.api.portal import (
 )
 from pharma_supply_chain.api.prescription_ai import create_sales_invoice_from_scan, scan_prescription
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.tests.intake_helpers import create_test_file
 
 COMPANY = "Test Portal API Co"
 ABBR = "TPA"
@@ -371,9 +372,12 @@ class TestPortalAPI(IntegrationTestCase):
 	def test_sales_manager_prescription_read_only_access(self):
 		# Pharmacist creates and verifies a prescription
 		frappe.set_user(PHARMACIST)
+		rx_file = create_test_file(owner=PHARMACIST)
 		created = create_prescription(
 			{
 				"patient_name": "TPA Manager Read Test",
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
 				"items": [{"item_code": ITEM, "prescribed_qty": 5, "uom": "Viên"}],
 			}
 		)
@@ -428,9 +432,12 @@ class TestPortalAPI(IntegrationTestCase):
 		create_batch_release(batch_no=batch_id, qty=20, inspection_notes="Release for cancel test")
 
 		frappe.set_user(PHARMACIST)
+		rx_file = create_test_file(owner=PHARMACIST)
 		rx = create_prescription(
 			{
 				"patient_name": "TPA Cancel Invoice Rx",
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
 				"items": [{"item_code": ITEM, "prescribed_qty": 5, "uom": "Viên"}],
 			}
 		)
@@ -609,7 +616,13 @@ class TestPortalAPI(IntegrationTestCase):
 
 		frappe.set_user(PHARMACIST)
 		patient = f"Bệnh nhân AI {frappe.generate_hash(length=4).upper()}"
-		scan_doc = create_prescription_scan(patient_name=patient, customer="")
+		fdoc = create_test_file(owner=PHARMACIST)
+		scan_doc = create_prescription_scan(
+			patient_name=patient,
+			customer="",
+			prescription_image=fdoc.file_url,
+			consent_given=1,
+		)
 		scan_prescription(scan_doc["name"])
 
 		# Quick-create customer prefilled with patient_name, attach to scan, verify, and invoice

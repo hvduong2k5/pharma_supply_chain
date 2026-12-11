@@ -75,6 +75,13 @@
    "fieldtype": "Check",
    "default": "1",
    "description": "Công tắc dừng khẩn cấp tính năng quét đơn AI (AI-R7.3). Tắt (0) sẽ chặn mọi lần quét mới; luồng nhập tay của dược sĩ không bị ảnh hưởng."
+  },
+  {
+   "fieldname": "prescription_retention_days",
+   "label": "Prescription File Retention (Days)",
+   "fieldtype": "Int",
+   "default": "365",
+   "description": "Số ngày lưu trữ tệp đơn thuốc riêng tư phục vụ kiểm toán và truy xuất nguồn gốc."
   }
  ],
  "field_order": [
@@ -85,7 +92,8 @@
   "enforce_verifier_segregation",
   "allow_pharmacist_sales_return",
   "auto_submit_scan_invoice",
-  "enable_ai_scan"
+  "enable_ai_scan",
+  "prescription_retention_days"
  ],
  "track_changes": 1,
  "issingle": 1

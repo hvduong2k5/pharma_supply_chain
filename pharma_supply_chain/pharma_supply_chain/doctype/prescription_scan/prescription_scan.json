@@ -7,13 +7,25 @@
   "patient_name",
   "customer",
   "prescription_image",
+  "consent_given",
+  "consent_note",
+  "consent_by",
+  "consent_on",
+  "source_file",
+  "source_file_mime",
+  "source_file_size",
+  "source_file_sha256",
+  "source_file_owner",
+  "retention_until",
   "scan_status",
   "ai_mode",
   "ai_scan_error",
   "ai_latency_ms",
   "raw_ocr_text",
+  "interaction_check_status",
   "ai_interaction_warning",
   "items",
+  "partial_sale_reason",
   "verified_by_pharmacist",
   "verified_by",
   "verified_on",
@@ -36,9 +48,75 @@
   },
   {
    "fieldname": "prescription_image",
-   "fieldtype": "Attach Image",
-   "label": "Prescription Image",
-   "make_attachment_public": 0
+   "fieldtype": "Attach",
+   "label": "Prescription File (Private JPG/PNG/PDF)",
+   "reqd": 1,
+   "make_attachment_public": 0,
+   "description": "Chỉ chấp nhận tệp riêng tư (/private/files/) định dạng JPG, PNG hoặc PDF."
+  },
+  {
+   "fieldname": "consent_given",
+   "fieldtype": "Check",
+   "label": "Patient Consent Given",
+   "default": "0",
+   "reqd": 1,
+   "description": "Xác nhận bệnh nhân/khách hàng đồng ý tiếp nhận và xử lý tệp đơn thuốc."
+  },
+  {
+   "fieldname": "consent_note",
+   "fieldtype": "Small Text",
+   "label": "Consent Note"
+  },
+  {
+   "fieldname": "consent_by",
+   "fieldtype": "Link",
+   "label": "Consent Recorded By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "consent_on",
+   "fieldtype": "Datetime",
+   "label": "Consent Recorded On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file",
+   "fieldtype": "Link",
+   "label": "Authorized Source File",
+   "options": "File",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_mime",
+   "fieldtype": "Data",
+   "label": "Detected MIME Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_size",
+   "fieldtype": "Int",
+   "label": "File Size (Bytes)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_sha256",
+   "fieldtype": "Data",
+   "label": "File SHA-256",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_owner",
+   "fieldtype": "Link",
+   "label": "File Owner",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retention_until",
+   "fieldtype": "Date",
+   "label": "Retention Until",
+   "read_only": 1
   },
   {
    "fieldname": "scan_status",
@@ -75,9 +153,18 @@
    "read_only": 1
   },
   {
+   "fieldname": "interaction_check_status",
+   "fieldtype": "Select",
+   "label": "Interaction Check Status",
+   "options": "Not Assessed\nAssessed",
+   "default": "Not Assessed",
+   "read_only": 1,
+   "description": "Trạng thái kiểm tra tương tác thuốc tất định (Not Assessed cho đến khi bộ quy tắc tương tác lâm sàng tất định được kích hoạt)."
+  },
+  {
    "fieldname": "ai_interaction_warning",
    "fieldtype": "Text Editor",
-   "label": "AI Clinical & Interaction Warnings",
+   "label": "Operational & Dispensing Notices",
    "read_only": 1
   },
   {
@@ -85,6 +172,12 @@
    "fieldtype": "Table",
    "label": "Scanned Items",
    "options": "Prescription Scan Item"
+  },
+  {
+   "fieldname": "partial_sale_reason",
+   "fieldtype": "Small Text",
+   "label": "Partial Sale / Omission Reason",
+   "description": "Lý do bán một phần hoặc bỏ qua dòng thuốc trên đơn (bắt buộc khi hóa đơn/đơn thuốc không bao gồm đủ toàn bộ dòng quét)."
   },
   {
    "fieldname": "verified_by_pharmacist",

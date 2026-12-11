@@ -31,6 +31,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	scan_prescription,
 )
 from pharma_supply_chain.setup import install_custom_fields
+from pharma_supply_chain.tests.intake_helpers import create_test_file, make_png_bytes
 
 GOOD_JSON = json.dumps(
 	{
@@ -83,21 +84,24 @@ class TestImagePathAndMime(TestCase):
 			tempfile.TemporaryDirectory() as tmp,
 			patch.object(pai.frappe, "get_site_path", return_value=tmp),
 		):
-			self.assertEqual(_load_image_bytes("/private/files/../secret.png"), (None, None))
+			with self.assertRaises(frappe.ValidationError):
+				_load_image_bytes("/private/files/../secret.png")
 
 	def test_non_image_file_is_rejected(self):
 		with tempfile.TemporaryDirectory() as tmp:
 			Path(tmp, "evil.exe").write_bytes(b"MZ")
 			with patch.object(pai.frappe, "get_site_path", return_value=tmp):
-				self.assertEqual(_load_image_bytes("/private/files/evil.exe"), (None, None))
+				with self.assertRaises(frappe.ValidationError):
+					_load_image_bytes("/private/files/evil.exe")
 
 	def test_png_file_loads_with_mime(self):
-		with tempfile.TemporaryDirectory() as tmp:
-			Path(tmp, "ok.png").write_bytes(b"\x89PNG fake-bytes")
-			with patch.object(pai.frappe, "get_site_path", return_value=tmp):
-				data, mime_type = _load_image_bytes("/private/files/ok.png")
-			self.assertEqual(data, b"\x89PNG fake-bytes")
-			self.assertEqual(mime_type, "image/png")
+		raw = make_png_bytes()
+		fdoc = create_test_file(
+			filename=f"r7_ok_{frappe.generate_hash(length=6)}.png", content=raw, is_private=1
+		)
+		data, mime_type = _load_image_bytes(fdoc.file_url)
+		self.assertEqual(data, raw)
+		self.assertEqual(mime_type, "image/png")
 
 
 class TestPromptInjection(TestCase):
@@ -222,10 +226,13 @@ class TestAIScanGovernance(IntegrationTestCase):
 		frappe.set_user("Administrator")
 
 	def _make_scan(self, patient_name="R7 Secret Patient"):
+		fdoc = create_test_file()
 		return frappe.get_doc(
 			{
 				"doctype": "Prescription Scan",
 				"patient_name": patient_name,
+				"prescription_image": fdoc.file_url,
+				"consent_given": 1,
 				"scan_status": "Pending",
 			}
 		).insert(ignore_permissions=True)

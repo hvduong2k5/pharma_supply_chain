@@ -326,6 +326,13 @@
 								)}" />
 								<div class="pp-help">Số ngày trước hạn dùng để đưa vào KPI Lô cận hạn trên Tổng quan (mặc định: 90 ngày).</div>
 							</div>
+							<div class="pp-field">
+								<label class="pp-label">Thời hạn lưu tệp đơn thuốc riêng tư (ngày)</label>
+								<input type="number" min="1" max="3650" id="set-retention-days" class="pp-input" value="${PP.escape(
+									s.prescription_retention_days || 365
+								)}" />
+								<div class="pp-help">Số ngày lưu giữ tệp đơn thuốc để phục vụ kiểm toán và truy xuất (mặc định: 365 ngày).</div>
+							</div>
 						</div>
 
 						<div style="margin-bottom:16px;display:flex;flex-direction:column;gap:8px;">
@@ -416,6 +423,9 @@
 							.checked
 							? 1
 							: 0,
+						prescription_retention_days: Number(
+							document.getElementById("set-retention-days").value || 365
+						),
 					});
 					await PP.ensureParties(true);
 					await PP.refreshBootstrap();

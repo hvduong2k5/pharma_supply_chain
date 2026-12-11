@@ -19,8 +19,8 @@ msgstr ""
 #. Label of the ai_interaction_warning (Text Editor) field in DocType
 #. 'Prescription Scan'
 #: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
-msgid "AI Clinical & Interaction Warnings"
-msgstr "Cảnh báo lâm sàng & tương tác thuốc (AI)"
+msgid "Operational & Dispensing Notices"
+msgstr "Thông báo vận hành & cấp phát"
 
 #. Label of the ai_mode (Data) field in DocType 'Prescription Scan'
 #: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
