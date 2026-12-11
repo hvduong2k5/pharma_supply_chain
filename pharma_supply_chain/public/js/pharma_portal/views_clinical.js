@@ -1260,19 +1260,45 @@
 													${(() => {
 														const parts = [];
 														if (row.pharma_active_ingredient)
-															parts.push(`Hoạt chất: ${PP.escape(row.pharma_active_ingredient)}`);
+															parts.push(
+																`Hoạt chất: ${PP.escape(
+																	row.pharma_active_ingredient
+																)}`
+															);
 														if (row.pharma_strength)
-															parts.push(`Hàm lượng: ${PP.escape(row.pharma_strength)}`);
+															parts.push(
+																`Hàm lượng: ${PP.escape(
+																	row.pharma_strength
+																)}`
+															);
 														if (row.pharma_dosage_form)
-															parts.push(`Dạng: ${PP.escape(row.pharma_dosage_form)}`);
+															parts.push(
+																`Dạng: ${PP.escape(
+																	row.pharma_dosage_form
+																)}`
+															);
 														if (row.pharma_registration_number)
-															parts.push(`SĐK: ${PP.escape(row.pharma_registration_number)}`);
+															parts.push(
+																`SĐK: ${PP.escape(
+																	row.pharma_registration_number
+																)}`
+															);
 														if (row.pharma_manufacturer_name)
-															parts.push(`Hãng: ${PP.escape(row.pharma_manufacturer_name)}`);
+															parts.push(
+																`Hãng: ${PP.escape(
+																	row.pharma_manufacturer_name
+																)}`
+															);
 														if (row.normalized_ingredients)
-															parts.push(`Thành phần chuẩn hóa (đã duyệt): ${PP.escape(row.normalized_ingredients)}`);
+															parts.push(
+																`Thành phần chuẩn hóa (đã duyệt): ${PP.escape(
+																	row.normalized_ingredients
+																)}`
+															);
 														return parts.length
-															? `<div class="pp-help">${parts.join(" • ")}</div>`
+															? `<div class="pp-help">${parts.join(
+																	" • "
+															  )}</div>`
 															: "";
 													})()}
 													</td>

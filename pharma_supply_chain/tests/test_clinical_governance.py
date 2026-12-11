@@ -27,14 +27,26 @@ class TestClinicalIngredients(IntegrationTestCase):
 
 	def item(self, code="ZZQA-CLINICAL", **values):
 		code += "-" + frappe.generate_hash(length=8)
-		return frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": "All Item Groups", "stock_uom": "Hộp", **values}).insert()
+		return frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": code,
+				"item_name": code,
+				"item_group": "All Item Groups",
+				"stock_uom": "Hộp",
+				**values,
+			}
+		).insert()
 
 	def test_combination_mapping_is_complete_and_audited(self):
 		first = self.approve(self.ingredient("ZZQA Compound A"))
 		second = self.approve(self.ingredient("ZZQA Compound B"))
 		item = self.item()
 		for ingredient in (second.name, first.name):
-			item.append("pharma_ingredients", {"ingredient": ingredient, "strength": "5mg", "review_status": "Approved"})
+			item.append(
+				"pharma_ingredients",
+				{"ingredient": ingredient, "strength": "5mg", "review_status": "Approved"},
+			)
 		item.save()
 		self.assertEqual([r.ingredient for r in get_item_ingredients(item.name)], [second.name, first.name])
 		self.assertEqual(get_item_ingredients(item.name)[0].reviewed_by, "Administrator")

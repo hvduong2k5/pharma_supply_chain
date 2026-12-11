@@ -11,12 +11,24 @@ from frappe.utils import getdate, today
 from pharma_supply_chain.clinical_data import require_reviewer, resolve_ingredient, validate_governance
 
 EVIDENCE_FIELDS = ("title", "citation", "source", "source_version", "source_url", "published_on", "excerpt")
-RULE_FIELDS = ("ingredient_a", "ingredient_b", "severity", "recommendation", "effective_from", "effective_to", "source", "source_version", "evidence")
+RULE_FIELDS = (
+	"ingredient_a",
+	"ingredient_b",
+	"severity",
+	"recommendation",
+	"effective_from",
+	"effective_to",
+	"source",
+	"source_version",
+	"evidence",
+)
 EXCHANGE_SCHEMA = "pharma-clinical-rules-v1"
 
 
 def stable_key(values):
-	return hashlib.sha256(json.dumps(values, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+	return hashlib.sha256(
+		json.dumps(values, ensure_ascii=False, sort_keys=True, default=str).encode()
+	).hexdigest()
 
 
 class PharmaInteractionEvidence(Document):
@@ -26,14 +38,22 @@ class PharmaInteractionEvidence(Document):
 	def validate(self):
 		if self.source_url and urlparse(self.source_url).scheme not in ("https", "http"):
 			frappe.throw("Evidence URL must be HTTP(S); no automatic fetching is performed.")
-		if not all(str(self.get(field) or "").strip() for field in ("citation", "source", "source_version", "excerpt")):
+		if not all(
+			str(self.get(field) or "").strip()
+			for field in ("citation", "source", "source_version", "excerpt")
+		):
 			frappe.throw("Evidence requires a citation, source, version and supporting excerpt.")
 		validate_governance(self, EVIDENCE_FIELDS)
 
 
 class PharmaInteractionRule(Document):
 	def autoname(self):
-		self.name = "RULE-" + stable_key([*sorted((self.ingredient_a, self.ingredient_b)), self.source, self.source_version])[:24]
+		self.name = (
+			"RULE-"
+			+ stable_key([*sorted((self.ingredient_a, self.ingredient_b)), self.source, self.source_version])[
+				:24
+			]
+		)
 
 	def validate(self):
 		if self.ingredient_a == self.ingredient_b:
@@ -58,7 +78,9 @@ class PharmaInteractionRule(Document):
 
 
 def is_audited_approval(doc):
-	return doc.status == "Approved" and bool(doc.reviewed_by and doc.reviewed_on and (doc.review_notes or "").strip())
+	return doc.status == "Approved" and bool(
+		doc.reviewed_by and doc.reviewed_on and (doc.review_notes or "").strip()
+	)
 
 
 def get_effective_rules(ingredients=None, on_date=None):
@@ -69,13 +91,21 @@ def get_effective_rules(ingredients=None, on_date=None):
 	date = getdate(on_date or today())
 	ingredients = set(ingredients) if ingredients is not None else None
 	result = []
-	for name in frappe.get_all("Pharma Interaction Rule", filters={"status": "Approved", "effective_from": ["<=", date]}, pluck="name", order_by="name asc"):
+	for name in frappe.get_all(
+		"Pharma Interaction Rule",
+		filters={"status": "Approved", "effective_from": ["<=", date]},
+		pluck="name",
+		order_by="name asc",
+	):
 		rule = frappe.get_doc("Pharma Interaction Rule", name)
 		if not is_audited_approval(rule) or (rule.effective_to and getdate(rule.effective_to) < date):
 			continue
 		if ingredients is not None and not {rule.ingredient_a, rule.ingredient_b}.issubset(ingredients):
 			continue
-		if any(frappe.db.get_value("Pharma Active Ingredient", ingredient, "status") != "Approved" for ingredient in (rule.ingredient_a, rule.ingredient_b)):
+		if any(
+			frappe.db.get_value("Pharma Active Ingredient", ingredient, "status") != "Approved"
+			for ingredient in (rule.ingredient_a, rule.ingredient_b)
+		):
 			continue
 		evidence = []
 		for row in rule.evidence:
@@ -161,8 +191,16 @@ def import_rules(payload):
 			if frappe.db.exists(doc.doctype, doc.name):
 				existing = frappe.get_doc(doc.doctype, doc.name)
 				for field in RULE_FIELDS:
-					old = sorted(r.evidence for r in existing.evidence) if field == "evidence" else str(existing.get(field) or "")
-					new = sorted(r.evidence for r in doc.evidence) if field == "evidence" else str(doc.get(field) or "")
+					old = (
+						sorted(r.evidence for r in existing.evidence)
+						if field == "evidence"
+						else str(existing.get(field) or "")
+					)
+					new = (
+						sorted(r.evidence for r in doc.evidence)
+						if field == "evidence"
+						else str(doc.get(field) or "")
+					)
 					if old != new:
 						frappe.throw("Rule version already exists with different content.")
 				report.append({"rule": doc.name, "outcome": "Unchanged"})

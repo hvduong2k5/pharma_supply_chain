@@ -21,7 +21,7 @@ from pharma_supply_chain.clinical_data import normalize_term, require_reviewer
 
 MOH_SOURCE = "Bộ Y tế — Cục Quản lý Khám, chữa bệnh"
 DEFAULT_EFFECTIVE_FROM = "2021-12-29"
-_DEBRIS_TOKEN = re.compile(r"^[\d:/._\-–—+*]+$")
+_DEBRIS_TOKEN = re.compile(r"^[\d:/._\-\u2013\u2014+*]+$")
 _VITAMIN_TOKEN = re.compile(r"vitamin\s*[a-z]\d*", re.I)
 _SHORT_CODE_TOKEN = re.compile(r"\b[a-z]\d{1,2}\b", re.I)
 _GROUP_PATTERNS = (" khác", " nhóm ", " hoặc ", " và các")
@@ -41,7 +41,16 @@ def map_severity(management_text):
 	text = normalize_term(management_text)
 	if "chống chỉ định" in text:
 		return "Contraindicated"
-	if any(phrase in text for phrase in ("tránh phối hợp", "không nên phối hợp", "cân nhắc tránh", "hạn chế phối hợp", "tránh dùng")):
+	if any(
+		phrase in text
+		for phrase in (
+			"tránh phối hợp",
+			"không nên phối hợp",
+			"cân nhắc tránh",
+			"hạn chế phối hợp",
+			"tránh dùng",
+		)
+	):
 		return "Major"
 	if "theo dõi" in text:
 		return "Moderate"
@@ -64,9 +73,13 @@ def is_plausible_ingredient_name(name):
 	if not name or len(name) > 80:
 		return False
 	normalized = normalize_term(name)
-	if normalized.startswith(("các ", "nhóm ")) or any(p in normalized for p in _GROUP_PATTERNS) or "/" in name:
+	if (
+		normalized.startswith(("các ", "nhóm "))
+		or any(p in normalized for p in _GROUP_PATTERNS)
+		or "/" in name
+	):
 		return False
-	if not re.fullmatch(r"[^\W\d_][\w\s.'’\-]*", name, re.UNICODE):
+	if not re.fullmatch(r"[^\W\d_][\w\s.'\u2019\-]*", name, re.UNICODE):
 		return False
 	stripped = _VITAMIN_TOKEN.sub("", name)
 	stripped = _SHORT_CODE_TOKEN.sub("", stripped)
@@ -106,10 +119,13 @@ def extract_rows(pdf_bytes):
 				if colmap is None:
 					continue
 				width = max(colmap.values()) + 1
-				for raw_row in table[header_at + 1:]:
+				for raw_row in table[header_at + 1 :]:
 					cells = list(raw_row) + [""] * width
 					stt_raw = _collapse(cells[colmap["stt"]])
-					values = {key: _collapse(cells[colmap[key]]) for key in ("mechanism", "consequence", "management")}
+					values = {
+						key: _collapse(cells[colmap[key]])
+						for key in ("mechanism", "consequence", "management")
+					}
 					a_raw = clean_ingredient_cell(cells[colmap["a"]])
 					b_raw = clean_ingredient_cell(cells[colmap["b"]])
 					if not stt_raw.isdigit():
@@ -132,10 +148,15 @@ def extract_rows(pdf_bytes):
 						**values,
 					}
 					if not is_plausible_ingredient_name(a_raw) or not is_plausible_ingredient_name(b_raw):
-						rejects.append({
-							"page": page_no, "stt": row["stt"], "reason": "unreadable_or_group_ingredient",
-							"ingredient_a": a_raw, "ingredient_b": b_raw,
-						})
+						rejects.append(
+							{
+								"page": page_no,
+								"stt": row["stt"],
+								"reason": "unreadable_or_group_ingredient",
+								"ingredient_a": a_raw,
+								"ingredient_b": b_raw,
+							}
+						)
 						previous = None
 						continue
 					if not row["management"] and not row["consequence"]:
@@ -166,7 +187,14 @@ def _rule_content_equal(existing, data):
 	return True
 
 
-def import_moh_rows(rows, source_checksum="", source_version=None, effective_from=DEFAULT_EFFECTIVE_FROM, commit_batches=False, batch_size=200):
+def import_moh_rows(
+	rows,
+	source_checksum="",
+	source_version=None,
+	effective_from=DEFAULT_EFFECTIVE_FROM,
+	commit_batches=False,
+	batch_size=200,
+):
 	"""Create Draft ingredients/evidence/rules from parsed rows. Returns a report dict."""
 	require_reviewer()
 	version = source_version or f"BYT-QD-2021-{source_checksum[:12] or 'manual'}"
@@ -187,7 +215,9 @@ def import_moh_rows(rows, source_checksum="", source_version=None, effective_fro
 		created_terms = []
 		counts = {"rules": 0, "unchanged": 0, "evidence": 0, "ingredients": 0}
 		try:
-			if not is_plausible_ingredient_name(row["ingredient_a"]) or not is_plausible_ingredient_name(row["ingredient_b"]):
+			if not is_plausible_ingredient_name(row["ingredient_a"]) or not is_plausible_ingredient_name(
+				row["ingredient_b"]
+			):
 				raise _Reject("unreadable_or_group_ingredient")
 			if not row.get("management") and not row.get("consequence"):
 				raise _Reject("incomplete_row")
@@ -200,11 +230,13 @@ def import_moh_rows(rows, source_checksum="", source_version=None, effective_fro
 				if matches:
 					resolved.append(next(iter(matches)))
 					continue
-				doc = frappe.get_doc({
-					"doctype": "Pharma Active Ingredient",
-					"ingredient_name": clean_ingredient_cell(raw_name),
-					"status": "Draft",
-				}).insert()
+				doc = frappe.get_doc(
+					{
+						"doctype": "Pharma Active Ingredient",
+						"ingredient_name": clean_ingredient_cell(raw_name),
+						"status": "Draft",
+					}
+				).insert()
 				vocabulary[term] = {doc.name}
 				created_terms.append(term)
 				resolved.append(doc.name)
@@ -218,21 +250,33 @@ def import_moh_rows(rows, source_checksum="", source_version=None, effective_fro
 			)
 			if source_checksum:
 				citation += f"; file signed sha256:{source_checksum[:16]}"
-			excerpt = f"Cơ chế: {row['mechanism']}. Hậu quả: {row['consequence']}. Xử trí: {row['management']}"
-			evidence = frappe.get_doc({
-				"doctype": "Pharma Interaction Evidence",
-				"title": f"Danh mục tương tác thuốc chống chỉ định (Bộ Y tế) — {row['ingredient_a']} × {row['ingredient_b']}",
-				"citation": citation,
-				"source": MOH_SOURCE,
-				"source_version": version,
-				"published_on": effective_from,
-				"excerpt": excerpt,
-				"status": "Draft",
-			})
+			excerpt = (
+				f"Cơ chế: {row['mechanism']}. Hậu quả: {row['consequence']}. Xử trí: {row['management']}"
+			)
+			evidence = frappe.get_doc(
+				{
+					"doctype": "Pharma Interaction Evidence",
+					"title": f"Danh mục tương tác thuốc chống chỉ định (Bộ Y tế) — {row['ingredient_a']} x {row['ingredient_b']}",
+					"citation": citation,
+					"source": MOH_SOURCE,
+					"source_version": version,
+					"published_on": effective_from,
+					"excerpt": excerpt,
+					"status": "Draft",
+				}
+			)
 			evidence.autoname()
 			if frappe.db.exists(evidence.doctype, evidence.name):
 				existing_evidence = frappe.get_doc(evidence.doctype, evidence.name)
-				fields = ("title", "citation", "source", "source_version", "source_url", "published_on", "excerpt")
+				fields = (
+					"title",
+					"citation",
+					"source",
+					"source_version",
+					"source_url",
+					"published_on",
+					"excerpt",
+				)
 				if any(str(existing_evidence.get(f) or "") != str(evidence.get(f) or "") for f in fields):
 					raise _Reject("evidence_identity_collision")
 			else:
@@ -265,18 +309,28 @@ def import_moh_rows(rows, source_checksum="", source_version=None, effective_fro
 			frappe.db.rollback(save_point="moh_etl_row")
 			for term in created_terms:
 				vocabulary.pop(term, None)
-			report["rejected"].append({
-				"stt": row.get("stt"), "page": row.get("page"), "reason": str(exc),
-				"ingredient_a": row.get("ingredient_a"), "ingredient_b": row.get("ingredient_b"),
-			})
+			report["rejected"].append(
+				{
+					"stt": row.get("stt"),
+					"page": row.get("page"),
+					"reason": str(exc),
+					"ingredient_a": row.get("ingredient_a"),
+					"ingredient_b": row.get("ingredient_b"),
+				}
+			)
 		except Exception as exc:
 			frappe.db.rollback(save_point="moh_etl_row")
 			for term in created_terms:
 				vocabulary.pop(term, None)
-			report["rejected"].append({
-				"stt": row.get("stt"), "page": row.get("page"), "reason": f"error: {exc}"[:200],
-				"ingredient_a": row.get("ingredient_a"), "ingredient_b": row.get("ingredient_b"),
-			})
+			report["rejected"].append(
+				{
+					"stt": row.get("stt"),
+					"page": row.get("page"),
+					"reason": f"error: {exc}"[:200],
+					"ingredient_a": row.get("ingredient_a"),
+					"ingredient_b": row.get("ingredient_b"),
+				}
+			)
 		processed += 1
 		if commit_batches and processed % batch_size == 0:
 			frappe.db.commit()
@@ -285,7 +339,9 @@ def import_moh_rows(rows, source_checksum="", source_version=None, effective_fro
 	return report
 
 
-def import_moh_pdf(pdf_path=None, pdf_bytes=None, effective_from=DEFAULT_EFFECTIVE_FROM, commit_batches=False, batch_size=200):
+def import_moh_pdf(
+	pdf_path=None, pdf_bytes=None, effective_from=DEFAULT_EFFECTIVE_FROM, commit_batches=False, batch_size=200
+):
 	"""Extract the MOH PDF and import Draft rules. Returns the combined report."""
 	require_reviewer()
 	if pdf_bytes is None:
@@ -294,7 +350,13 @@ def import_moh_pdf(pdf_path=None, pdf_bytes=None, effective_from=DEFAULT_EFFECTI
 		pdf_bytes = Path(pdf_path).read_bytes()
 	checksum = hashlib.sha256(pdf_bytes).hexdigest()
 	rows, extraction_rejects = extract_rows(pdf_bytes)
-	report = import_moh_rows(rows, source_checksum=checksum, effective_from=effective_from, commit_batches=commit_batches, batch_size=batch_size)
+	report = import_moh_rows(
+		rows,
+		source_checksum=checksum,
+		effective_from=effective_from,
+		commit_batches=commit_batches,
+		batch_size=batch_size,
+	)
 	report["extraction_rejected"] = extraction_rejects
 	report["extraction_rejected_count"] = len(extraction_rejects)
 	return report

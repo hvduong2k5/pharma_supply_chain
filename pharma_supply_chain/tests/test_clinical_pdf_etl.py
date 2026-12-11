@@ -37,22 +37,40 @@ class TestMohEtlImport(TestClinicalIngredients):
 	def rows(self):
 		return [
 			{
-				"stt": 1, "ingredient_a": "ZZQA Alpha", "ingredient_b": "ZZQA Beta", "page": 11,
-				"mechanism": "Ức chế CYP2C9", "consequence": "Tăng nguy cơ xuất huyết",
+				"stt": 1,
+				"ingredient_a": "ZZQA Alpha",
+				"ingredient_b": "ZZQA Beta",
+				"page": 11,
+				"mechanism": "Ức chế CYP2C9",
+				"consequence": "Tăng nguy cơ xuất huyết",
 				"management": "Chống chỉ định phối hợp",
 			},
 			{
-				"stt": 2, "ingredient_a": "ZZQA Alpha", "ingredient_b": "ZZQA Beta", "page": 11,
-				"mechanism": "Ức chế CYP2C9", "consequence": "Tăng nhẹ",
+				"stt": 2,
+				"ingredient_a": "ZZQA Alpha",
+				"ingredient_b": "ZZQA Beta",
+				"page": 11,
+				"mechanism": "Ức chế CYP2C9",
+				"consequence": "Tăng nhẹ",
 				"management": "Theo dõi chặt chẽ",
 			},
 			{
-				"stt": 3, "ingredient_a": "ZZQA Gamma", "ingredient_b": "Nhóm NSAID khác", "page": 12,
-				"mechanism": "", "consequence": "Tăng nguy cơ", "management": "Chống chỉ định phối hợp",
+				"stt": 3,
+				"ingredient_a": "ZZQA Gamma",
+				"ingredient_b": "Nhóm NSAID khác",
+				"page": 12,
+				"mechanism": "",
+				"consequence": "Tăng nguy cơ",
+				"management": "Chống chỉ định phối hợp",
 			},
 			{
-				"stt": 4, "ingredient_a": "ZZQA Delta", "ingredient_b": "ZZQA Epsilon", "page": 12,
-				"mechanism": "", "consequence": "", "management": "",
+				"stt": 4,
+				"ingredient_a": "ZZQA Delta",
+				"ingredient_b": "ZZQA Epsilon",
+				"page": 12,
+				"mechanism": "",
+				"consequence": "",
+				"management": "",
 			},
 		]
 
@@ -64,7 +82,9 @@ class TestMohEtlImport(TestClinicalIngredients):
 			{"duplicate_pair_conflicting_content", "unreadable_or_group_ingredient", "incomplete_row"},
 		)
 		rules = frappe.get_all(
-			"Pharma Interaction Rule", filters={"source_version": "TEST-MOH-1"}, fields=["name", "status", "severity"]
+			"Pharma Interaction Rule",
+			filters={"source_version": "TEST-MOH-1"},
+			fields=["name", "status", "severity"],
 		)
 		self.assertEqual(len(rules), 1)
 		self.assertEqual(rules[0].status, "Draft")
@@ -75,7 +95,8 @@ class TestMohEtlImport(TestClinicalIngredients):
 			frappe.db.get_value("Pharma Interaction Evidence", rule.evidence[0].evidence, "status"), "Draft"
 		)
 		self.assertEqual(
-			frappe.db.get_value("Pharma Active Ingredient", {"ingredient_name": "ZZQA Alpha"}, "status"), "Draft"
+			frappe.db.get_value("Pharma Active Ingredient", {"ingredient_name": "ZZQA Alpha"}, "status"),
+			"Draft",
 		)
 		self.assertEqual(get_effective_rules(), [])
 

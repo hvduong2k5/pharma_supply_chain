@@ -371,7 +371,10 @@ def _drug_info_snapshot(item_meta, matched_code=""):
 
 			parts = []
 			for row in get_item_ingredients(matched_code, approved_only=True):
-				name = frappe.db.get_value("Pharma Active Ingredient", row.ingredient, "ingredient_name") or row.ingredient
+				name = (
+					frappe.db.get_value("Pharma Active Ingredient", row.ingredient, "ingredient_name")
+					or row.ingredient
+				)
 				parts.append(f"{name} ({row.strength})" if row.get("strength") else str(name))
 			info["normalized_ingredients"] = "; ".join(parts)
 		except Exception:

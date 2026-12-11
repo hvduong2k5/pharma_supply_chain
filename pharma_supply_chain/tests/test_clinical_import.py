@@ -18,10 +18,21 @@ class TestCompositionParser(TestCase):
 		self.assertEqual(result[0]["strength"], "12,5mg")
 
 	def test_plain_ingredient_and_single_strength(self):
-		self.assertEqual(parse_composition("Paracetamol", "500mg"), [{"ingredient_name": "Paracetamol", "strength": "500mg"}])
+		self.assertEqual(
+			parse_composition("Paracetamol", "500mg"),
+			[{"ingredient_name": "Paracetamol", "strength": "500mg"}],
+		)
 
 	def test_ambiguous_sources_fail_closed(self):
-		for value in ("Vitamin B1, B2, B6, B12, PP", "Chymotrypsin (tương ứng 21 microkatals)", "A + B", "A 5 xyz", "A 5mg; A 10mg", "A;", ""):
+		for value in (
+			"Vitamin B1, B2, B6, B12, PP",
+			"Chymotrypsin (tương ứng 21 microkatals)",
+			"A + B",
+			"A 5 xyz",
+			"A 5mg; A 10mg",
+			"A;",
+			"",
+		):
 			with self.subTest(value=value), self.assertRaises(ValueError):
 				parse_composition(value)
 
@@ -62,10 +73,12 @@ class TestCatalogMappingImport(TestClinicalIngredients):
 
 	def test_limit_then_resume_completes_same_batch(self):
 		item = self.item(pharma_registration_number="ZZQA-RESUME")
-		path = self.source([
-			(item.name, "ZZQA-RESUME", "ZZQA Compound 5mg"),
-			(item.name, "ZZQA-RESUME", "ZZQA Other 10mg"),
-		])
+		path = self.source(
+			[
+				(item.name, "ZZQA-RESUME", "ZZQA Compound 5mg"),
+				(item.name, "ZZQA-RESUME", "ZZQA Other 10mg"),
+			]
+		)
 		partial = import_catalog_mappings(path, limit=1)
 		self.assertEqual(partial.total_rows, 1)
 		complete = import_catalog_mappings(path)
