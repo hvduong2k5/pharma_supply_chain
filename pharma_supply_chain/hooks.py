@@ -41,10 +41,12 @@ doc_events = {
 		"validate": [
 			"pharma_supply_chain.quality.invoice",
 			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
 		],
 		"before_submit": [
 			"pharma_supply_chain.quality.invoice",
 			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
 		],
 		"on_submit": "pharma_supply_chain.dispensing.dispense",
 		"on_cancel": "pharma_supply_chain.dispensing.undo_dispense",
@@ -54,10 +56,12 @@ doc_events = {
 		"validate": [
 			"pharma_supply_chain.quality.invoice",
 			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
 		],
 		"before_submit": [
 			"pharma_supply_chain.quality.invoice",
 			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
 		],
 	},
 	"Delivery Note": {

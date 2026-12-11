@@ -1,10 +1,10 @@
 """Deterministic interaction engine core (#63): approved rules -> findings.
 
-Scope guardrail: this module only looks up governed rules and builds
-findings from already-confirmed ingredients/items. It is deliberately not
-wired into prescription scan, inventory availability or sales gating yet;
-that wiring waits for #48 (matching/inventory) and #49 (finding workflow
-and pharmacist decision gates, #64/#65).
+Wiring status: findings are surfaced on prescription scans (Safety Review
+step and legacy scan path) and contraindicated combinations can block
+sales when the Pharmacy Settings switch is on. Finding lifecycle/audit
+workflows (#64) and LLM summaries (#65) remain separate later steps.
+Out-of-stock therapeutic alternatives stay with the inventory API (#62).
 
 Fail-closed semantics: the absence of a finding never means a combination
 is safe. Pairs without an approved rule are reported as coverage gaps, and
@@ -15,6 +15,10 @@ rules have no schema representation yet and are not approximated here.
 
 from collections.abc import Iterable
 from itertools import combinations
+
+import frappe
+from frappe import _
+from frappe.utils import cint
 
 from pharma_supply_chain.clinical_data import get_item_ingredients
 from pharma_supply_chain.interaction_rules import get_effective_rules
@@ -121,3 +125,69 @@ def evaluate_items(item_codes: Iterable[str], on_date=None) -> dict:
 	result["complete"] = not gaps and result["conclusion"] != "insufficient_ingredients"
 	result["assessment_status"] = "Assessed" if result["complete"] else "Not Assessed"
 	return result
+
+
+def assess_scan_items(item_codes: Iterable[str]):
+	"""Return (assessment_status, warning notices) for scan display wiring."""
+	codes = [str(code).strip() for code in item_codes or [] if str(code or "").strip()]
+	result = evaluate_items(codes)
+	notices = [
+		_("{0}: {1} + {2} - {3} [{4} {5}]").format(
+			finding["severity"],
+			finding["ingredient_a"],
+			finding["ingredient_b"],
+			finding["recommendation"],
+			finding["source"],
+			finding["source_version"],
+		)
+		for finding in result["findings"]
+	]
+	return result["assessment_status"], notices
+
+
+def contraindicated_sale_blocked() -> bool:
+	"""Pharmacy Settings kill-switch mirror of _ai_scan_enabled semantics.
+
+	Missing Singles row (site not seeded/migrated yet) means enabled,
+	while an explicit stored 0 disables the gate.
+	"""
+	if not frappe.db.exists("Pharmacy Settings"):
+		return True
+	rows = frappe.db.sql(
+		"SELECT value FROM tabSingles WHERE doctype=%s AND field=%s LIMIT 1",
+		("Pharmacy Settings", "block_contraindicated_sales"),
+	)
+	if not rows:
+		return True
+	return cint(rows[0][0]) == 1
+
+
+def validate_no_contraindicated_sale(doc, method=None):
+	"""Block a sale whose confirmed ingredients hit a contraindicated approved rule.
+
+	Only confirmed Contraindicated findings block, and only when the
+	Pharmacy Settings switch is on. Items without a complete approved
+	mapping cannot produce findings, so they never block here (the scan
+	side still reports them as Not Assessed). Returns never block.
+	"""
+	if doc.get("is_return") or not contraindicated_sale_blocked():
+		return
+	codes = [
+		str(row.get("item_code") or "").strip()
+		for row in doc.get("items") or []
+		if str(row.get("item_code") or "").strip()
+	]
+	if not codes:
+		return
+	result = evaluate_items(codes)
+	contraindicated = [f for f in result["findings"] if f["severity"] == "Contraindicated"]
+	if not contraindicated:
+		return
+	lines = "; ".join(
+		f"{f['ingredient_a']} + {f['ingredient_b']}: {f['recommendation']}" for f in contraindicated
+	)
+	frappe.throw(
+		_(
+			"Chống chỉ định bán theo tương tác thuốc đã duyệt: {0}. Hãy xử lý tại quầy thuốc trước khi bán."
+		).format(lines)
+	)

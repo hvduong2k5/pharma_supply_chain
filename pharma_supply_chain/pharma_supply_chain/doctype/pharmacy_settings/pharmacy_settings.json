@@ -77,6 +77,13 @@
    "description": "Công tắc dừng khẩn cấp tính năng quét đơn AI (AI-R7.3). Tắt (0) sẽ chặn mọi lần quét mới; luồng nhập tay của dược sĩ không bị ảnh hưởng."
   },
   {
+   "fieldname": "block_contraindicated_sales",
+   "label": "Block Contraindicated Sales (Approved Interaction Rules)",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Chặn bán khi tổ hợp thuốc trong hóa đơn có tương tác Chống chỉ định theo rule đã duyệt còn hiệu lực (#63). Tắt (0) để chỉ cảnh báo; thuốc chưa có mapping đã duyệt không bị chặn bởi cổng này."
+  },
+  {
    "fieldname": "prescription_retention_days",
    "label": "Prescription File Retention (Days)",
    "fieldtype": "Int",
@@ -93,6 +100,7 @@
   "allow_pharmacist_sales_return",
   "auto_submit_scan_invoice",
   "enable_ai_scan",
+  "block_contraindicated_sales",
   "prescription_retention_days"
  ],
  "track_changes": 1,

@@ -439,8 +439,30 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 				row.reserved_qty = ai._get_reserved_qty(row.matched_item, sales_warehouse)
 				row.suggested_batch = fefo_batch
 				row.batch_expiry = fefo_expiry
+			if row.matched_item:
+				snapshot = ai._drug_info_snapshot(ai._fetch_item_row(row.matched_item), row.matched_item)
+				for field, value in snapshot.items():
+					row.set(field, value)
+	assessment = {}
+	if target == "Safety Review":
+		from pharma_supply_chain.interaction_engine import assess_scan_items
+
+		codes = [
+			row.matched_item
+			for row in doc.items
+			if row.matched_item and row.get("resolution_status") != "Skipped"
+		]
+		status, notices = assess_scan_items(codes)
+		doc.interaction_check_status = status
+		etc_items = [
+			row.matched_item
+			for row in doc.items
+			if row.matched_item and cint(row.get("is_prescription_drug"))
+		]
+		doc.ai_interaction_warning = ai._format_warning_html(notices, etc_items, interaction_status=status)
+		assessment = {"interaction_status": status, "findings": len(notices)}
 	if target in ("Cancelled", "Rejected"):
 		doc.ocr_job_token = ""
-	audit(doc, "human_decision", after={"state": target, "reason": reason})
+	audit(doc, "human_decision", after={"state": target, "reason": reason, **assessment})
 	save_internal(doc)
 	return doc.as_dict()

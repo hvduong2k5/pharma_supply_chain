@@ -5,7 +5,13 @@ from unittest.mock import patch
 
 import frappe
 
-from pharma_supply_chain.interaction_engine import evaluate_ingredients, evaluate_items
+from pharma_supply_chain.interaction_engine import (
+	assess_scan_items,
+	contraindicated_sale_blocked,
+	evaluate_ingredients,
+	evaluate_items,
+	validate_no_contraindicated_sale,
+)
 from pharma_supply_chain.tests.test_clinical_governance import TestClinicalIngredients
 
 
@@ -168,3 +174,46 @@ class TestInteractionEngineItems(TestClinicalIngredients):
 			{result["findings"][0]["ingredient_a"], result["findings"][0]["ingredient_b"]},
 			{second.name, third.name},
 		)
+
+	def test_assess_scan_items_status_and_notices(self):
+		first = self.approve(self.ingredient("ZZQA Engine A"))
+		second = self.approve(self.ingredient("ZZQA Engine B"))
+		self.approved_rule(first, second, self.evidence_doc(), severity="Contraindicated")
+		item_a = self.item_with_ingredients([first])
+		item_b = self.item_with_ingredients([second])
+		status, notices = assess_scan_items([item_a.name, item_b.name])
+		self.assertEqual(status, "Assessed")
+		self.assertEqual(len(notices), 1)
+		self.assertIn("Contraindicated", notices[0])
+		unmapped = self.item()
+		status, notices = assess_scan_items([item_a.name, unmapped.name])
+		self.assertEqual(status, "Not Assessed")
+		self.assertEqual(notices, [])
+
+	def invoice_doc(self, item_codes, is_return=0):
+		return frappe._dict(
+			{"is_return": is_return, "items": [frappe._dict({"item_code": code}) for code in item_codes]}
+		)
+
+	def test_gate_blocks_contraindicated_by_default(self):
+		self.assertTrue(contraindicated_sale_blocked())
+		first = self.approve(self.ingredient("ZZQA Engine A"))
+		second = self.approve(self.ingredient("ZZQA Engine B"))
+		self.approved_rule(first, second, self.evidence_doc(), severity="Contraindicated")
+		item_a = self.item_with_ingredients([first])
+		item_b = self.item_with_ingredients([second])
+		with self.assertRaises(frappe.ValidationError):
+			validate_no_contraindicated_sale(self.invoice_doc([item_a.name, item_b.name]))
+
+	def test_gate_disabled_return_and_unmapped_do_not_block(self):
+		first = self.approve(self.ingredient("ZZQA Engine A"))
+		second = self.approve(self.ingredient("ZZQA Engine B"))
+		self.approved_rule(first, second, self.evidence_doc(), severity="Contraindicated")
+		item_a = self.item_with_ingredients([first])
+		item_b = self.item_with_ingredients([second])
+		doc = self.invoice_doc([item_a.name, item_b.name])
+		with patch("pharma_supply_chain.interaction_engine.contraindicated_sale_blocked", return_value=False):
+			validate_no_contraindicated_sale(doc)
+		validate_no_contraindicated_sale(self.invoice_doc([item_a.name, item_b.name], is_return=1))
+		unmapped = self.item()
+		validate_no_contraindicated_sale(self.invoice_doc([item_a.name, unmapped.name]))
