@@ -593,6 +593,7 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 			else None
 		)
 		for row in doc.items:
+			was_skipped = row.get("resolution_status") == "Skipped"
 			# AI-R4.1 (#61): deterministic tier result with status/score/reason.
 			# The legacy resolver stays in the loop for explicit-code rows; a
 			# validated code differing from the engine result is Manual.
@@ -623,6 +624,11 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 				row.match_status = match_result["status"]
 				row.match_score = match_result["score"]
 				row.match_reason = match_result["reason"]
+			# Re-entering Matching from Safety Review must not turn an explicitly
+			# skipped line back into a line that needs dispensing.
+			row.resolution_status = (
+				"Skipped" if was_skipped else ("Matched" if row.matched_item else "Unresolved")
+			)
 			row.candidate_items = dumps(
 				get_drug_suggestions(
 					row.extracted_drug_name,
