@@ -13,101 +13,102 @@
 		container.querySelectorAll(".drug-picker").forEach((picker) => {
 			const searchEl = picker.querySelector(".drug-search");
 			const codeEl = picker.querySelector(".drug-code");
-			const resultsEl = picker.querySelector(".drug-results");
+			const selectEl = picker.querySelector(".drug-select");
+			const stockEl = picker.querySelector(".drug-stock");
 			const etcEl = picker.querySelector(".drug-etc");
-			if (!searchEl || !codeEl || !resultsEl) return;
+			if (!searchEl || !codeEl || !selectEl || selectEl.disabled) return;
 			let timer = null;
 			let seq = 0;
 			let lastQuery = "";
 			let shownItems = [];
-			let hasNext = false;
 			const labelFor = (it) =>
 				`${it.item_code} — ${it.item_name}${
 					it.pharma_strength ? ` (${it.pharma_strength})` : ""
 				}`;
-			const renderResults = () => {
-				if (!shownItems.length) {
-					resultsEl.innerHTML = `<div class="pp-help">Không tìm thấy thuốc phù hợp.</div>`;
-				} else {
-					resultsEl.innerHTML =
-						shownItems
-							.map(
-								(it) =>
-									`<button type="button" class="pp-btn pp-btn-sm drug-result" data-code="${PP.escape(
-										it.item_code
-									)}" data-name="${PP.escape(it.item_name)}" data-etc="${
-										it.pharma_is_prescription_drug ? 1 : 0
-									}" style="display:block;width:100%;text-align:left;margin-bottom:4px;">${PP.escape(
-										labelFor(it)
-									)}${it.pharma_is_prescription_drug ? " [ETC]" : ""}</button>`
-							)
-							.join("") +
-						(hasNext
-							? `<button type="button" class="pp-btn pp-btn-sm drug-more">Xem thêm kết quả</button>`
-							: "");
-				}
-				resultsEl.style.display = "block";
+			const stockTextFor = (it) =>
+				it && it.available_qty != null
+					? `Tồn kho: ${PP.fmtNum(Number(it.available_qty || 0))} ${it.stock_uom || ""}`
+					: "";
+			const updateStock = () => {
+				if (!stockEl) return;
+				const found = shownItems.find((it) => it.item_code === codeEl.value);
+				stockEl.textContent = codeEl.value ? stockTextFor(found) : "";
 			};
-			const fetchPage = async (start) => {
+			const renderOptions = () => {
+				const current = codeEl.value;
+				let html = `<option value="">-- Chọn thuốc --</option>`;
+				html += shownItems
+					.map(
+						(it) =>
+							`<option value="${PP.escape(it.item_code)}" ${
+								it.item_code === current ? "selected" : ""
+							}>${PP.escape(labelFor(it))}${
+								it.pharma_is_prescription_drug ? " [ETC]" : ""
+							}${
+								it.available_qty != null ? ` (${PP.escape(stockTextFor(it))})` : ""
+							}</option>`
+					)
+					.join("");
+				if (current && !shownItems.some((it) => it.item_code === current)) {
+					const label =
+						searchEl.value && searchEl.value.includes("—") ? searchEl.value : current;
+					html += `<option value="${PP.escape(current)}" selected>${PP.escape(
+						label
+					)}</option>`;
+				}
+				selectEl.innerHTML = html;
+				updateStock();
+			};
+			const fetchItems = async (query) => {
 				const mySeq = ++seq;
 				try {
 					const res = await PP.call("pharma_supply_chain.api.portal.list_items", {
-						search: lastQuery,
+						search: query,
 						limit: 20,
-						start,
+						start: 0,
 					});
 					if (mySeq !== seq) return;
-					const items = (res && res.items) || [];
-					shownItems = start ? shownItems.concat(items) : items;
-					hasNext = !!(res && res.has_next);
-					renderResults();
+					shownItems = (res && res.items) || [];
+					renderOptions();
 				} catch (err) {
-					if (mySeq === seq) {
-						resultsEl.innerHTML = `<div class="pp-help">${PP.escape(
-							err.message || "Lỗi tìm kiếm thuốc"
-						)}</div>`;
-						resultsEl.style.display = "block";
+					if (mySeq === seq && stockEl) {
+						stockEl.textContent = "Không tải được tồn kho: " + err.message;
 					}
 				}
 			};
 			const doSearch = (q) => {
 				lastQuery = q;
-				shownItems = [];
-				fetchPage(0);
+				fetchItems(q);
 			};
 			searchEl.addEventListener("input", () => {
 				clearTimeout(timer);
 				timer = setTimeout(() => doSearch(searchEl.value.trim()), 300);
 			});
 			searchEl.addEventListener("focus", () => {
-				const code = codeEl.value;
-				if (code && !searchEl.value.includes("—")) {
-					lastQuery = code;
-					fetchPage(0);
+				if (codeEl.value && !shownItems.length) {
+					lastQuery = codeEl.value;
+					fetchItems(codeEl.value);
 				}
 			});
-			resultsEl.addEventListener("mousedown", (ev) => {
-				if (ev.target.closest(".drug-result, .drug-more")) ev.preventDefault();
-			});
-			resultsEl.addEventListener("click", (ev) => {
-				const moreBtn = ev.target.closest(".drug-more");
-				if (moreBtn) {
-					fetchPage(shownItems.length);
-					return;
+			selectEl.addEventListener("change", () => {
+				codeEl.value = selectEl.value;
+				const found = shownItems.find((it) => it.item_code === codeEl.value);
+				if (found) {
+					searchEl.value = labelFor(found);
+					if (etcEl) {
+						etcEl.textContent = found.pharma_is_prescription_drug ? "[ETC]" : "";
+					}
+				} else if (!codeEl.value && etcEl) {
+					etcEl.textContent = "";
 				}
-				const btn = ev.target.closest(".drug-result");
-				if (!btn) return;
-				codeEl.value = btn.getAttribute("data-code") || "";
-				searchEl.value = `${codeEl.value} — ${btn.getAttribute("data-name") || ""}`;
-				if (etcEl) etcEl.textContent = btn.getAttribute("data-etc") === "1" ? "[ETC]" : "";
-				resultsEl.style.display = "none";
+				updateStock();
 				codeEl.dispatchEvent(new Event("change", { bubbles: true }));
 			});
-			searchEl.addEventListener("blur", () => {
-				setTimeout(() => {
-					if (!picker.contains(document.activeElement)) resultsEl.style.display = "none";
-				}, 150);
-			});
+			renderOptions();
+			if (codeEl.value) {
+				lastQuery = codeEl.value;
+				fetchItems(codeEl.value);
+			}
 		});
 	};
 
@@ -258,7 +259,7 @@
 												pickerLabel(ln.item_code)
 											)}" /><input type="hidden" class="drug-code rx-ln-item" data-idx="${idx}" value="${PP.escape(
 												ln.item_code || ""
-											)}" /><div class="drug-results pp-help" style="display:none;"></div><span class="drug-etc pp-help">${pickerEtc(
+											)}" /><select class="pp-select drug-select" data-idx="${idx}"></select><div class="drug-stock pp-help" style="color:#b91c1c;font-weight:700;"></div><span class="drug-etc pp-help">${pickerEtc(
 												ln.item_code
 											)}</span></div></td>
 											<td><input type="number" min="1" step="any" class="pp-input rx-ln-qty" data-idx="${idx}" value="${PP.escape(
@@ -1420,7 +1421,11 @@
 																	activeDoc.prescription
 																		? "disabled"
 																		: ""
-																} /><div class="drug-results pp-help" style="display:none;"></div><span class="drug-etc pp-help">${
+																} /><select class="pp-select drug-select" ${
+																	activeDoc.prescription
+																		? "disabled"
+																		: ""
+																}></select><div class="drug-stock pp-help" style="color:#b91c1c;font-weight:700;"></div><span class="drug-etc pp-help">${
 																	row.is_prescription_drug
 																		? "[ETC]"
 																		: ""

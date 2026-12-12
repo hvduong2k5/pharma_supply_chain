@@ -380,7 +380,13 @@
 															<td class="pp-num"><strong>${PP.fmtNum(it.sales_qty)}</strong> ${PP.escape(it.stock_uom)}</td>
 															<td class="pp-num">${PP.fmtNum(it.quarantine_qty)} ${PP.escape(it.stock_uom)}</td>
 															<td class="pp-num">${PP.fmtMoney(it.sell_rate)}</td>
-															<td class="pp-num"><button class="pp-btn pp-btn-sm">Chi tiết</button></td>
+															<td class="pp-num"><button class="pp-btn pp-btn-sm">Chi tiết</button>${
+																caps.can_manage_items
+																	? ` <button type="button" class="pp-btn pp-btn-sm pp-btn-danger pp-item-del" data-code="${PP.escape(
+																			it.item_code
+																	  )}">Xóa</button>`
+																	: ""
+															}</td>
 														</tr>
 													`;
 												})
@@ -439,6 +445,49 @@
 			container.querySelectorAll("tr[data-item-idx]").forEach((tr) => {
 				tr.onclick = () =>
 					openItemModal(page.rows[Number(tr.getAttribute("data-item-idx"))]);
+			});
+
+			container.querySelectorAll(".pp-item-del").forEach((btn) => {
+				btn.onclick = (ev) => {
+					ev.stopPropagation();
+					const code = btn.getAttribute("data-code");
+					PP.openModal({
+						title: `Xóa mặt hàng — ${code}`,
+						bodyHtml: `
+							<div id="pp-item-del-err"></div>
+							<div class="pp-alert pp-alert-warning">Xóa vĩnh viễn mặt hàng <strong>${PP.escape(
+								code
+							)}</strong> khỏi danh mục? Hành động này không hoàn tác được. Mặt hàng còn tồn kho hoặc đang được chứng từ tham chiếu sẽ bị từ chối xóa.</div>
+						`,
+						footerHtml: `
+							<button class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
+							<button type="button" class="pp-btn pp-btn-danger" id="pp-item-del-confirm">✕ Xác nhận xóa</button>
+						`,
+						onMount() {
+							document.getElementById("pp-item-del-confirm").onclick = async () => {
+								const errBox = document.getElementById("pp-item-del-err");
+								const confirmBtn = document.getElementById("pp-item-del-confirm");
+								errBox.innerHTML = "";
+								confirmBtn.disabled = true;
+								try {
+									await PP.call(
+										"pharma_supply_chain.api.portal.delete_catalog_item",
+										{ name: code }
+									);
+									PP.closeModal();
+									PP.toast(`Đã xóa mặt hàng ${code}.`);
+									await load(false);
+									renderList();
+								} catch (err) {
+									confirmBtn.disabled = false;
+									errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+										err.message
+									)}</div>`;
+								}
+							};
+						},
+					});
+				};
 			});
 		}
 
@@ -1546,10 +1595,22 @@
 						(it) =>
 							`<option value="${PP.escape(it.item_code)}" ${
 								it.item_code === selectedCode ? "selected" : ""
-							}>${PP.escape(formatPrItemOption(it))}</option>`
+							}>${PP.escape(formatPrItemOption(it))}${
+								it.available_qty != null
+									? ` (Tồn kho: ${PP.fmtNum(Number(it.available_qty || 0))})`
+									: ""
+							}</option>`
 					)
 					.join("")
 			);
+		}
+
+		function prStockNoteText(row) {
+			const item = row && row.item_code ? itemCatalogByCode[row.item_code] : null;
+			if (!item || item.available_qty == null) return "";
+			return `Tồn kho: ${PP.fmtNum(Number(item.available_qty || 0))} ${
+				item.stock_uom || ""
+			}`;
 		}
 
 		function prItemHintText(picker) {
@@ -1819,6 +1880,9 @@
 												r.picker.has_next ? "inline-flex" : "none"
 											};white-space:nowrap;">Tải thêm</button>
 												</div>
+												<div class="pp-help pr-item-stock" data-idx="${idx}" style="color:#b91c1c;font-weight:700;">${prStockNoteText(
+												r
+											)}</div>
 												<select class="pp-select pr-item-sel" data-idx="${idx}">
 													${renderPrItemOptions(r.picker, r.item_code)}
 												</select>
@@ -2010,6 +2074,12 @@
 					if (currentCode) selEl.value = currentCode;
 				}
 				if (hintEl) hintEl.textContent = prItemHintText(row.picker);
+				const stockEl = tr.querySelector(".pr-item-stock");
+				if (stockEl) {
+					stockEl.textContent = prStockNoteText({
+						item_code: selEl ? selEl.value : row.item_code,
+					});
+				}
 				if (moreBtn) {
 					moreBtn.style.display = row.picker.has_next ? "inline-flex" : "none";
 					moreBtn.disabled = false;
