@@ -10,6 +10,7 @@ from frappe.utils import add_days, flt, today
 
 from pharma_supply_chain.api.portal import (
 	_compute_capabilities,
+	_resolve_receipt_account,
 	cancel_sales_invoice,
 	create_sales_invoice,
 	get_invoice_payment_options,
@@ -196,6 +197,7 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 		super().setUp()
 		frappe.set_user("Administrator")
 		_force_pharmacy_settings()
+		frappe.db.set_value("Company", COMPANY, "default_cash_account", self._cash_account())
 		rows = []
 		if _bin_qty(AVAIL_ITEM) < 50:
 			rows.append(
@@ -424,6 +426,7 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 		self.assertEqual(flt(options["outstanding_amount"]), 4000.0)
 		self.assertTrue(options["accounts"])
 		self.assertIn("Cash", options["modes_of_payment"])
+		self.assertLessEqual(len(options["payment_methods"]), 2)
 
 		if not frappe.db.exists("Role", "ZZ95 NoPay Role"):
 			frappe.get_doc({"doctype": "Role", "role_name": "ZZ95 NoPay Role", "desk_access": 1}).insert(
@@ -446,6 +449,84 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 				record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to=self._cash_account())
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_bank_mapping_is_used_by_invoice_and_counter_and_full_receipt_is_standard(self):
+		bank = frappe.db.get_value(
+			"Account",
+			{
+				"company": COMPANY,
+				"account_type": "Bank",
+				"is_group": 0,
+				"disabled": 0,
+				"account_currency": "VND",
+			},
+			"name",
+		)
+		if not bank:
+			root = frappe.db.get_value(
+				"Account", {"company": COMPANY, "account_type": "Bank", "is_group": 1}, "name"
+			)
+			bank = (
+				frappe.get_doc(
+					{
+						"doctype": "Account",
+						"account_name": "ZZ95 Bank Test",
+						"parent_account": root,
+						"company": COMPANY,
+						"account_type": "Bank",
+						"account_currency": "VND",
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		if not frappe.db.exists("Mode of Payment", "Bank Draft"):
+			frappe.get_doc(
+				{"doctype": "Mode of Payment", "mode_of_payment": "Bank Draft", "type": "Bank", "enabled": 1}
+			).insert(ignore_permissions=True)
+		mode = frappe.get_doc("Mode of Payment", "Bank Draft")
+		mode.type = "Bank"
+		mode.enabled = 1
+		mode.set("accounts", [row for row in mode.accounts if row.company != COMPANY])
+		mode.append("accounts", {"company": COMPANY, "default_account": bank})
+		mode.save(ignore_permissions=True)
+		frappe.db.set_value("Company", COMPANY, "default_bank_account", None)
+		self.assertEqual(_resolve_receipt_account(COMPANY, "VND", "Bank Draft"), bank)
+		inv = self._make_invoice()
+		methods = get_invoice_payment_options(inv.name)["payment_methods"]
+		self.assertEqual(methods, get_pos_catalog()["payment_methods"])
+		self.assertEqual(next(m for m in methods if m["account_type"] == "Bank")["account"], bank)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(
+				inv.name, amount=4000, mode_of_payment="Bank Draft", paid_to=self._cash_account()
+			)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(inv.name, amount=4000, mode_of_payment="Bank Draft")
+		result = record_sales_invoice_payment(
+			inv.name,
+			amount=4000,
+			mode_of_payment="Bank Draft",
+			reference_no="ZZ95-TRANSFER-REF",
+			reference_date=today(),
+		)
+		pe = frappe.get_doc("Payment Entry", result["payment_entry"])
+		self.assertEqual(pe.docstatus, 1)
+		self.assertEqual(pe.paid_to, bank)
+		self.assertEqual(pe.reference_no, "ZZ95-TRANSFER-REF")
+		self.assertEqual(result["status"], "Paid")
+
+	def test_missing_bank_configuration_cannot_fall_back_to_cash_and_disabled_mode_is_rejected(self):
+		name = "ZZ95 Unconfigured Transfer"
+		if not frappe.db.exists("Mode of Payment", name):
+			frappe.get_doc(
+				{"doctype": "Mode of Payment", "mode_of_payment": name, "type": "Bank", "enabled": 1}
+			).insert(ignore_permissions=True)
+		frappe.db.set_value("Company", COMPANY, "default_bank_account", None)
+		with self.assertRaisesRegex(frappe.ValidationError, "Chưa cấu hình tài khoản"):
+			_resolve_receipt_account(COMPANY, "VND", name)
+		frappe.db.set_value("Mode of Payment", name, "enabled", 0)
+		with self.assertRaisesRegex(frappe.ValidationError, "vô hiệu hóa"):
+			_resolve_receipt_account(COMPANY, "VND", name, self._cash_account())
 
 	def test_pharmacist_only_role_can_record_partial_and_full_receipts(self):
 		user = "zz95_pharmacist_only@example.com"

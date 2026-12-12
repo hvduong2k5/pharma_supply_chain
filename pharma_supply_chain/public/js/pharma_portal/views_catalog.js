@@ -225,8 +225,104 @@
 	};
 
 	/* 2. Master Data: Danh mục thuốc & vật tư (Item) */
-	PP.views.supplies = (container, initialSearch = "") =>
-		PP.views.items(container, initialSearch, true);
+	PP.views["serial-numbers"] = async function (container, initialSearch = "") {
+		let search = initialSearch;
+		let warehouse = "";
+		let status = "";
+		const page = PP.pageState();
+		const warehouses = await PP.list("pharma_supply_chain.api.portal.list_warehouses");
+		const labels = {
+			Active: "Đang trong kho",
+			Inactive: "Chưa hoạt động",
+			Consumed: "Đã sử dụng",
+			Delivered: "Đã giao",
+			Expired: "Đã hết hạn",
+		};
+		async function load(append = false) {
+			const res = await PP.call("pharma_supply_chain.api.portal.list_serial_numbers", {
+				search,
+				warehouse,
+				status,
+				limit: 20,
+				start: append ? page.start : 0,
+			});
+			PP.applyPage(page, res, append);
+		}
+		function render() {
+			container.innerHTML = `
+				<div class="pp-page-header"><div><div class="pp-page-crumb">Danh mục &amp; kho › Theo dõi số sê-ri</div><h1 class="pp-page-title">Theo dõi số sê-ri</h1><div class="pp-page-subtitle">Tra cứu từng đơn vị hàng hóa, kho hiện tại và chứng từ nguồn. Số sê-ri và trạng thái được cập nhật bằng chứng từ kho, không sửa thủ công tại đây.</div></div></div>
+				<div class="pp-panel"><div class="pp-filter-bar">
+					<div class="pp-field"><label class="pp-label">Tìm số sê-ri / mặt hàng / lô</label><input id="serial-search" class="pp-input" value="${PP.escape(
+						search
+					)}" /></div>
+					<div class="pp-field"><label class="pp-label">Kho hiện tại</label><select id="serial-warehouse" class="pp-select"><option value="">Tất cả kho</option>${warehouses
+						.map(
+							(w) =>
+								`<option value="${PP.escape(w.name)}" ${
+									w.name === warehouse ? "selected" : ""
+								}>${PP.escape(w.name)}</option>`
+						)
+						.join("")}</select></div>
+					<div class="pp-field"><label class="pp-label">Trạng thái</label><select id="serial-status" class="pp-select"><option value="">Tất cả trạng thái</option>${Object.entries(
+						labels
+					)
+						.map(
+							([key, label]) =>
+								`<option value="${key}" ${
+									key === status ? "selected" : ""
+								}>${label}</option>`
+						)
+						.join(
+							""
+						)}</select></div><button class="pp-btn" id="serial-filter">Lọc</button>
+				</div><div class="pp-panel-body"><div id="serial-error"></div><p class="pp-help">Hiển thị ${
+					page.rows.length
+				} / ${
+				page.total
+			} số sê-ri</p><div class="pp-table-wrap"><table class="pp-table"><thead><tr><th>Số sê-ri</th><th>Mặt hàng</th><th>Kho hiện tại</th><th>Lô</th><th>Trạng thái</th><th>Chứng từ nguồn</th></tr></thead><tbody>${
+				page.rows
+					.map(
+						(row) => `<tr>
+					<td class="pp-mono">${PP.escape(row.name)}</td><td>${PP.escape(
+							row.item_code
+						)}<div class="pp-help">${PP.escape(
+							row.item_name || ""
+						)}</div></td><td>${PP.escape(row.warehouse || "—")}</td><td>${PP.escape(
+							row.batch_no || "—"
+						)}</td><td>${PP.escape(
+							labels[row.status] || row.status || "—"
+						)}</td><td>${PP.escape(row.reference_doctype || "")} ${PP.escape(
+							row.reference_name || "—"
+						)}<div class="pp-help">${PP.fmtDate(row.posting_date)}</div></td>
+				</tr>`
+					)
+					.join("") ||
+				'<tr><td colspan="6" class="pp-empty">Không có số sê-ri phù hợp.</td></tr>'
+			}</tbody></table></div>${PP.moreButtonHtml(page, "serial-more")}</div></div>`;
+			const run = async (append) => {
+				try {
+					await load(append);
+					render();
+				} catch (err) {
+					document.getElementById(
+						"serial-error"
+					).innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+						err.message
+					)}</div>`;
+				}
+			};
+			document.getElementById("serial-filter").onclick = () => {
+				search = document.getElementById("serial-search").value.trim();
+				warehouse = document.getElementById("serial-warehouse").value;
+				status = document.getElementById("serial-status").value;
+				return run(false);
+			};
+			const more = document.getElementById("serial-more");
+			if (more) more.onclick = () => run(true);
+		}
+		await load();
+		render();
+	};
 	PP.views.items = async function (container, initialSearch = "", materialsOnly = false) {
 		const caps = PP.state.boot.capabilities || {};
 		const NON_DRUG_GROUPS = new Set(["Thiết bị y tế", "Vật tư y tế"]);
@@ -1154,6 +1250,7 @@
 									: 0,
 								has_serial_no:
 									tracking === "serial" || tracking === "legacy" ? 1 : 0,
+								tracking_mode: tracking,
 							};
 							await PP.call("pharma_supply_chain.api.portal.save_item", { payload });
 							PP.closeModal();

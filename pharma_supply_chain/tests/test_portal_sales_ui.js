@@ -111,6 +111,10 @@ function portalHarness({ canPay = true, invoices = [], items = [], batches = [],
 			if (method.endsWith("get_sales_warehouse_config"))
 				return { valid: true, warehouse: "Sales - PAI" };
 			if (method.endsWith("search_invoice_items")) return { items };
+			if (method.endsWith("list_prescriptions"))
+				return {
+					items: [{ name: "RX-TEST", patient_name: "Synthetic", status: "Verified" }],
+				};
 			if (method.endsWith("list_batches")) return { items: batches };
 			return { items: [] };
 		},
@@ -186,12 +190,23 @@ const deferred = () => {
 	return { promise, resolve };
 };
 
+const paymentMethods = [
+	{ mode_of_payment: "Cash", label: "Tiền mặt", account: "Cash - PAI", account_type: "Cash" },
+	{
+		mode_of_payment: "Bank Draft",
+		label: "Chuyển khoản",
+		account: "Bank - PAI",
+		account_type: "Bank",
+	},
+];
+
 test("sidebar uses the site name and removes the role footer without changing company scope", () => {
 	const core = source("core.js");
 	assert.doesNotMatch(core, /Hiển thị theo phân quyền vai trò/);
 	assert.doesNotMatch(core, /PP\.escape\(boot\.company/);
 	assert.match(core, /label: "Danh mục thuốc & vật tư"/);
-	assert.match(core, /label: "Quản lý vật tư"/);
+	assert.match(core, /label: "Theo dõi số sê-ri"/);
+	assert.doesNotMatch(core, /label: "Quản lý vật tư"/);
 	assert.match(core, /window\.PHARMA_BOOT\.site_name/);
 });
 
@@ -241,20 +256,55 @@ test("prescription creation starts blank, preserves patient through add/remove a
 	assert.equal(saved.args.payload.items[0].item_code, "UI-ITEM");
 });
 
-test("materials view uses backend filter and a single tracking dropdown", async () => {
+test("serial view reads real serial records and filters without editing stock status", async () => {
+	const view = portalHarness({
+		call: async (method) =>
+			method.endsWith("list_serial_numbers")
+				? {
+						items: [
+							{
+								name: "SN-1",
+								item_code: "DEVICE",
+								warehouse: "Sales - PAI",
+								status: "Active",
+								reference_doctype: "Stock Entry",
+								reference_name: "STE-1",
+							},
+						],
+						total: 1,
+				  }
+				: undefined,
+	});
+	await view.PP.views["serial-numbers"](view.container);
+	assert.match(view.container.html, /Theo dõi số sê-ri/);
+	assert.match(view.container.html, /SN-1/);
+	assert.match(view.container.html, /STE-1/);
+	assert.doesNotMatch(view.container.html, /Tạo mặt hàng mới|pp-new-item-btn/);
+	view.ids.get("serial-search").value = "SN-1";
+	view.ids.get("serial-status").value = "Delivered";
+	await view.ids.get("serial-filter").onclick();
+	const request = view.requests.filter((r) => r.method.endsWith("list_serial_numbers")).at(-1);
+	assert.equal(request.args.search, "SN-1");
+	assert.equal(request.args.status, "Delivered");
+});
+
+test("catalog retains a single required tracking dropdown", async () => {
 	const view = portalHarness();
 	view.PP.state.boot.capabilities.can_manage_items = true;
-	await view.PP.views.supplies(view.container);
-	assert.equal(
-		view.requests.find((r) => r.method.endsWith("list_items")).args.materials_only,
-		1
-	);
-	assert.match(view.container.html, /Quản lý vật tư &amp; thiết bị y tế/);
+	await view.PP.views.items(view.container);
 	await view.ids.get("pp-new-item-btn").onclick();
 	assert.match(view.modal.bodyHtml, /id="f-item-tracking"[^>]*required/);
 	assert.match(view.modal.bodyHtml, /value="batch"/);
 	assert.match(view.modal.bodyHtml, /value="serial"/);
 	assert.doesNotMatch(view.modal.bodyHtml, /id="f-item-(?:batch|serial)"/);
+	await view.modal.onMount();
+	view.ids.get("f-item-tracking").value = "serial";
+	await view.ids.get("f-item-save-btn").onclick();
+	const payload = view.requests.filter((r) => r.method.endsWith("save_item")).at(-1)
+		.args.payload;
+	assert.equal(payload.tracking_mode, "serial");
+	assert.equal(payload.has_serial_no, 1);
+	assert.equal(payload.has_batch_no, 0);
 });
 
 test("invoice route opens draft price review; save is separate and never calls payment", async () => {
@@ -297,6 +347,9 @@ test("invoice create form forces a draft before review/save and removes auto-sub
 	});
 	await view.ids.get("sinv-toggle-new").onclick();
 	assert.doesNotMatch(view.container.html, /sinv-submit-chk/);
+	const selected = view.container.querySelector(".sinv-ln-item");
+	selected.value = "UI-ITEM";
+	selected.onchange();
 	await view.ids.get("sinv-save-btn").onclick();
 	assert.equal(
 		view.requests.find((r) => r.method.endsWith("create_sales_invoice")).args.payload.submit,
@@ -310,6 +363,11 @@ test("invoice create form renders stock and UOM options without referencing the 
 	await view.ids.get("sinv-toggle-new").onclick();
 	assert.match(view.container.html, /Lập hóa đơn bán hàng<\/h2>/);
 	assert.match(view.container.html, /<option value="Sales - PAI">Sales - PAI<\/option>/);
+	assert.equal(view.container.querySelector(".sinv-ln-item").value, "");
+	assert.match(view.container.html, /<option value="">Chọn mặt hàng<\/option>/);
+	const select = view.container.querySelector(".sinv-ln-item");
+	select.value = "UI-ITEM";
+	select.onchange();
 	assert.match(view.container.html, /Tồn kho: 8/);
 	assert.match(view.container.html, /Hộp \(×12\)/);
 	assert.equal(view.container.querySelector(".sinv-ln-qty").value, "1");
@@ -338,6 +396,125 @@ test("row-specific drug search results survive another row's selection and reren
 	assert.match(view.container.querySelector('.sinv-ln-item[data-idx="0"]').html, /ROW-A/);
 	assert.match(view.container.querySelector('.sinv-ln-item[data-idx="1"]').html, /ROW-B/);
 	assert.doesNotMatch(view.container.querySelector('.sinv-ln-item[data-idx="0"]').html, /ROW-B/);
+});
+
+test("ordinary invoice choices exclude ETC, disabled and zero stock on load and search", async () => {
+	const view = await invoiceView(true, [], {
+		items: [
+			item("OTC"),
+			{ ...item("ETC"), pharma_is_prescription_drug: 1 },
+			{ ...item("ZERO"), available_qty: 0 },
+			{ ...item("DISABLED"), disabled: 1 },
+		],
+	});
+	await view.ids.get("sinv-toggle-new").onclick();
+	for (const code of ["ETC", "ZERO", "DISABLED"])
+		assert.ok(!view.container.querySelector(".sinv-ln-item").html.includes(`value="${code}"`));
+	const search = view.container.querySelector(".sinv-ln-search");
+	search.value = "drug";
+	search.oninput();
+	await view.runTimers();
+	for (const code of ["ETC", "ZERO", "DISABLED"])
+		assert.ok(!view.container.querySelector(".sinv-ln-item").html.includes(`value="${code}"`));
+	assert.ok(
+		view.requests
+			.filter((r) => r.method.endsWith("search_invoice_items"))
+			.every((r) => r.args.non_prescription_only === 1)
+	);
+});
+
+test("prescription import preserves manual edits, search caches, prescribed UOM and quantities and prevents duplicates", async () => {
+	const view = await invoiceView(true, [], {
+		items: [item("OTC")],
+		call: async (method) =>
+			method.endsWith("get_prescription_cart")
+				? {
+						name: "RX-TEST",
+						items: [
+							{
+								...item("ETC"),
+								is_etc: 1,
+								uom: "Hộp",
+								qty: 2,
+								conversion_factor: 12,
+								base_rate: 500,
+								rate: 6000,
+							},
+						],
+				  }
+				: undefined,
+	});
+	await view.ids.get("sinv-toggle-new").onclick();
+	const select = view.container.querySelector(".sinv-ln-item");
+	select.value = "OTC";
+	select.onchange();
+	view.container.querySelector(".sinv-ln-qty").value = "3";
+	view.container.querySelector(".sinv-ln-rate").value = "777";
+	const search = view.container.querySelector(".sinv-ln-search");
+	search.value = "OTC search";
+	search.oninput();
+	await view.runTimers();
+	view.ids.get("sinv-rx").value = "RX-TEST";
+	view.ids.get("sinv-rx").onchange();
+	await view.ids.get("sinv-rx-add").onclick();
+	assert.equal(view.container.querySelector('.sinv-ln-item[data-idx="0"]').value, "OTC");
+	assert.equal(
+		view.container.querySelector('.sinv-ln-search[data-idx="0"]').value,
+		"OTC search"
+	);
+	assert.equal(view.container.querySelector('.sinv-ln-rate[data-idx="0"]').value, "777");
+	assert.equal(view.container.querySelector('.sinv-ln-qty[data-idx="0"]').value, "3");
+	assert.equal(view.container.querySelector('.sinv-ln-item[data-idx="1"]').value, "ETC");
+	assert.equal(view.container.querySelector('.sinv-ln-item[data-idx="1"]').disabled, true);
+	assert.equal(view.container.querySelector('.sinv-ln-uom[data-idx="1"]').value, "Hộp");
+	assert.equal(view.container.querySelector('.sinv-ln-qty[data-idx="1"]').value, "2");
+	await view.ids.get("sinv-rx-add").onclick();
+	assert.equal(view.container.querySelectorAll(".sinv-ln-item").length, 2);
+	assert.match(view.toasts.at(-1), /đã được thêm/);
+});
+
+test("failed prescription verification leaves invoice lines unchanged", async () => {
+	const view = await invoiceView(true, [], {
+		call: async (method) => {
+			if (method.endsWith("get_prescription_cart")) throw new Error("Chỉ đơn đã xác minh");
+		},
+	});
+	await view.ids.get("sinv-toggle-new").onclick();
+	view.ids.get("sinv-rx").value = "RX-TEST";
+	view.ids.get("sinv-rx").onchange();
+	await view.ids.get("sinv-rx-add").onclick();
+	assert.equal(view.container.querySelector(".sinv-ln-item").value, "");
+	assert.match(view.toasts.at(-1), /đã xác minh/);
+});
+
+test("unconfigured receipt method never enables payment or sends a receipt", async () => {
+	const view = await invoiceView(true, [invoice()], {
+		call: async (method) =>
+			method.endsWith("get_invoice_payment_options")
+				? {
+						can_pay: true,
+						outstanding_amount: 4000,
+						payment_methods: [
+							{
+								mode_of_payment: "Cash",
+								label: "Tiền mặt",
+								account: "",
+								error: "Chưa cấu hình tài khoản",
+							},
+						],
+				  }
+				: undefined,
+	});
+	view.container.querySelector(".sinv-pay-row").onclick();
+	await view.modal.onMount();
+	assert.equal(view.ids.get("sinv-pay-confirm").disabled, true);
+	assert.match(view.ids.get("sinv-pay-modal-err").html, /Chưa cấu hình/);
+	assert.match(view.modal.bodyHtml, /Mode of Payment/);
+	await view.ids.get("sinv-pay-confirm").onclick();
+	assert.equal(
+		view.requests.some((r) => r.method.endsWith("record_sales_invoice_payment")),
+		false
+	);
 });
 
 test("a slower old drug search cannot overwrite the latest response", async () => {
@@ -381,19 +558,27 @@ test("payment options keep confirmation disabled while loading, then accept a pa
 	options.resolve({
 		can_pay: true,
 		outstanding_amount: 4000,
-		modes_of_payment: ["Cash", "Bank"],
-		accounts: [{ name: "Cash - PAI", account_type: "Cash" }],
+		payment_methods: paymentMethods,
 	});
 	await pending;
 	assert.equal(confirm.disabled, false);
 	assert.match(view.ids.get("sinv-pay-mode").html, /value="Cash">Tiền mặt/);
-	assert.match(view.ids.get("sinv-pay-mode").html, /value="Bank">Chuyển khoản/);
+	assert.match(view.ids.get("sinv-pay-mode").html, /value="Bank Draft">Chuyển khoản/);
+	const mode = view.ids.get("sinv-pay-mode");
+	mode.value = "Bank Draft";
+	mode.onchange();
+	assert.equal(view.ids.get("sinv-pay-account").value, "Bank - PAI");
+	assert.equal(view.ids.get("sinv-pay-bank-fields").style.display, "grid");
+	view.ids.get("sinv-pay-reference").value = "UI-TRANSFER";
+	view.ids.get("sinv-pay-reference-date").value = "2026-12-12";
 	view.ids.get("sinv-pay-amount").value = "1000";
 	await confirm.onclick();
 	const receipt = view.requests.find((r) => r.method.endsWith("record_sales_invoice_payment"));
 	assert.equal(receipt.args.amount, 1000);
 	assert.equal(receipt.args.invoice, "UI-SINV");
 	assert.equal(receipt.args.request_id, "ui-request");
+	assert.equal(receipt.args.mode_of_payment, "Bank Draft");
+	assert.equal(receipt.args.paid_to, "Bank - PAI");
 	assert.match(view.toasts[0], /Còn nợ: 3000/);
 });
 
@@ -404,7 +589,7 @@ test("invalid payment amounts never reach the payment API", async () => {
 				? {
 						can_pay: true,
 						outstanding_amount: 4000,
-						accounts: [{ name: "Cash - PAI", account_type: "Cash" }],
+						payment_methods: paymentMethods,
 				  }
 				: undefined,
 	});
@@ -528,8 +713,8 @@ test("consolidated AI view retains all five tabs and the OCR autosave and skip-r
 	assert.match(clinical, /PharmaScanReview\.rowAppearance/);
 	assert.match(clinical, /canCreateDocuments/);
 	const html = fs.readFileSync(path.join(root, "www/pharma.html"), "utf8");
-	assert.match(html, /ocr_review\.js\?v=2026\.24/);
-	assert.match(html, /views_clinical\.js\?v=2026\.24/);
+	assert.match(html, /ocr_review\.js\?v=2026\.25/);
+	assert.match(html, /views_clinical\.js\?v=2026\.25/);
 });
 
 test("AI panels use stable markup rather than translated warning text", () => {
@@ -596,6 +781,7 @@ async function retailView(call) {
 					],
 					customers: [{ name: "CUSTOMER", customer_name: "Khách kiểm thử" }],
 					verified_prescriptions: [{ name: "RX-TEST", patient_name: "Người bệnh" }],
+					payment_methods: paymentMethods,
 					sales_warehouse: "Sales - PAI",
 				};
 		},
@@ -611,6 +797,31 @@ async function confirmRetailCheckout(view) {
 	await view.ids.get("pos-confirm-pay").onclick();
 }
 
+test("long retail prescriptions scroll separately from checkout footer and selection already links", async () => {
+	const view = await retailView(async (method) =>
+		method.endsWith("get_prescription_cart")
+			? {
+					name: "RX-TEST",
+					items: Array.from({ length: 30 }, (_, index) => ({
+						...item(`RX-${index}`),
+						qty: 1,
+						uom: "Viên",
+					})),
+			  }
+			: undefined
+	);
+	await view.ids.get("pos-rx").onchange({ target: { value: "RX-TEST" } });
+	assert.equal(view.PP.state.retailDraft.selectedPrescription, "RX-TEST");
+	assert.match(view.container.html, /pp-pos-scroll/);
+	assert.match(view.container.html, /pp-pos-checkout-footer[\s\S]*pos-checkout-btn/);
+	assert.doesNotMatch(view.container.html, /Chỉ gắn đơn|pos-rx-link/);
+	assert.equal(view.ids.get("pos-checkout-btn").disabled, false);
+	const css = fs.readFileSync(path.join(root, "public/css/pharma_portal.css"), "utf8");
+	assert.match(css, /\.pp-pos-cart \{[^}]*max-height: calc\(100dvh/s);
+	assert.match(css, /\.pp-pos-scroll \{[^}]*overflow-y: auto/s);
+	assert.match(css, /\.pp-pos-checkout-footer \{[^}]*flex: 0 0 auto/s);
+});
+
 test("retail navigation preserves cart quantities, UOM, customer, prescription and payment while refreshing stock", async () => {
 	let refreshed = false;
 	const view = await retailView(async (method) => {
@@ -619,6 +830,7 @@ test("retail navigation preserves cart quantities, UOM, customer, prescription a
 			return {
 				items: [{ ...item(), available_qty: 30, fefo_batch: "BATCH-NEW" }],
 				verified_prescriptions: [{ name: "RX-TEST" }],
+				payment_methods: paymentMethods,
 			};
 	});
 	const uom = view.container.querySelector(".pos-cart-uom");

@@ -69,10 +69,10 @@
 			show: () => true,
 		},
 		{
-			id: "supplies",
+			id: "serial-numbers",
 			section: "Danh mục & kho / kiểm định",
-			label: "Quản lý vật tư",
-			crumb: "Quản lý vật tư & thiết bị y tế",
+			label: "Theo dõi số sê-ri",
+			crumb: "Theo dõi số sê-ri",
 			icon: "◩",
 			show: () => true,
 		},

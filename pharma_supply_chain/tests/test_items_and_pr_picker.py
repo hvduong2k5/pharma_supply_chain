@@ -170,25 +170,66 @@ class TestItemsFilterAndPRItemPicker(IntegrationTestCase):
 			"item_group": "Vật tư y tế",
 			"stock_uom": "Viên",
 		}
-		for batch, serial in ((0, 0), (1, 1)):
+		# The portal form always sends tracking_mode; a blank/unknown choice is rejected.
+		for mode in ("", "both", "legacy"):
 			with self.assertRaisesRegex(frappe.ValidationError, "đúng một cách theo dõi"):
-				save_item({**base, "has_batch_no": batch, "has_serial_no": serial})
-		for mode, batch, serial in (("B", 1, 0), ("S", 0, 1)):
+				save_item(
+					{
+						**base,
+						"item_code": f"TRACK-{mode or 'empty'}-{tag}",
+						"tracking_mode": mode,
+					}
+				)
+		# Legacy/programmatic saves keep their ERPNext tracking flags untouched.
+		untracked = f"TRACK-NONE-{tag}"
+		save_item({**base, "item_code": untracked, "has_batch_no": 0, "has_expiry_date": 0})
+		self.assertEqual(
+			frappe.db.get_value("Item", untracked, ["has_batch_no", "has_serial_no"]),
+			(0, 0),
+		)
+		# Dual tracking may only be kept for legacy records, never created from a payload.
+		with self.assertRaisesRegex(frappe.ValidationError, "đúng một cách theo dõi"):
+			save_item(
+				{
+					**base,
+					"item_code": f"TRACK-BOTH-{tag}",
+					"has_batch_no": 1,
+					"has_serial_no": 1,
+				}
+			)
+		for mode, batch, serial in (("batch", 1, 0), ("serial", 0, 1)):
 			result = save_item(
-				{**base, "item_code": f"TRACK-{mode}-{tag}", "has_batch_no": batch, "has_serial_no": serial}
+				{
+					**base,
+					"item_code": f"TRACK-{mode.upper()}-{tag}",
+					"tracking_mode": mode,
+					"has_batch_no": batch,
+					"has_serial_no": serial,
+				}
 			)
 			self.assertEqual(
 				frappe.db.get_value("Item", result["item_code"], ["has_batch_no", "has_serial_no"]),
 				(batch, serial),
 			)
+		# The UI may still set tracking once on an item that has no stock history.
+		save_item({**base, "item_code": f"TRACK-LATER-{tag}", "has_batch_no": 0, "has_serial_no": 0})
+		save_item({"item_code": f"TRACK-LATER-{tag}", "tracking_mode": "batch"})
+		self.assertEqual(
+			frappe.db.get_value("Item", f"TRACK-LATER-{tag}", ["has_batch_no", "has_serial_no"]),
+			(1, 0),
+		)
 		legacy = _make_item(f"LEGACY-{tag}", f"Legacy {tag}", "Thiết bị y tế")
 		doc = frappe.get_doc("Item", legacy)
 		doc.has_serial_no = 1
 		doc.save()
 		save_item({"item_code": legacy, "item_name": "Legacy retained"})
 		self.assertEqual(frappe.db.get_value("Item", legacy, ["has_batch_no", "has_serial_no"]), (1, 1))
+		save_item({"item_code": legacy, "item_name": "Legacy retained v2", "tracking_mode": "legacy"})
+		self.assertEqual(frappe.db.get_value("Item", legacy, ["has_batch_no", "has_serial_no"]), (1, 1))
 		with self.assertRaisesRegex(frappe.ValidationError, "Không đổi cách theo dõi"):
 			save_item({"item_code": legacy, "has_batch_no": 0, "has_serial_no": 1})
+		with self.assertRaisesRegex(frappe.ValidationError, "Không đổi cách theo dõi"):
+			save_item({"item_code": legacy, "tracking_mode": "batch"})
 
 	def test_etc_otc_filter_combines_with_item_group_search_and_pagination(self):
 		tag = frappe.generate_hash(length=5).upper()

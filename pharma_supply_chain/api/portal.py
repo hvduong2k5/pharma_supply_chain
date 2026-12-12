@@ -645,7 +645,7 @@ def list_items(
 
 
 @frappe.whitelist()
-def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
+def search_invoice_items(search: str = "", limit: int = 20, start: int = 0, non_prescription_only: int = 0):
 	"""Search sellable items with available stock at the configured sales
 	warehouse for the invoice form. Disabled items are filtered before paging;
 	FEFO/serial availability is checked at this warehouse, not total stock."""
@@ -665,6 +665,8 @@ def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
 		for it in page_items:
 			scanned += 1
 			if cint(it.get("disabled")):
+				continue
+			if cint(non_prescription_only) and cint(it.get("pharma_is_prescription_drug")):
 				continue
 			if flt(it.get("available_qty")) <= 0:
 				continue
@@ -695,6 +697,64 @@ def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
 		"scanned": scanned,
 		"has_next": len(collected) > bounded_start + bounded_limit,
 		"warehouse": sales_wh,
+		"limit": bounded_limit,
+		"start": bounded_start,
+	}
+
+
+@frappe.whitelist()
+def list_serial_numbers(
+	search: str = "", warehouse: str = "", status: str = "", limit: int = 20, start: int = 0
+):
+	"""Read stock-authoritative Serial No records with normal record permissions."""
+	_require_authenticated()
+	frappe.has_permission("Serial No", "read", throw=True)
+	filters = {}
+	if warehouse:
+		filters["warehouse"] = warehouse
+	if status:
+		filters["status"] = status
+	kw = (search or "").strip()
+	or_filters = (
+		{field: ["like", f"%{kw}%"] for field in ("name", "item_code", "item_name", "batch_no")}
+		if kw
+		else None
+	)
+	bounded_limit = min(max(cint(limit) or 20, 1), 100)
+	bounded_start = max(cint(start), 0)
+	rows = frappe.get_list(
+		"Serial No",
+		filters=filters,
+		or_filters=or_filters,
+		fields=[
+			"name",
+			"item_code",
+			"item_name",
+			"batch_no",
+			"warehouse",
+			"status",
+			"company",
+			"reference_doctype",
+			"reference_name",
+			"posting_date",
+		],
+		order_by="modified desc, name asc",
+		limit_start=bounded_start,
+		limit_page_length=bounded_limit,
+	)
+	count = frappe.get_list(
+		"Serial No",
+		filters=filters,
+		or_filters=or_filters,
+		fields=[{"COUNT": "name", "as": "total"}],
+		order_by="",
+		limit_page_length=1,
+	)
+	total = cint(count[0].total) if count else 0
+	return {
+		"items": rows,
+		"total": total,
+		"has_next": bounded_start + len(rows) < total,
 		"limit": bounded_limit,
 		"start": bounded_start,
 	}
@@ -737,10 +797,22 @@ def save_item(payload: str | dict):
 		if flag_field in data:
 			doc.set(flag_field, cint(data.get(flag_field)))
 
+	# The portal UI always sends an explicit choice. Programmatic/legacy callers may
+	# omit it and keep ERPNext's own tracking flags untouched.
+	if "tracking_mode" in data:
+		tracking_mode = str(data.get("tracking_mode") or "").strip().lower()
+		if tracking_mode == "batch":
+			doc.has_batch_no, doc.has_serial_no = 1, 0
+		elif tracking_mode == "serial":
+			doc.has_batch_no, doc.has_serial_no = 0, 1
+		elif tracking_mode == "legacy" and old_tracking == (1, 1):
+			doc.has_batch_no, doc.has_serial_no = 1, 1
+		else:
+			frappe.throw(_("Vui lòng chọn đúng một cách theo dõi: Lô hoặc Số sê-ri."))
+
 	tracking = (cint(doc.has_batch_no), cint(doc.has_serial_no))
-	# Keep existing dual-tracked records intact; never silently migrate stock history.
-	legacy_unchanged = bool(is_existing and old_tracking == (1, 1) and tracking == old_tracking)
-	if tracking not in ((1, 0), (0, 1)) and not legacy_unchanged:
+	# Dual tracking is legacy data only; never create it silently from a form/API call.
+	if tracking == (1, 1) and not (is_existing and old_tracking == (1, 1)):
 		frappe.throw(_("Vui lòng chọn đúng một cách theo dõi: Lô hoặc Số sê-ri."))
 	if is_existing and any(old_tracking) and tracking != old_tracking:
 		frappe.throw(_("Không đổi cách theo dõi của mặt hàng đã quản lý lô/sê-ri. Hãy tạo mã hàng mới."))
@@ -2152,16 +2224,26 @@ def submit_sales_invoice(name: str):
 	return {"name": doc.name, "docstatus": doc.docstatus}
 
 
+def _receipt_account_type(mode_of_payment):
+	mode = frappe.db.get_value("Mode of Payment", mode_of_payment, ["type", "enabled"], as_dict=True)
+	if not mode or not cint(mode.enabled):
+		frappe.throw(_("Phương thức thanh toán không tồn tại hoặc đã bị vô hiệu hóa."))
+	if mode.type not in ("Cash", "Bank"):
+		frappe.throw(_("Portal chỉ nhận tiền mặt hoặc chuyển khoản ngân hàng."))
+	return mode.type
+
+
 def _resolve_receipt_account(company, currency, mode_of_payment, paid_to=""):
 	"""Resolve and validate the cash/bank receipt account for a payment."""
 	requested = (paid_to or "").strip()
+	account_type = _receipt_account_type(mode_of_payment)
 	if requested:
 		if not frappe.db.exists("Account", requested):
 			frappe.throw(_("Tài khoản nhận tiền {0} không tồn tại.").format(requested))
 		row = frappe.db.get_value(
 			"Account",
 			requested,
-			["company", "account_currency", "is_group", "disabled"],
+			["company", "account_currency", "is_group", "disabled", "account_type"],
 			as_dict=True,
 		)
 		if row.company != company:
@@ -2170,6 +2252,10 @@ def _resolve_receipt_account(company, currency, mode_of_payment, paid_to=""):
 			frappe.throw(_("Tài khoản nhận tiền phải là tài khoản chi tiết, không phải tài khoản tổng."))
 		if cint(row.get("disabled")):
 			frappe.throw(_("Tài khoản nhận tiền đã bị vô hiệu hóa."))
+		if row.account_type != account_type:
+			frappe.throw(
+				_("Tài khoản nhận tiền không đúng loại tiền mặt/ngân hàng của phương thức thanh toán.")
+			)
 		if currency and row.account_currency and row.account_currency != currency:
 			frappe.throw(
 				_("Tài khoản nhận tiền bằng {0} không khớp tiền tệ hóa đơn ({1}).").format(
@@ -2177,53 +2263,58 @@ def _resolve_receipt_account(company, currency, mode_of_payment, paid_to=""):
 				)
 			)
 		return requested
-	company_defaults = frappe.db.get_value(
-		"Company", company, ["default_cash_account", "default_bank_account"], as_dict=True
+	mapped = frappe.db.get_value(
+		"Mode of Payment Account",
+		{"parent": mode_of_payment, "parenttype": "Mode of Payment", "company": company},
+		"default_account",
 	)
-	candidates = []
-	if company_defaults:
-		preferred = (
-			company_defaults.get("default_cash_account")
-			if (mode_of_payment or "Cash").strip().casefold() == "cash"
-			else company_defaults.get("default_bank_account")
-		)
-		candidates = [
-			preferred,
-			company_defaults.get("default_cash_account"),
-			company_defaults.get("default_bank_account"),
-		]
-	for candidate in candidates:
-		if candidate and frappe.db.exists("Account", candidate):
-			row = frappe.db.get_value(
-				"Account", candidate, ["company", "account_currency", "is_group"], as_dict=True
-			)
-			if (
-				row
-				and row.company == company
-				and not cint(row.is_group)
-				and (not currency or row.account_currency == currency)
-			):
-				return candidate
-	found = frappe.get_all(
-		"Account",
-		filters={
-			"company": company,
-			"is_group": 0,
-			"disabled": 0,
-			"account_type": ["in", ["Cash", "Bank"]],
-			"account_currency": currency,
-		},
-		pluck="name",
-		order_by="account_type asc, name asc",
-		limit=1,
+	default = mapped or frappe.db.get_value(
+		"Company", company, "default_cash_account" if account_type == "Cash" else "default_bank_account"
 	)
-	if found:
-		return found[0]
+	if default:
+		return _resolve_receipt_account(company, currency, mode_of_payment, default)
 	frappe.throw(
 		_(
-			"Chưa cấu hình tài khoản tiền mặt/ngân hàng nhận thanh toán cho công ty này. Quản lý vui lòng thiết lập tài khoản nhận tiền."
+			"Chưa cấu hình tài khoản nhận tiền. Mở Mode of Payment → Accounts, chọn công ty và tài khoản mặc định; hoặc cấu hình tài khoản tiền mặt/ngân hàng mặc định trong Company."
 		)
 	)
+
+
+def _portal_payment_methods(company, currency):
+	"""Two counter choices, using actual enabled modes and validated account mappings."""
+	modes = frappe.get_all(
+		"Mode of Payment",
+		filters={"enabled": 1, "type": ["in", ["Cash", "Bank"]]},
+		fields=["name", "type"],
+		order_by="name asc",
+		limit=0,
+	)
+	choices = []
+	for kind, preferred, label in (("Cash", "Cash", "Tiền mặt"), ("Bank", "Bank Draft", "Chuyển khoản")):
+		matching = [row for row in modes if row.type == kind]
+		matching.sort(key=lambda row: row.name != preferred)
+		choice = None
+		for row in matching:
+			candidate = {
+				"mode_of_payment": row.name,
+				"label": label,
+				"account_type": kind,
+				"account": "",
+				"error": "",
+			}
+			try:
+				candidate["account"] = _resolve_receipt_account(company, currency, row.name)
+			except frappe.ValidationError as exc:
+				candidate["error"] = str(exc)
+				# This is an options read, not a failed payment request.
+				frappe.clear_messages()
+			choice = choice or candidate
+			if candidate["account"]:
+				choice = candidate
+				break
+		if choice:
+			choices.append(choice)
+	return choices
 
 
 @frappe.whitelist()
@@ -2232,23 +2323,7 @@ def get_invoice_payment_options(invoice: str):
 	_require_authenticated()
 	inv = frappe.get_doc("Sales Invoice", invoice)
 	inv.check_permission("read")
-	accounts = frappe.get_all(
-		"Account",
-		filters={
-			"company": inv.company,
-			"is_group": 0,
-			"disabled": 0,
-			"account_type": ["in", ["Cash", "Bank"]],
-			"account_currency": inv.currency,
-		},
-		fields=["name", "account_name", "account_type", "account_currency"],
-		order_by="account_type asc, account_name asc",
-		limit=100,
-	)
-	modes = (
-		frappe.get_all("Mode of Payment", filters={"enabled": 1}, pluck="name", order_by="name asc", limit=50)
-		or []
-	)
+	methods = _portal_payment_methods(inv.company, inv.currency)
 	outstanding = flt(inv.outstanding_amount)
 	return {
 		"invoice": inv.name,
@@ -2261,8 +2336,11 @@ def get_invoice_payment_options(invoice: str):
 		and cint(inv.docstatus) == 1
 		and not cint(inv.is_return)
 		and outstanding > 0,
-		"modes_of_payment": modes or ["Cash"],
-		"accounts": accounts,
+		"payment_methods": methods,
+		"modes_of_payment": [m["mode_of_payment"] for m in methods],
+		"accounts": [
+			{"name": m["account"], "account_type": m["account_type"]} for m in methods if m["account"]
+		],
 	}
 
 
@@ -2275,6 +2353,8 @@ def record_sales_invoice_payment(
 	posting_date: str = "",
 	remarks: str = "",
 	request_id: str = "",
+	reference_no: str = "",
+	reference_date: str = "",
 ):
 	"""Record a (full or partial) receipt against a submitted Sales Invoice
 	via a standard ERPNext Payment Entry (#95). Invoice status/outstanding
@@ -2292,7 +2372,7 @@ def record_sales_invoice_payment(
 	if outstanding <= 0:
 		frappe.throw(_("Hóa đơn {0} đã được thanh toán đủ, không còn số tiền phải thu.").format(inv.name))
 	amt = flt(amount)
-	if amt <= 0:
+	if not isfinite(amt) or amt <= 0:
 		frappe.throw(_("Số tiền thanh toán phải lớn hơn 0."))
 	if amt > outstanding + 0.01:
 		frappe.throw(_("Số tiền thanh toán ({0}) vượt quá số còn nợ ({1}).").format(amt, outstanding))
@@ -2323,6 +2403,8 @@ def record_sales_invoice_payment(
 	pe.payment_type = "Receive"
 	pe.mode_of_payment = mode
 	pe.paid_to = receipt_account
+	pe.reference_no = (reference_no or "").strip() or None
+	pe.reference_date = (reference_date or "").strip() or None
 	pe.paid_amount = amt
 	pe.received_amount = amt
 	if (posting_date or "").strip():
@@ -2508,6 +2590,9 @@ def get_pos_catalog():
 		"customers": customers,
 		"customers_total": customers_total,
 		"verified_prescriptions": verified_prescriptions,
+		"payment_methods": _portal_payment_methods(
+			company, frappe.db.get_value("Company", company, "default_currency") or "VND"
+		),
 	}
 
 
@@ -2734,7 +2819,11 @@ def pos_checkout(
 	inv.calculate_taxes_and_totals()
 	if inv.is_pos:
 		pay_amt = flt(inv.rounded_total or inv.grand_total)
-		inv.set("payments", [{"mode_of_payment": mode_of_payment or "Cash", "amount": pay_amt}])
+		account = _resolve_receipt_account(company, currency, mode_of_payment or "Cash")
+		inv.set(
+			"payments",
+			[{"mode_of_payment": mode_of_payment or "Cash", "amount": pay_amt, "account": account}],
+		)
 
 	inv.insert()
 	inv.submit()

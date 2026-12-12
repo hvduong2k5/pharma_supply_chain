@@ -55,6 +55,7 @@
 				}),
 				PP.list("pharma_supply_chain.api.portal.search_invoice_items", {
 					limit: 50,
+					non_prescription_only: 1,
 				}).catch(() => []),
 				PP.list("pharma_supply_chain.api.portal.list_batches", { limit: 100 }),
 				loadPrescriptions(),
@@ -68,12 +69,6 @@
 			itemMap[it.item_code] = it;
 		});
 
-		const firstOtc =
-			catalogItems.find(
-				(i) => !i.pharma_is_prescription_drug && Number(i.available_qty || 0) > 0
-			) ||
-			catalogItems.find((i) => Number(i.available_qty || 0) > 0) ||
-			{};
 		const sinvCustomerState = {
 			query: "",
 			items: (customerSearchInit && customerSearchInit.items) || [],
@@ -88,10 +83,10 @@
 		};
 		let formLines = [
 			{
-				item_code: firstOtc.item_code || "",
+				item_code: "",
 				qty: 1,
-				uom: firstOtc.stock_uom || "Viên",
-				rate: firstOtc.sell_rate || 0,
+				uom: "",
+				rate: 0,
 				batch_no: "",
 				serial_no: "",
 			},
@@ -187,10 +182,16 @@
 						</div>
 						<div class="pp-field">
 							<label class="pp-label">Tài khoản nhận tiền</label>
-							<select id="sinv-pay-account" class="pp-select"><option>Đang tải...</option></select>
+							<input id="sinv-pay-account" class="pp-input" readonly value="" />
+							<div class="pp-help">Tài khoản kế toán của quỹ tiền mặt hoặc ngân hàng, không phải tài khoản đăng nhập. Tự lấy theo phương thức và công ty của hóa đơn.</div>
 						</div>
 					</div>
 					<div class="pp-help" style="margin-top:8px;">Có thể thu toàn bộ hoặc một phần số còn nợ. Hóa đơn tự cập nhật sau khi ghi sổ phiếu thanh toán.</div>
+					<div id="sinv-pay-bank-fields" class="pp-form-grid" style="display:none;margin-top:12px;">
+						<div class="pp-field"><label class="pp-label">Mã giao dịch chuyển khoản <span class="pp-req">*</span></label><input id="sinv-pay-reference" class="pp-input" /></div>
+						<div class="pp-field"><label class="pp-label">Ngày giao dịch <span class="pp-req">*</span></label><input id="sinv-pay-reference-date" type="date" class="pp-input" /></div>
+					</div>
+					<details style="margin-top:12px;"><summary>Cấu hình nhận tiền ở đâu?</summary><p class="pp-help">Quản lý mở <a href="/app/mode-of-payment" target="_blank" rel="noopener">Mode of Payment</a> → Accounts, chọn Company và Default Account. Nếu chưa gắn tài khoản ở đó, dùng tài khoản tiền mặt/ngân hàng mặc định trong <a href="/app/company" target="_blank" rel="noopener">Company</a>. Tài khoản phải là tài khoản chi tiết đang hoạt động, đúng loại tiền mặt/ngân hàng và tiền tệ hóa đơn. Portal chỉ hiện Tiền mặt / Chuyển khoản như tại quầy.</p></details>
 				`,
 				footerHtml: `
 					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>
@@ -203,6 +204,20 @@
 					const errBox = document.getElementById("sinv-pay-modal-err");
 					const confirmBtn = document.getElementById("sinv-pay-confirm");
 					let outstanding = 0;
+					let methods = [];
+					const updateAccount = () => {
+						const method = methods.find((m) => m.mode_of_payment === modeEl.value);
+						acctEl.value = method?.account || "";
+						document.getElementById("sinv-pay-bank-fields").style.display =
+							method?.account_type === "Bank" ? "grid" : "none";
+						confirmBtn.disabled = !acctEl.value;
+						errBox.innerHTML = acctEl.value
+							? ""
+							: `<div class="pp-alert pp-alert-error">${PP.escape(
+									method?.error ||
+										"Chưa cấu hình phương thức hoặc tài khoản nhận tiền."
+							  )}</div>`;
+					};
 					try {
 						const opts = await PP.call(
 							"pharma_supply_chain.api.portal.get_invoice_payment_options",
@@ -210,34 +225,22 @@
 						);
 						if (!opts.can_pay)
 							throw new Error("Hóa đơn không còn đủ điều kiện thanh toán.");
-						modeEl.innerHTML = (opts.modes_of_payment || ["Cash"])
+						methods = opts.payment_methods || [];
+						modeEl.innerHTML = methods
 							.map(
 								(m) =>
-									`<option value="${PP.escape(m)}">${PP.escape(
-										m === "Cash"
-											? "Tiền mặt"
-											: m === "Bank"
-											? "Chuyển khoản"
-											: m
+									`<option value="${PP.escape(m.mode_of_payment)}">${PP.escape(
+										m.label
 									)}</option>`
 							)
 							.join("");
-						acctEl.innerHTML = (opts.accounts || [])
-							.map(
-								(a) =>
-									`<option value="${PP.escape(a.name)}">${PP.escape(
-										a.account_name || a.name
-									)} (${PP.escape(
-										a.account_type === "Cash" ? "Tiền mặt" : "Ngân hàng"
-									)})</option>`
-							)
-							.join("");
+						modeEl.value =
+							(methods.find((m) => m.account) || methods[0])?.mode_of_payment || "";
+						modeEl.onchange = updateAccount;
 						outstanding = Number(opts.outstanding_amount || 0);
 						amountEl.value = outstanding;
 						amountEl.max = outstanding;
-						if (!opts.accounts.length)
-							throw new Error("Chưa cấu hình tài khoản nhận tiền.");
-						confirmBtn.disabled = false;
+						updateAccount();
 					} catch (err) {
 						errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
 							err.message
@@ -255,6 +258,27 @@
 									"Số tiền thu phải lớn hơn 0 và không vượt quá số còn nợ."
 								);
 							}
+							if (
+								!methods.some(
+									(m) => m.mode_of_payment === modeEl.value && m.account
+								)
+							)
+								throw new Error(
+									"Chưa cấu hình tài khoản nhận tiền cho phương thức này."
+								);
+							const bank =
+								methods.find((m) => m.mode_of_payment === modeEl.value)
+									?.account_type === "Bank";
+							const reference = document
+								.getElementById("sinv-pay-reference")
+								.value.trim();
+							const referenceDate = document.getElementById(
+								"sinv-pay-reference-date"
+							).value;
+							if (bank && (!reference || !referenceDate))
+								throw new Error(
+									"Nhập mã và ngày giao dịch chuyển khoản để ghi sổ phiếu thanh toán."
+								);
 							const res = await PP.call(
 								"pharma_supply_chain.api.portal.record_sales_invoice_payment",
 								{
@@ -263,6 +287,8 @@
 									mode_of_payment: modeEl.value || "Cash",
 									paid_to: acctEl.value || "",
 									request_id: requestId,
+									reference_no: bank ? reference : "",
+									reference_date: bank ? referenceDate : "",
 								}
 							);
 							PP.closeModal();
@@ -274,7 +300,9 @@
 							await Promise.all([PP.refreshBootstrap(), loadInvoices(false)]);
 							render();
 						} catch (err) {
-							btn.disabled = false;
+							btn.disabled = !methods.some(
+								(m) => m.mode_of_payment === modeEl.value && m.account
+							);
 							btn.textContent = "✓ Ghi nhận thanh toán";
 							errBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
 								err.message
@@ -478,6 +506,10 @@
 										)
 										.join("")}
 								</select>
+								<button type="button" class="pp-btn pp-btn-sm" id="sinv-rx-add" ${
+									formHeader.pharma_prescription ? "" : "disabled"
+								}>Thêm thuốc từ đơn</button>
+								<div class="pp-help">Chọn đơn đã xác minh rồi thêm thuốc vào hóa đơn. Tìm mặt hàng thông thường chỉ hiện hàng không kê đơn còn tồn tại Kho xuất hàng.</div>
 							</div>
 						</div>
 
@@ -509,7 +541,12 @@
 											const baseUom = (itemObj && itemObj.stock_uom) || "";
 											const pickerPool = [
 												...(rowItemOptions[idx] || catalogItems),
-											];
+											].filter(
+												(it) =>
+													!Number(it.pharma_is_prescription_drug) &&
+													Number(it.available_qty) > 0 &&
+													!Number(it.disabled)
+											);
 											if (
 												ln.item_code &&
 												itemObj &&
@@ -531,12 +568,21 @@
 											return `
 										<tr>
 											<td>
-												<input type="search" class="pp-input sinv-ln-search" data-idx="${idx}" placeholder="Tìm mã, tên, hoạt chất..." value="${PP.escape(
+												<input type="search" class="pp-input sinv-ln-search" data-idx="${idx}" ${
+												ln.from_prescription ? "disabled" : ""
+											} placeholder="Tìm mã, tên, hoạt chất..." value="${PP.escape(
 												rowSearchQueries[idx] || ""
 											)}" />
 												<div class="pp-help sinv-ln-stock" data-idx="${idx}" style="color:#b91c1c;font-weight:700;">${stockNote}</div>
-												<select class="pp-select sinv-ln-item" data-idx="${idx}">
-													<option value="">-- Chọn mặt hàng --</option>
+												${
+													ln.from_prescription
+														? `<div class="pp-help">Thuốc từ đơn ${PP.escape(
+																ln.from_prescription
+														  )}</div>`
+														: ""
+												}
+												<select class="pp-select sinv-ln-item" data-idx="${idx}" ${ln.from_prescription ? "disabled" : ""}>
+													<option value="">Chọn mặt hàng</option>
 													${pickerPool
 														.map(
 															(it) =>
@@ -794,6 +840,7 @@
 					const freshItems = salesWhConfig.valid
 						? await PP.list("pharma_supply_chain.api.portal.search_invoice_items", {
 								limit: 50,
+								non_prescription_only: 1,
 						  })
 						: [];
 					catalogItems.splice(0, catalogItems.length, ...freshItems);
@@ -871,6 +918,79 @@
 					});
 				};
 
+				document.getElementById("sinv-rx").onchange = () => {
+					const selected = document.getElementById("sinv-rx").value;
+					if (
+						formLines.some(
+							(row) => row.from_prescription && row.from_prescription !== selected
+						)
+					) {
+						document.getElementById("sinv-rx").value = formHeader.pharma_prescription;
+						PP.toast(
+							"Hãy xóa các dòng thuốc từ đơn cũ trước khi đổi đơn đính kèm.",
+							"error"
+						);
+						return;
+					}
+					syncFormState();
+					render();
+				};
+				document.getElementById("sinv-rx-add").onclick = async () => {
+					syncFormState();
+					const name = formHeader.pharma_prescription;
+					if (!name) return;
+					const button = document.getElementById("sinv-rx-add");
+					button.disabled = true;
+					try {
+						if (formLines.some((row) => row.from_prescription === name))
+							throw new Error(
+								"Thuốc từ đơn này đã được thêm. Hãy chỉnh số lượng trên các dòng hiện có."
+							);
+						const rx = await PP.call(
+							"pharma_supply_chain.api.portal.get_prescription_cart",
+							{ name }
+						);
+						// Ignore an old response if the attached prescription or form changed.
+						if (
+							!button.isConnected ||
+							document.getElementById("sinv-rx").value !== name
+						)
+							return;
+						syncFormState();
+						if (!(rx.items || []).length)
+							throw new Error("Đơn thuốc không có dòng thuốc để thêm.");
+						(rx.items || []).forEach((it) => {
+							itemMap[it.item_code] = {
+								...it,
+								sell_rate: Number(it.base_rate || 0),
+								pharma_is_prescription_drug: Number(it.is_etc || 0),
+							};
+							const row = {
+								item_code: it.item_code,
+								qty: Number(it.qty),
+								uom: it.uom,
+								rate: Number(it.rate || 0),
+								batch_no: it.fefo_batch || "",
+								serial_no: "",
+								from_prescription: name,
+							};
+							const empty = formLines.findIndex((line) => !line.item_code);
+							if (empty >= 0) {
+								formLines[empty] = row;
+								delete rowItemOptions[empty];
+								delete rowSearchQueries[empty];
+							} else formLines.push(row);
+						});
+						render();
+						PP.toast(
+							"Đã thêm thuốc theo số lượng và đơn vị trên đơn. Kiểm tra giá và tồn kho trước khi lưu."
+						);
+					} catch (err) {
+						button.disabled = false;
+						PP.toast(err.message, "error");
+					}
+				};
+
 				container.querySelectorAll(".sinv-ln-item").forEach((sel) => {
 					sel.onchange = () => {
 						syncFormState();
@@ -902,9 +1022,14 @@
 					try {
 						const res = await PP.call(
 							"pharma_supply_chain.api.portal.search_invoice_items",
-							{ search: query, limit: 20, start: 0 }
+							{ search: query, limit: 20, start: 0, non_prescription_only: 1 }
 						);
-						const rows = (res && res.items) || [];
+						const rows = ((res && res.items) || []).filter(
+							(it) =>
+								!Number(it.pharma_is_prescription_drug) &&
+								Number(it.available_qty) > 0 &&
+								!Number(it.disabled)
+						);
 						// A slower old search must not overwrite a newer query or a rerendered row.
 						if (!sel.isConnected || (rowSearchQueries[idx] || "").trim() !== query)
 							return;
@@ -930,7 +1055,7 @@
 							html = optionHtml({ ...itemMap[current], selected_only: true }) + html;
 						}
 						sel.innerHTML =
-							`<option value="">-- Chọn mặt hàng --</option>` +
+							`<option value="">Chọn mặt hàng</option>` +
 							(html ||
 								`<option value="" disabled>-- Không có mặt hàng còn tồn --</option>`);
 						updateStockNote(idx);
@@ -1067,7 +1192,13 @@
 		};
 		let selectedPrescription = draft.selectedPrescription || "";
 		let rxDetail = draft.rxDetail || null;
+		let rxRequest = 0;
 		let paymentMode = draft.paymentMode || "Cash";
+		const paymentMethods = posData.payment_methods || [];
+		if (!paymentMethods.some((m) => m.mode_of_payment === paymentMode))
+			paymentMode =
+				(paymentMethods.find((m) => m.account) || paymentMethods[0])?.mode_of_payment ||
+				"";
 		let posErrorMsg = "";
 
 		// Keep the sale in this login session, not in browser storage. Re-entering
@@ -1143,7 +1274,7 @@
 		function applyPrescription(mode) {
 			if (!rxDetail) return;
 			if (mode === "replace") cart = [];
-			if (mode !== "link") {
+			{
 				(rxDetail.items || []).forEach((it) => {
 					if (Number(it.available_qty || 0) <= 0) {
 						PP.toast(`${it.item_name || it.item_code} đã hết tồn khả dụng.`, "error");
@@ -1530,7 +1661,7 @@
 									: ""
 							}
 						</div>
-						<div class="pp-panel-body">
+						<div class="pp-panel-body pp-pos-scroll" tabindex="0" aria-label="Thông tin khách hàng, đơn thuốc và giỏ hàng">
 							${posErrorMsg ? `<div class="pp-alert pp-alert-error">${PP.escape(posErrorMsg)}</div>` : ""}
 
 							<div class="pp-field" style="margin-bottom:10px;">
@@ -1612,7 +1743,6 @@
 									<div style="display:flex;gap:6px;margin-top:8px;">
 										<button type="button" class="pp-btn pp-btn-sm pp-btn-primary" id="pos-rx-replace">Thay giỏ</button>
 										<button type="button" class="pp-btn pp-btn-sm" id="pos-rx-merge">Gộp vào giỏ</button>
-										<button type="button" class="pp-btn pp-btn-sm" id="pos-rx-link">Chỉ gắn đơn</button>
 									</div>
 								</div>
 							</div>`
@@ -1693,16 +1823,29 @@
 								}
 							</div>
 
+						</div>
+						<div class="pp-pos-checkout-footer">
 							<div class="pp-field" style="margin-bottom:14px;">
 								<label class="pp-label">Phương thức thanh toán</label>
 								<div class="pp-tabs" style="width:100%;display:grid;grid-template-columns:1fr 1fr;">
-									<button type="button" class="pp-tab ${
-										paymentMode === "Cash" ? "active" : ""
-									}" data-pm="Cash">💵 Tiền mặt</button>
-									<button type="button" class="pp-tab ${
-										paymentMode === "Bank Draft" ? "active" : ""
-									}" data-pm="Bank Draft">🏦 Chuyển khoản</button>
+									${paymentMethods
+										.map(
+											(m) =>
+												`<button type="button" class="pp-tab ${
+													paymentMode === m.mode_of_payment
+														? "active"
+														: ""
+												}" data-pm="${PP.escape(
+													m.mode_of_payment
+												)}">${PP.escape(m.label)}</button>`
+										)
+										.join("")}
 								</div>
+								<div class="pp-help">${PP.escape(
+									paymentMethods.find((m) => m.mode_of_payment === paymentMode)
+										?.account ||
+										"Chưa cấu hình tài khoản nhận tiền trong Mode of Payment / Company."
+								)}</div>
 							</div>
 
 							<div style="display:flex;justify-content:space-between;align-items:baseline;padding:10px 0;border-top:1px solid var(--pp-border);margin-bottom:10px;">
@@ -1713,7 +1856,12 @@
 							</div>
 
 							<button type="button" class="pp-btn pp-btn-primary" id="pos-checkout-btn" style="width:100%;" ${
-								cart.length ? "" : "disabled"
+								cart.length &&
+								paymentMethods.some(
+									(m) => m.mode_of_payment === paymentMode && m.account
+								)
+									? ""
+									: "disabled"
 							}>
 								✓ Hoàn tất thanh toán
 							</button>
@@ -1761,16 +1909,22 @@
 			});
 
 			document.getElementById("pos-rx").onchange = async (e) => {
+				const request = ++rxRequest;
 				selectedPrescription = e.target.value;
+				const name = selectedPrescription;
 				rxDetail = null;
 				posErrorMsg = "";
+				saveDraft();
 				if (selectedPrescription) {
 					try {
-						rxDetail = await PP.call(
+						const detail = await PP.call(
 							"pharma_supply_chain.api.portal.get_prescription_cart",
-							{ name: selectedPrescription }
+							{ name }
 						);
+						if (request !== rxRequest) return;
+						rxDetail = detail;
 					} catch (err) {
+						if (request !== rxRequest) return;
 						selectedPrescription = "";
 						PP.toast(err.message, "error");
 					}
@@ -1784,7 +1938,6 @@
 			};
 			bindRxAction("pos-rx-replace", "replace");
 			bindRxAction("pos-rx-merge", "merge");
-			bindRxAction("pos-rx-link", "link");
 
 			container.querySelectorAll(".pp-tab[data-pm]").forEach((btn) => {
 				btn.onclick = () => {
@@ -1870,6 +2023,12 @@
 				}
 				showCheckoutConfirm();
 			};
+			const cartBox = container.querySelector(".pp-pos-cart");
+			if (cartBox?.getBoundingClientRect) {
+				// Account for the page header as well as the topbar, including tablet layout.
+				const offset = Math.max(78, cartBox.getBoundingClientRect().top) + 16;
+				cartBox.style.setProperty("--pp-pos-offset", `${offset}px`);
+			}
 		}
 
 		render();

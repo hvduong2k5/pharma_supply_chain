@@ -14,6 +14,7 @@ from frappe.utils import add_days, flt, now_datetime, today
 from pharma_supply_chain.api.portal import (
 	create_sales_invoice,
 	get_sales_warehouse_config,
+	list_serial_numbers,
 	search_invoice_items,
 )
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
@@ -363,6 +364,47 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 			create_sales_invoice(self._payload(company=OTHER_COMPANY))
 
 	# --- #93 invoice item search with available stock ---
+
+	def test_ordinary_picker_excludes_prescription_drugs_before_paging_but_shared_search_keeps_them(self):
+		original = frappe.db.get_value("Item", AVAIL_ITEM, "pharma_is_prescription_drug")
+		frappe.db.set_value("Item", AVAIL_ITEM, "pharma_is_prescription_drug", 1)
+		self.assertEqual(search_invoice_items(search="ZZ92 Avail", non_prescription_only=1)["items"], [])
+		self.assertEqual(search_invoice_items(search="ZZ92 Avail")["items"][0]["item_code"], AVAIL_ITEM)
+		frappe.db.set_value("Item", AVAIL_ITEM, "pharma_is_prescription_drug", original)
+		frappe.db.set_value("Item", "ZZ92-PG-001", "pharma_is_prescription_drug", 1)
+		page = search_invoice_items(search="ZZ92 PG", non_prescription_only=1, limit=20)
+		self.assertEqual(len(page["items"]), 20)
+		self.assertTrue(page["has_next"])
+		self.assertTrue(all(not row["pharma_is_prescription_drug"] for row in page["items"]))
+		frappe.db.set_value("Item", "ZZ92-PG-001", "pharma_is_prescription_drug", 0)
+		for term in ("ZZ92 Nostock", "ZZ92 Qonly", "ZZ92 Hold", "ZZ92 Expired"):
+			self.assertEqual(search_invoice_items(search=term, non_prescription_only=1)["items"], [])
+
+	def test_serial_list_uses_real_stock_records_and_permission_aware_pagination(self):
+		before = frappe.db.count("Serial No")
+		page = list_serial_numbers(search=SERIAL_ITEM, warehouse=S_WH, status="Active", limit=1)
+		self.assertEqual(len(page["items"]), 1)
+		self.assertGreaterEqual(page["total"], 3)
+		self.assertTrue(page["has_next"])
+		row = page["items"][0]
+		self.assertEqual(row["item_code"], SERIAL_ITEM)
+		self.assertEqual(row["warehouse"], S_WH)
+		self.assertEqual(row["status"], "Active")
+		self.assertEqual(
+			frappe.db.get_value("Serial No", row["name"], "reference_name"), row["reference_name"]
+		)
+		self.assertNotEqual(
+			row["name"],
+			list_serial_numbers(search=SERIAL_ITEM, warehouse=S_WH, status="Active", limit=1, start=1)[
+				"items"
+			][0]["name"],
+		)
+		self.assertEqual(frappe.db.count("Serial No"), before)
+		with patch(
+			"pharma_supply_chain.api.portal.frappe.has_permission", side_effect=frappe.PermissionError
+		):
+			with self.assertRaises(frappe.PermissionError):
+				list_serial_numbers()
 
 	def test_search_only_returns_available_stock(self):
 		avail = search_invoice_items(search="ZZ92 Avail", limit=5)
