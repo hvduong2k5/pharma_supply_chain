@@ -227,6 +227,20 @@ class TestReviewContracts(TestCase):
 		):
 			review.locked_doc("RX", "old")
 
+	def test_skipped_row_without_reason_is_not_ready_for_verification(self):
+		row = frappe._dict(
+			extracted_drug_name="Drug",
+			qty=1,
+			dosage_instruction="Theo đơn",
+			resolution_status="Skipped",
+			resolution_reason="   ",
+			reviewed=1,
+		)
+		doc = frappe._dict(patient_name="Synthetic", items=[row])
+		self.assertIn("Dòng 1: bỏ qua dòng phải ghi lý do.", review.hard_errors(doc, matching=True))
+		row.resolution_reason = "Khách đã có thuốc tại nhà"
+		self.assertFalse(review.hard_errors(doc, matching=True))
+
 
 class TestOCRReviewFlow(IntegrationTestCase):
 	def setUp(self):
@@ -252,14 +266,17 @@ class TestOCRReviewFlow(IntegrationTestCase):
 			self.assertTrue(enqueue.call_args.kwargs["enqueue_after_commit"])
 		self.doc.reload()
 
-	def run_worker(self):
+	def run_worker(self, result=None):
 		with (
 			patch.object(frappe.db, "commit"),
 			patch(
 				"pharma_supply_chain.api.prescription_ai._get_gemini_settings",
 				return_value={"model": "fixture"},
 			),
-			patch("pharma_supply_chain.api.prescription_ai._call_gemini_vision", return_value=extraction()),
+			patch(
+				"pharma_supply_chain.api.prescription_ai._call_gemini_vision",
+				return_value=result or extraction(),
+			),
 			patch.dict(frappe.conf, {"gemini_api_key": "fixture-not-a-secret"}),
 		):
 			review.run_ocr(self.doc.name, self.doc.ocr_job_token, "Administrator")
@@ -487,22 +504,144 @@ class TestOCRReviewFlow(IntegrationTestCase):
 			).insert(ignore_permissions=True)
 		self.queue()
 		self.run_worker()
-		result = review.review_line(
-			self.doc.name,
-			str(self.doc.modified),
-			self.doc.items[0].name,
-			{
-				"extracted_drug_name": "ZZQA OCR selected fixture",
-				"qty": 5,
-				"dosage_instruction": "Uống theo đơn",
-				"review_reason": "Dược sĩ chọn từ danh mục",
-				"selected_item": code,
-			},
-		)
+		with patch(
+			"pharma_supply_chain.inventory_availability.summarize_availability",
+			return_value={"available_qty": 5},
+		):
+			result = review.review_line(
+				self.doc.name,
+				str(self.doc.modified),
+				self.doc.items[0].name,
+				{
+					"extracted_drug_name": "ZZQA OCR selected fixture",
+					"qty": 5,
+					"dosage_instruction": "Uống theo đơn",
+					"review_reason": "Dược sĩ chọn từ danh mục",
+					"selected_item": code,
+				},
+			)
 		self.assertEqual(result["items"][0]["review_selected_item"], code)
 		result = review.advance_review(self.doc.name, str(result.modified), "Matching")
 		self.assertEqual(result["items"][0]["matched_item"], code)
 		self.assertEqual(result["items"][0]["match_status"], "Manual")
+
+	def _review_stock_fixture(self):
+		code = "ZZQA-R3-SAVE-STOCK"
+		if not frappe.db.exists("Item", code):
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": code,
+					"item_name": "ZZQA review stock fixture",
+					"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
+					"stock_uom": "Nos",
+					"is_stock_item": 1,
+				}
+			).insert(ignore_permissions=True)
+		return code
+
+	def test_save_line_checks_fresh_stock_and_accepts_equal_quantity(self):
+		code = self._review_stock_fixture()
+		self.queue()
+		self.run_worker()
+		values = {"selected_item": code, "qty": 6, "review_reason": "Đối chiếu tồn kho"}
+		with patch(
+			"pharma_supply_chain.inventory_availability.summarize_availability",
+			return_value={"available_qty": 5},
+		) as stock:
+			with self.assertRaises(frappe.ValidationError) as error:
+				review.review_line(self.doc.name, str(self.doc.modified), self.doc.items[0].name, values)
+			self.assertIn("tồn kho", str(error.exception))
+			self.doc.reload()
+			self.assertFalse(self.doc.items[0].review_selected_item)
+			values["qty"] = 5
+			result = review.review_line(self.doc.name, str(self.doc.modified), self.doc.items[0].name, values)
+			self.assertEqual(result["items"][0]["available_qty"], 5)
+			self.assertEqual(stock.call_count, 2)
+
+	def test_rename_and_select_at_matching_keeps_resolved_item(self):
+		code = self._review_stock_fixture()
+		self.queue()
+		self.run_worker()
+		result = review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		with patch(
+			"pharma_supply_chain.inventory_availability.summarize_availability",
+			return_value={"available_qty": 5},
+		):
+			result = review.review_line(
+				self.doc.name,
+				str(result.modified),
+				self.doc.items[0].name,
+				{
+					"extracted_drug_name": "Tên thuốc sửa theo đơn gốc",
+					"selected_item": code,
+					"qty": 5,
+					"review_reason": "Sửa tên và chọn mặt hàng cùng lần lưu",
+				},
+			)
+		self.assertEqual(result["items"][0]["matched_item"], code)
+		self.assertEqual(result["items"][0]["resolution_status"], "Matched")
+		self.assertEqual(result["items"][0]["match_status"], "Manual")
+
+	def test_bulk_review_is_atomic_and_preserves_raw_extraction(self):
+		self.queue()
+		payload = extraction()
+		payload["items"].append({**payload["items"][0], "extracted_drug_name": "ZZQA second line"})
+		self.run_worker(payload)
+		raw = self.doc.ocr_result_json
+		lines = [
+			{"row_name": row.name, "values": {"qty": 3 + index, "review_reason": "Tự lưu khi chuyển bước"}}
+			for index, row in enumerate(self.doc.items)
+		]
+		lines[1]["values"]["qty"] = -1
+		with self.assertRaises(frappe.ValidationError):
+			review.review_lines(self.doc.name, str(self.doc.modified), lines)
+		self.doc.reload()
+		self.assertEqual([row.qty for row in self.doc.items], [5, 5])
+		lines[1]["values"]["qty"] = 4
+		result = review.review_lines(self.doc.name, str(self.doc.modified), lines)
+		self.assertEqual([row["qty"] for row in result["items"]], [3, 4])
+		self.assertEqual(result.ocr_result_json, raw)
+		self.assertTrue(all(row["reviewed"] for row in result["items"]))
+		with self.assertRaises(frappe.TimestampMismatchError):
+			review.review_lines(self.doc.name, str(self.doc.modified), lines)
+
+	def test_bulk_review_rejects_duplicate_or_foreign_rows(self):
+		self.queue()
+		self.run_worker()
+		for lines in (
+			[{"row_name": "not-this-scan", "values": {"review_reason": "Test"}}],
+			[
+				{"row_name": self.doc.items[0].name, "values": {}},
+				{"row_name": self.doc.items[0].name, "values": {}},
+			],
+		):
+			with self.assertRaises(frappe.ValidationError):
+				review.review_lines(self.doc.name, str(self.doc.modified), lines)
+
+	def test_missing_skip_reason_blocks_safety_review_before_verification(self):
+		code = self._review_stock_fixture()
+		self.queue()
+		payload = extraction()
+		payload["items"].append({**payload["items"][0], "extracted_drug_name": "ZZQA second line"})
+		self.run_worker(payload)
+		review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		self.doc.reload()
+		self.doc.items[0].matched_item = code
+		self.doc.items[1].matched_item = None
+		self.doc.items[1].resolution_status = "Skipped"
+		self.doc.items[1].resolution_reason = "   "
+		review.save_internal(self.doc)
+		with patch(
+			"pharma_supply_chain.inventory_availability.summarize_availability",
+			return_value={"available_qty": 5},
+		):
+			with self.assertRaises(frappe.ValidationError) as error:
+				review.advance_review(self.doc.name, str(self.doc.modified), "Safety Review")
+		self.assertIn("Dòng 2: bỏ qua dòng phải ghi lý do.", str(error.exception))
+		self.doc.reload()
+		self.assertEqual(self.doc.workflow_state, "Matching")
+		self.assertFalse(self.doc.verified_by_pharmacist)
 
 	def test_full_human_review_to_verified_and_prescribed(self):
 		from pharma_supply_chain.api.portal import update_prescription_scan, verify_prescription_scan

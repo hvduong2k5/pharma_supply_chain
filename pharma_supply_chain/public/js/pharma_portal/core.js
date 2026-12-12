@@ -438,7 +438,7 @@
 	PP.customerPickerHintText = function (state) {
 		const shown = (state.items || []).length;
 		const total = Number(state.total || shown);
-		return `Hiển thị ${shown}/${total} khách hàng — nhập tên, SĐT hoặc MST để tìm kiếm`;
+		return `Hiển thị ${shown}/${total} khách hàng`;
 	};
 
 	PP.openQuickCreateCustomerModal = function (onCreated, options = {}) {

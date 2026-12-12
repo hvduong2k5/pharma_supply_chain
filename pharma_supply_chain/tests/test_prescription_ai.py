@@ -252,7 +252,11 @@ class TestMatchUnique(TestCase):
 
 	def test_matches_by_exact_code(self):
 		row = _row("PARA-500", "Paracetamol 500mg", "paracetamol")
-		with patch.object(pai.frappe.db, "get_value", return_value=row):
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=row),
+			patch.object(pai.frappe, "get_all", return_value=[]),
+			patch.object(pai, "_search_items", return_value=[]),
+		):
 			self.assertEqual(_match_unique("PARA-500").item_code, "PARA-500")
 
 	def test_matches_by_exact_item_name(self):
@@ -2442,26 +2446,29 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertTrue(any(reason in (c or "") for c in scan_comments))
 
 	def test_explicit_skipped_row_requires_reason_and_audits_partial_sale(self):
-		# Skipped without reason -> blocked on save
-		with self.assertRaises(frappe.ValidationError):
-			self._make_scan(
-				[
-					{
-						"extracted_drug_name": "Amoxicillin 500mg",
-						"matched_item": GATE_ETC_ITEM,
-						"qty": 4,
-						"uom": "Viên",
-					},
-					{
-						"extracted_drug_name": "Imported Vitamin Z",
-						"matched_item": None,
-						"resolution_status": "Skipped",
-						"resolution_reason": "   ",
-						"qty": 1,
-					},
-				],
-				verified=1,
-			)
+		# Skipped without reason saves as-is but is blocked at dispensing
+		# conversion (selling_guard.assert_scan_ready_for_dispense).
+		skip_scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+				},
+				{
+					"extracted_drug_name": "Imported Vitamin Z",
+					"matched_item": None,
+					"resolution_status": "Skipped",
+					"resolution_reason": "   ",
+					"qty": 1,
+				},
+			],
+			verified=1,
+		)
+		with self.assertRaises(frappe.ValidationError) as error:
+			create_prescription_from_scan(skip_scan.name)
+		self.assertIn("bắt buộc có lý do", str(error.exception))
 
 		# Skipped WITH explicit reason -> succeeds for both Rx and Invoice creation, with audit trail
 		skip_reason = "Thuốc không kinh doanh tại quầy, khách tự mua ngoài"

@@ -966,21 +966,40 @@
 		function collectEditedItemsFromDom() {
 			if (!activeDoc) return [];
 			const rowsOut = [];
-			const sharedSkipReason = document.getElementById("scan-skip-reason")?.value.trim() || "";
-			container.querySelectorAll("tr.scan-item-row").forEach((tr) => {
+			const sharedSkipReason =
+				document.getElementById("scan-skip-reason")?.value.trim() || "";
+			container.querySelectorAll("tr.scan-item-row").forEach((tr, index) => {
+				const source = activeDoc.ocr_attempt ? activeDoc.items[index] : null;
 				const serialEl = tr.querySelector(".scan-in-serial");
-				const selectedItem = tr.querySelector(".scan-in-match").value;
+				const selectedItem = source
+					? source.matched_item || source.review_selected_item || ""
+					: tr.querySelector(".scan-in-match").value;
 				const skipEl = tr.querySelector(".scan-in-skip");
 				const isSkipped = Boolean(skipEl && skipEl.checked);
 				const matchedItem = isSkipped ? "" : selectedItem;
 				rowsOut.push({
-					extracted_drug_name: tr.querySelector(".scan-in-drug").value.trim(),
+					extracted_drug_name: source
+						? source.extracted_drug_name
+						: tr.querySelector(".scan-in-drug").value.trim(),
 					matched_item: matchedItem,
-					resolution_status: isSkipped ? "Skipped" : matchedItem ? "Matched" : "Unresolved",
-					resolution_reason: isSkipped ? sharedSkipReason : "",
-					qty: Number(tr.querySelector(".scan-in-qty").value || 1),
-					dosage_instruction: tr.querySelector(".scan-in-dose").value.trim(),
-					serial_no: serialEl ? serialEl.value.trim() : "",
+					resolution_status: isSkipped
+						? "Skipped"
+						: matchedItem
+						? "Matched"
+						: "Unresolved",
+					resolution_reason: isSkipped
+						? sharedSkipReason || source?.resolution_reason || ""
+						: "",
+					qty: source ? source.qty : Number(tr.querySelector(".scan-in-qty").value || 1),
+					dosage_instruction: source
+						? source.dosage_instruction
+						: tr.querySelector(".scan-in-dose").value.trim(),
+					serial_no: source
+						? source.serial_no || ""
+						: serialEl
+						? serialEl.value.trim()
+						: "",
+					substitution_reason: source?.substitution_reason || "",
 				});
 			});
 			return rowsOut;
@@ -989,8 +1008,13 @@
 		let scanRefreshTimer = null;
 		let scanRefreshBusy = false;
 		let preferredScanStage = null;
+		let ocrReviewController = null;
+		async function savePendingOcr() {
+			if (ocrReviewController) activeDoc = await ocrReviewController.savePending();
+		}
 
 		function render() {
+			ocrReviewController = null;
 			if (scanRefreshTimer) {
 				clearInterval(scanRefreshTimer);
 				scanRefreshTimer = null;
@@ -1002,25 +1026,55 @@
 				return it ? `${it.item_code} — ${it.item_name}` : code;
 			};
 			const canEditPatientName = Boolean(
-				activeDoc && !activeDoc.ocr_attempt && !activeDoc.prescription && !activeDoc.sales_invoice
+				activeDoc &&
+					!activeDoc.ocr_attempt &&
+					!activeDoc.prescription &&
+					!activeDoc.sales_invoice
 			);
-			const scanLinked = Boolean(activeDoc && (activeDoc.prescription || activeDoc.sales_invoice));
-			const workflowState = (activeDoc && activeDoc.workflow_state) ||
-				(activeDoc && ({
-					Pending: "Pending", Processing: "OCR Running", Failed: "Failed", Scanned: "Matching",
-					"Invoice Draft": "Invoice Draft", Invoiced: "Invoiced", Cancelled: "Cancelled",
-				}[activeDoc.scan_status])) || "Pending";
+			const scanLinked = Boolean(
+				activeDoc && (activeDoc.prescription || activeDoc.sales_invoice)
+			);
+			const workflowState =
+				(activeDoc && activeDoc.workflow_state) ||
+				(activeDoc &&
+					{
+						Pending: "Pending",
+						Processing: "OCR Running",
+						Failed: "Failed",
+						Scanned: "Matching",
+						"Invoice Draft": "Invoice Draft",
+						Invoiced: "Invoiced",
+						Cancelled: "Cancelled",
+					}[activeDoc.scan_status]) ||
+				"Pending";
 			const stageByState = {
-				Pending: "ocr", Queued: "ocr", "OCR Running": "ocr", "OCR Review": "ocr", Failed: "ocr",
-				Matching: "matching", "Safety Review": "safety", Ready: "verification", Verified: "verification",
-				Prescribed: "verification", "Invoice Draft": "verification", Invoiced: "verification",
-				Rejected: "verification", Cancelled: "verification",
+				Pending: "ocr",
+				Queued: "ocr",
+				"OCR Running": "ocr",
+				"OCR Review": "ocr",
+				Failed: "ocr",
+				Matching: "matching",
+				"Safety Review": "safety",
+				Ready: "verification",
+				Verified: "verification",
+				Prescribed: "verification",
+				"Invoice Draft": "verification",
+				Invoiced: "verification",
+				Rejected: "verification",
+				Cancelled: "verification",
 			};
-			const defaultStageId = (activeDoc && stageByState[workflowState]) ||
+			const defaultStageId =
+				(activeDoc && stageByState[workflowState]) ||
 				(activeDoc && activeDoc.scan_status === "Scanned" ? "matching" : "intake");
-			const preferredStageAllowed = (preferredScanStage === "ocr" && ["OCR Review", "Matching"].includes(workflowState)) ||
+			const preferredStageAllowed =
+				(preferredScanStage === "ocr" &&
+					["OCR Review", "Matching"].includes(workflowState)) ||
 				(preferredScanStage === "matching" && workflowState === "Matching");
-			const activeStageId = scanLinked ? "verification" : (preferredStageAllowed ? preferredScanStage : defaultStageId);
+			const activeStageId = scanLinked
+				? "verification"
+				: preferredStageAllowed
+				? preferredScanStage
+				: defaultStageId;
 			const scanStageTabs = [
 				{ id: "intake", label: "Tiếp nhận" },
 				{ id: "ocr", label: "Quét & OCR" },
@@ -1028,12 +1082,37 @@
 				{ id: "safety", label: "Rà soát an toàn" },
 				{ id: "verification", label: "Xác minh & chứng từ" },
 			];
-			const activeStageIndex = scanLinked ? scanStageTabs.length - 1 : Math.max(0, scanStageTabs.findIndex((stage) => stage.id === activeStageId));
-			const canAdvanceToMatching = workflowState === "OCR Review" && Boolean(caps.can_verify_rx);
-			const scanStageTabsHtml = scanStageTabs.map((stage, index) => `
-				<button type="button" class="pp-tab scan-workflow-tab ${stage.id === activeStageId ? "active" : ""}"
-					data-scan-tab="${stage.id}" role="tab" aria-selected="${stage.id === activeStageId ? "true" : "false"}"
-					${index > activeStageIndex + (canAdvanceToMatching ? 1 : 0) ? "disabled" : ""}>${index + 1}. ${PP.escape(stage.label)}</button>`).join("");
+			const activeStageIndex = scanLinked
+				? scanStageTabs.length - 1
+				: Math.max(
+						0,
+						scanStageTabs.findIndex((stage) => stage.id === activeStageId)
+				  );
+			const canAdvanceToMatching =
+				workflowState === "OCR Review" && Boolean(caps.can_verify_rx);
+			const unresolvedRows = activeDoc
+				? window.PharmaScanReview.unresolvedRows(activeDoc)
+				: [];
+			const canCreateDocuments = Boolean(
+				activeDoc &&
+					activeDoc.verified_by_pharmacist &&
+					(activeDoc.items || []).some((row) => row.matched_item) &&
+					!unresolvedRows.length
+			);
+			const scanStageTabsHtml = scanStageTabs
+				.map(
+					(stage, index) => `
+				<button type="button" class="pp-tab scan-workflow-tab ${
+					stage.id === activeStageId ? "active" : ""
+				}"
+					data-scan-tab="${stage.id}" role="tab" aria-selected="${
+						stage.id === activeStageId ? "true" : "false"
+					}"
+					${index > activeStageIndex + (canAdvanceToMatching ? 1 : 0) ? "disabled" : ""}>${
+						index + 1
+					}. ${PP.escape(stage.label)}</button>`
+				)
+				.join("");
 
 			container.innerHTML = `
 				<div class="pp-page-header">
@@ -1043,7 +1122,9 @@
 						<div class="pp-page-subtitle">OCR trích xuất đơn thuốc; AI đối chiếu danh mục và RAG tìm gợi ý có nguồn. Cảnh báo tương tác chính thức đến từ quy tắc đã duyệt; Dược sĩ xác nhận trước khi lập đơn hoặc hóa đơn.</div>
 					</div>
 					<div class="pp-toolbar">
-						<button class="pp-btn pp-btn-primary" id="scan-btn-new" ${caps.can_create_ai_scan ? "" : 'style="display:none;"'}>+ Tạo phiên quét đơn mới</button>
+						<button class="pp-btn pp-btn-primary" id="scan-btn-new" ${
+							caps.can_create_ai_scan ? "" : 'style="display:none;"'
+						}>+ Tạo phiên quét đơn mới</button>
 					</div>
 				</div>
 
@@ -1106,7 +1187,9 @@
 									)}</span>
 								</div>
 								<div class="pp-toolbar">
-									<button type="button" class="pp-btn pp-btn-primary" id="scan-run-ai" ${caps.can_create_ai_scan ? "" : 'style="display:none;"'}>⌖ Quét đơn AI ngay</button>
+									<button type="button" class="pp-btn pp-btn-primary" id="scan-run-ai" ${
+										caps.can_create_ai_scan ? "" : 'style="display:none;"'
+									}>⌖ Quét đơn AI ngay</button>
 								</div>
 							</div>
 							<div class="pp-panel-body">
@@ -1123,7 +1206,7 @@
 
 								<div class="pp-form-grid" style="margin-bottom:14px;">
 									<div class="pp-field">
-										<label class="pp-label">Họ tên bệnh nhân (OCR tự điền)</label>
+										<label class="pp-label">Họ tên bệnh nhân</label>
 										<input type="text" id="scan-patient-name" class="pp-input" value="${PP.escape(
 											activeDoc.patient_name || ""
 										)}" ${canEditPatientName ? "" : "disabled"} />
@@ -1132,11 +1215,15 @@
 									<div class="pp-field">
 										<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
 											<label class="pp-label">Khách hàng mua thuốc <span class="pp-req">*</span></label>
-												${scanLinked ? "" : '<button type="button" class="pp-btn pp-btn-sm" id="scan-add-cust">＋ Khách mới</button>'}
+												${
+													scanLinked
+														? ""
+														: '<button type="button" class="pp-btn pp-btn-sm" id="scan-add-cust">＋ Khách mới</button>'
+												}
 										</div>
 										<input type="search" id="scan-cust-search" class="pp-input" placeholder="Tìm tên, SĐT hoặc MST..." value="${PP.escape(
 											scanCustomerState.query
-											)}" ${scanLinked ? "disabled" : ""} />
+										)}" ${scanLinked ? "disabled" : ""} />
 										<select id="scan-customer" class="pp-select" ${scanLinked ? "disabled" : ""}>
 											${PP.renderCustomerOptionsHtml(
 												scanCustomerState.items,
@@ -1149,9 +1236,15 @@
 										)}</div>
 									</div>
 									<div class="pp-field">
-										<label class="pp-label">Tệp đơn thuốc riêng tư (Private JPG/PNG/PDF)</label>
+										<label class="pp-label">Tệp đơn thuốc riêng tư (JPG/PNG/PDF)</label>
 										<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-											<input type="file" id="scan-replace-img" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" class="pp-input" ${activeDoc.ocr_attempt || activeDoc.prescription || activeDoc.sales_invoice ? "disabled" : ""} />
+											<input type="file" id="scan-replace-img" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" class="pp-input" ${
+												activeDoc.ocr_attempt ||
+												activeDoc.prescription ||
+												activeDoc.sales_invoice
+													? "disabled"
+													: ""
+											} />
 											${
 												activeDoc.prescription_image
 													? `<a href="${PP.escape(
@@ -1348,18 +1441,40 @@
 										${
 											(activeDoc.items || []).length
 												? (activeDoc.items || [])
-													.map((row) => {
-														const isSkipped = row.resolution_status === "Skipped";
-														const canSkipRow = workflowState === "Matching" && !activeDoc.prescription && !activeDoc.sales_invoice;
-														const selectedCode = row.review_selected_item || row.matched_item || "";
-														const selectedLabel = selectedCode
-															? scanPickerLabel({ ...row, matched_item: selectedCode })
-															: "Chưa chọn thuốc ở phần 2";
-														const originalName = row.extracted_drug_name || "";
-														return `<tr class="scan-item-row"${isSkipped ? ' style="background:#f1f5f9;opacity:0.9;"' : !selectedCode ? ' style="background:#fef9c3;"' : ""}>
+														.map((row) => {
+															const isSkipped =
+																row.resolution_status ===
+																"Skipped";
+															const canSkipRow =
+																workflowState === "Matching" &&
+																!activeDoc.prescription &&
+																!activeDoc.sales_invoice;
+															const selectedCode =
+																row.review_selected_item ||
+																row.matched_item ||
+																"";
+															const selectedLabel = selectedCode
+																? scanPickerLabel({
+																		...row,
+																		matched_item: selectedCode,
+																  })
+																: "Chưa chọn thuốc ở phần 2";
+															const originalName =
+																row.extracted_drug_name || "";
+															return `<tr class="scan-item-row"${
+																isSkipped
+																	? ' style="background:#f1f5f9;opacity:0.9;"'
+																	: !selectedCode
+																	? ' style="background:#fef9c3;"'
+																	: ""
+															}>
 														<td>
-															<div><span class="pp-help">Tên thuốc đọc từ đơn</span><div><strong>${PP.escape(originalName)}</strong></div></div>
-															<div style="margin-top:8px;"><span class="pp-help">Thuốc được dược sĩ quyết định</span><div>${PP.escape(selectedLabel)}</div></div>
+															<div><span class="pp-help">Tên thuốc đọc từ đơn</span><div><strong>${PP.escape(
+																originalName
+															)}</strong></div></div>
+															<div style="margin-top:8px;"><span class="pp-help">Thuốc được dược sĩ quyết định</span><div>${PP.escape(
+																selectedLabel
+															)}</div></div>
 															<input type="hidden" class="scan-in-drug" value="${PP.escape(originalName)}" />
 										<input type="hidden" class="scan-in-match" value="${PP.escape(selectedCode)}" />
 															<input type="hidden" class="scan-in-qty" value="${PP.escape(row.qty || 1)}" />
@@ -1368,19 +1483,60 @@
 														</td>
 														<td>${PP.fmtNum(row.qty || 1)}</td>
 														<td>${PP.escape(row.dosage_instruction || "—")}</td>
-														<td>${row.suggested_batch
-															? `<div><a href="#batches/${PP.escape(row.suggested_batch)}" class="pp-mono"><strong>${PP.escape(row.suggested_batch)}</strong></a></div><div class="pp-help">HSD: ${PP.fmtDate(row.batch_expiry)} · Tồn: <strong>${PP.fmtNum(row.available_qty)}</strong> ${PP.escape(row.uom || "")}</div>`
-															: `<span class="pp-help">Tồn khả dụng: ${PP.fmtNum(row.available_qty || 0)} ${PP.escape(row.uom || "")}</span>`}</td>
-										<td><label class="pp-check-row" style="font-size:12px;"><input type="checkbox" class="scan-in-skip" ${isSkipped ? "checked" : ""} ${canSkipRow ? "" : "disabled"} /><span>Bỏ qua dòng này</span></label></td>
+														<td>${
+															row.suggested_batch
+																? `<div><a href="#batches/${PP.escape(
+																		row.suggested_batch
+																  )}" class="pp-mono"><strong>${PP.escape(
+																		row.suggested_batch
+																  )}</strong></a></div><div class="pp-help">HSD: ${PP.fmtDate(
+																		row.batch_expiry
+																  )} · Tồn: <strong>${PP.fmtNum(
+																		row.available_qty
+																  )}</strong> ${PP.escape(
+																		row.uom || ""
+																  )}</div>`
+																: `<span class="pp-help">Tồn khả dụng: ${PP.fmtNum(
+																		row.available_qty || 0
+																  )} ${PP.escape(
+																		row.uom || ""
+																  )}</span>`
+														}</td>
+										<td><label class="pp-check-row" style="font-size:12px;"><input type="checkbox" class="scan-in-skip" ${
+											isSkipped ? "checked" : ""
+										} ${
+																canSkipRow ? "" : "disabled"
+															} /><span>Bỏ qua dòng này</span></label></td>
 													</tr>`;
-												})
-												.join("")
+														})
+														.join("")
 												: `<tr><td colspan="5" class="pp-empty">Chưa có dòng thuốc OCR.</td></tr>`
 										}
 									</tbody>
 								</table>
 							</div>
-											${workflowState === "Matching" ? `<div id="scan-match-actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;"><button type="button" class="pp-btn pp-btn-primary" id="scan-continue-safety-btn">Tiếp tục: Rà soát an toàn</button><label id="scan-skip-reason-wrap" class="pp-field" style="display:${(activeDoc.items || []).some((item) => item.resolution_status === "Skipped") ? "flex" : "none"};margin:0;min-width:240px;flex:1;max-width:480px;"><span class="pp-label">Lý do bỏ qua (nếu cần)</span><input type="text" class="pp-input" id="scan-skip-reason" placeholder="Nhập lý do chung nếu cần..." value="${PP.escape(activeDoc.partial_sale_reason || (activeDoc.items || []).find((item) => item.resolution_status === "Skipped" && item.resolution_reason)?.resolution_reason || "")}" /></label></div>` : ""}
+											${
+												workflowState === "Matching"
+													? `<div id="scan-match-actions" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;"><button type="button" class="pp-btn pp-btn-primary" id="scan-continue-safety-btn">Tiếp tục: Rà soát an toàn</button><label id="scan-skip-reason-wrap" class="pp-field" style="display:${
+															(activeDoc.items || []).some(
+																(item) =>
+																	item.resolution_status ===
+																	"Skipped"
+															)
+																? "flex"
+																: "none"
+													  };margin:0;min-width:240px;flex:1;max-width:480px;"><span class="pp-label">Lý do bỏ qua (nếu cần)</span><input type="text" class="pp-input" id="scan-skip-reason" placeholder="Nhập lý do chung nếu cần..." value="${PP.escape(
+															activeDoc.partial_sale_reason ||
+																(activeDoc.items || []).find(
+																	(item) =>
+																		item.resolution_status ===
+																			"Skipped" &&
+																		item.resolution_reason
+																)?.resolution_reason ||
+																""
+													  )}" /></label></div>`
+													: ""
+											}
 
 								<div style="background:var(--pp-bg);border:1px solid var(--pp-border);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:12px;">
 									<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
@@ -1409,15 +1565,15 @@
 										</div>
 										<div style="display:flex;gap:8px;flex-wrap:wrap;">
 											${
-													caps.can_verify_rx &&
-													!scanLinked &&
+												caps.can_verify_rx &&
+												!scanLinked &&
 												!activeDoc.verified_by_pharmacist
 													? `<button type="button" class="pp-btn pp-btn-primary" id="scan-verify-btn">✓ Xác minh phiên quét</button>`
 													: ""
 											}
 											${
-													caps.can_verify_rx &&
-													!scanLinked &&
+												caps.can_verify_rx &&
+												!scanLinked &&
 												activeDoc.verified_by_pharmacist &&
 												activeDoc.scan_status !== "Invoiced" &&
 												activeDoc.scan_status !== "Invoice Draft"
@@ -1454,32 +1610,16 @@
 													? `<a href="#sales-invoices/${PP.escape(
 															activeDoc.sales_invoice
 													  )}" class="pp-btn pp-btn-primary">↗ Mở hóa đơn để Submit</a>
-													   ${scanLinked ? "" : '<button type="button" class="pp-btn" id="scan-unlink-draft">✕ Hủy liên kết nháp</button>'}`
+													   ${
+															scanLinked
+																? ""
+																: '<button type="button" class="pp-btn" id="scan-unlink-draft">✕ Hủy liên kết nháp</button>'
+														}`
 													: caps.can_verify_rx
 													? `${
-																!scanLinked
+															!scanLinked
 																? `<button type="button" class="pp-btn" id="scan-create-rx" ${
-																		activeDoc.verified_by_pharmacist &&
-																		(
-																			activeDoc.items || []
-																		).some(
-																			(row) =>
-																				!!row.matched_item
-																		) &&
-																		!(
-																			activeDoc.items || []
-																		).some(
-																			(row) =>
-																				!row.matched_item &&
-																				!(
-																					row.resolution_status ===
-																						"Skipped" &&
-																					(
-																						row.resolution_reason ||
-																						""
-																					).trim()
-																				)
-																		)
+																		canCreateDocuments
 																			? ""
 																			: "disabled"
 																  }>✚ Tạo Đơn thuốc</button>`
@@ -1488,27 +1628,7 @@
 													   ${
 															!activeDoc.sales_invoice
 																? `<button type="button" class="pp-btn pp-btn-primary" id="scan-create-sinv" ${
-																		activeDoc.verified_by_pharmacist &&
-																		(
-																			activeDoc.items || []
-																		).some(
-																			(row) =>
-																				!!row.matched_item
-																		) &&
-																		!(
-																			activeDoc.items || []
-																		).some(
-																			(row) =>
-																				!row.matched_item &&
-																				!(
-																					row.resolution_status ===
-																						"Skipped" &&
-																					(
-																						row.resolution_reason ||
-																						""
-																					).trim()
-																				)
-																		)
+																		canCreateDocuments
 																			? ""
 																			: "disabled"
 																  }>▤ Tạo hóa đơn nháp →</button>`
@@ -1517,15 +1637,10 @@
 													: `<span class="pp-help">Chỉ Dược sĩ mới được lập Đơn thuốc / Hóa đơn từ phiên quét AI.</span>`
 											}
 											${
-												(activeDoc.items || []).some(
-													(row) =>
-														!row.matched_item &&
-														!(
-															row.resolution_status === "Skipped" &&
-															(row.resolution_reason || "").trim()
-														)
-												)
-													? `<div class="pp-help" style="color:#991b1b;">⚠️ Còn dòng thuốc chưa xử lý — hãy chọn mã thuốc hoặc đánh dấu Bỏ qua (Skipped) kèm lý do rồi Lưu trước khi tạo Đơn thuốc / Hóa đơn.</div>`
+												unresolvedRows.length
+													? `<div class="pp-help" style="color:#991b1b;">⚠️ ${PP.escape(
+															unresolvedRows.join("; ")
+													  )}. Quay lại Đối chiếu thuốc để chốt mã thuốc hoặc bỏ qua kèm lý do, rồi tiếp tục rà soát và xác minh.</div>`
 													: ""
 											}
 										</div>
@@ -1542,23 +1657,45 @@
 			if (stageBody) {
 				const stageNav = stageBody.querySelector(".scan-workflow-tabs");
 				const stageMessage = stageBody.querySelector("#scan-detail-msg");
-				const stagePanels = Object.fromEntries(scanStageTabs.map((stage) => {
-					const panel = document.createElement("section");
-					panel.className = "scan-stage-panel";
-					panel.dataset.scanStagePanel = stage.id;
-					panel.setAttribute("role", "tabpanel");
-					panel.hidden = true;
-					return [stage.id, panel];
-				}));
-				const existingNodes = Array.from(stageBody.children).filter((node) => node !== stageNav && node !== stageMessage);
+				const stagePanels = Object.fromEntries(
+					scanStageTabs.map((stage) => {
+						const panel = document.createElement("section");
+						panel.className = "scan-stage-panel";
+						panel.dataset.scanStagePanel = stage.id;
+						panel.setAttribute("role", "tabpanel");
+						panel.hidden = true;
+						return [stage.id, panel];
+					})
+				);
+				const existingNodes = Array.from(stageBody.children).filter(
+					(node) => node !== stageNav && node !== stageMessage
+				);
 				const stageForNode = (node) => {
-					const has = (selector) => node.matches(selector) || Boolean(node.querySelector(selector));
+					const has = (selector) =>
+						node.matches(selector) || Boolean(node.querySelector(selector));
 					const text = node.textContent || "";
-					if (node.id === "scan-ocr-review" || has("textarea[readonly]") || text.includes("Mock Fallback")) return "ocr";
+					if (
+						node.id === "scan-ocr-review" ||
+						has("textarea[readonly]") ||
+						text.includes("Mock Fallback")
+					)
+						return "ocr";
 					if (node.matches(".pp-form-grid")) return "intake";
-					if (has("#scan-summary-btn") || text.includes("Kiểm tra tương tác thuốc")) return "safety";
-					if (has(".scan-item-row") || has("#scan-continue-safety-btn") || text.includes("Đối chiếu thuốc đã chọn")) return "matching";
-					if (has("#scan-verify-btn, #scan-unverify-btn, #scan-create-rx, #scan-create-sinv, #scan-unlink-draft, a[href^='#prescriptions'], a[href^='#sales-invoices']") || text.includes("NHÁP (Draft)")) return "verification";
+					if (has("#scan-summary-btn") || text.includes("Kiểm tra tương tác thuốc"))
+						return "safety";
+					if (
+						has(".scan-item-row") ||
+						has("#scan-continue-safety-btn") ||
+						text.includes("Đối chiếu thuốc đã chọn")
+					)
+						return "matching";
+					if (
+						has(
+							"#scan-verify-btn, #scan-unverify-btn, #scan-create-rx, #scan-create-sinv, #scan-unlink-draft, a[href^='#prescriptions'], a[href^='#sales-invoices']"
+						) ||
+						text.includes("NHÁP (Draft)")
+					)
+						return "verification";
 					return "intake";
 				};
 				existingNodes.forEach((node) => stagePanels[stageForNode(node)].append(node));
@@ -1566,42 +1703,96 @@
 				const verificationSummary = document.createElement("div");
 				verificationSummary.className = "pp-panel";
 				verificationSummary.style.cssText = "margin-bottom:14px;padding:14px;";
-				const verificationItems = (activeDoc.items || []).map((row, index) => {
-					const decidedCode = row.matched_item || row.review_selected_item || "";
-					const decidedLabel = row.resolution_status === "Skipped"
-						? "Đã bỏ qua dòng này"
-						: decidedCode
-							? scanPickerLabel({ matched_item: decidedCode })
-							: "Chưa có thuốc được dược sĩ chọn";
-					return `<div style="padding:10px 0;border-top:1px solid var(--pp-border);">
+				const verificationItems = (activeDoc.items || [])
+					.map((row, index) => {
+						const changedFields = window.PharmaScanReview.changedFields(
+							activeDoc,
+							row,
+							index
+						);
+						const isSkipped = row.resolution_status === "Skipped";
+						const appearance = window.PharmaScanReview.rowAppearance(
+							isSkipped,
+							changedFields.length > 0
+						);
+						const decidedCode = row.matched_item || row.review_selected_item || "";
+						const decidedLabel =
+							row.resolution_status === "Skipped"
+								? "Đã bỏ qua dòng này"
+								: decidedCode
+								? scanPickerLabel({ matched_item: decidedCode })
+								: "Chưa có thuốc được dược sĩ chọn";
+						return `<div class="scan-verification-row ${
+							appearance.className
+						}" style="padding:10px;border-top:1px solid var(--pp-border);${
+							appearance.style
+						}">
+						${
+							changedFields.length
+								? `<div style="color:${
+										isSkipped ? "#475569" : "#1d4ed8"
+								  };font-weight:600;">${
+										isSkipped ? "Đã bỏ qua" : "Đã thay đổi / quyết định"
+								  }: ${PP.escape(changedFields.join(", "))}</div>`
+								: ""
+						}
 						<div class="pp-help">Dòng ${index + 1} · Tên thuốc đọc từ đơn (OCR)</div>
 						<div><strong>${PP.escape(row.extracted_drug_name || "—")}</strong></div>
 						<div class="pp-help" style="margin-top:6px;">Thuốc được dược sĩ quyết định</div>
 						<div>${PP.escape(decidedLabel)}</div>
-						<div class="pp-help">Số lượng: ${PP.fmtNum(row.qty || 0)} · Liều dùng: ${PP.escape(row.dosage_instruction || "—")}</div>
+						${
+							isSkipped
+								? `<div class="pp-help">Lý do bỏ qua: ${PP.escape(
+										row.resolution_reason || "Chưa ghi lý do"
+								  )}</div>`
+								: ""
+						}
+						<div class="pp-help">Số lượng: ${PP.fmtNum(row.qty || 0)} · Liều dùng: ${PP.escape(
+							row.dosage_instruction || "—"
+						)}</div>
 					</div>`;
-				}).join("");
-				verificationSummary.innerHTML = `${scanLinked ? '<div class="pp-alert pp-alert-info">Phiên quét đã liên kết chứng từ — đang ở chế độ chỉ xem.</div>' : ""}
+					})
+					.join("");
+				verificationSummary.innerHTML = `${
+					scanLinked
+						? '<div class="pp-alert pp-alert-info">Phiên quét đã liên kết chứng từ — đang ở chế độ chỉ xem.</div>'
+						: ""
+				}
 					<div style="font-size:16px;font-weight:700;margin-bottom:10px;">Thông tin xác minh &amp; chứng từ</div>
-					<div style="margin-bottom:10px;"><span class="pp-help">Tên bệnh nhân</span><div><strong>${PP.escape(activeDoc.patient_name || "Chưa có tên bệnh nhân")}</strong></div></div>
+					<div style="margin-bottom:10px;"><span class="pp-help">Tên bệnh nhân</span><div><strong>${PP.escape(
+						activeDoc.patient_name || "Chưa có tên bệnh nhân"
+					)}</strong></div></div>
 					<div style="font-weight:600;">Danh sách thuốc đã chốt</div>
-					${verificationItems || '<div class="pp-help" style="padding-top:8px;">Chưa có dòng thuốc OCR.</div>'}`;
+					${
+						verificationItems ||
+						'<div class="pp-help" style="padding-top:8px;">Chưa có dòng thuốc OCR.</div>'
+					}`;
 				stagePanels.verification.prepend(verificationSummary);
 				if (scanLinked) {
-					[stagePanels.intake, stagePanels.ocr, stagePanels.matching, stagePanels.safety].forEach((panel) => {
-						panel.querySelectorAll("button, input, select, textarea").forEach((control) => {
-							control.disabled = true;
-						});
+					[
+						stagePanels.intake,
+						stagePanels.ocr,
+						stagePanels.matching,
+						stagePanels.safety,
+					].forEach((panel) => {
+						panel
+							.querySelectorAll("button, input, select, textarea")
+							.forEach((control) => {
+								control.disabled = true;
+							});
 					});
 				}
-				const continueSafetyWrapper = stageBody.querySelector("#scan-continue-safety-btn")?.parentElement;
+				const continueSafetyWrapper = stageBody.querySelector(
+					"#scan-continue-safety-btn"
+				)?.parentElement;
 				if (continueSafetyWrapper) {
 					continueSafetyWrapper.style.justifyContent = "flex-start";
 					stagePanels.matching.prepend(continueSafetyWrapper);
 				}
 				if (workflowState === "Safety Review" && caps.can_verify_rx && !scanLinked) {
 					const continueVerification = document.createElement("div");
-					continueVerification.style.cssText = "display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px;border:1px solid var(--pp-border);border-radius:8px;background:var(--pp-bg);";
+					continueVerification.style.cssText =
+						"display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px;border:1px solid var(--pp-border);border-radius:8px;background:var(--pp-bg);";
 					const reasonField = document.createElement("label");
 					reasonField.className = "pp-field";
 					reasonField.style.cssText = "flex:1;min-width:260px;margin:0;";
@@ -1622,23 +1813,36 @@
 					continueButton.onclick = async () => {
 						const reason = reasonInput.value.trim();
 						if (!reason) {
-							msgBox.innerHTML = '<div class="pp-alert pp-alert-error">Nhập ghi chú rà soát lâm sàng trước khi tiếp tục.</div>';
+							msgBox.innerHTML =
+								'<div class="pp-alert pp-alert-error">Nhập ghi chú rà soát lâm sàng trước khi tiếp tục.</div>';
 							reasonInput.focus();
 							return;
 						}
 						continueButton.disabled = true;
 						msgBox.innerHTML = "";
 						try {
-							activeDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
-								name: activeDoc.name, expected_modified: activeDoc.modified, target: "Ready", reason
-							});
-							scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+							activeDoc = await PP.call(
+								"pharma_supply_chain.scan_review.advance_review",
+								{
+									name: activeDoc.name,
+									expected_modified: activeDoc.modified,
+									target: "Ready",
+									reason,
+								}
+							);
+							scans = await PP.list(
+								"pharma_supply_chain.api.portal.list_prescription_scans"
+							);
 							preferredScanStage = "verification";
-							PP.toast("Đã hoàn tất rà soát an toàn. Có thể xác minh và lập chứng từ.");
+							PP.toast(
+								"Đã hoàn tất rà soát an toàn. Có thể xác minh và lập chứng từ."
+							);
 							render();
 						} catch (err) {
 							continueButton.disabled = false;
-							msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message || "Không thể chuyển sang bước xác minh.")}</div>`;
+							msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+								err.message || "Không thể chuyển sang bước xác minh."
+							)}</div>`;
 						}
 					};
 					continueVerification.append(reasonField, continueButton);
@@ -1648,7 +1852,9 @@
 				if (scanRunButton) {
 					const slot = document.createElement("div");
 					slot.className = "scan-ocr-run-slot";
-					scanRunButton.hidden = !["Pending", "Failed"].includes(workflowState) || Boolean(activeDoc && activeDoc.ocr_result_json);
+					scanRunButton.hidden =
+						!["Pending", "Failed"].includes(workflowState) ||
+						Boolean(activeDoc && activeDoc.ocr_result_json);
 					if (["Queued", "Processing", "OCR Running"].includes(workflowState)) {
 						const note = document.createElement("span");
 						note.className = "pp-help";
@@ -1666,13 +1872,21 @@
 						refreshButton.disabled = true;
 						refreshButton.textContent = "Đang tải...";
 						try {
-							const latest = await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: requestedName });
+							const latest = await PP.call(
+								"pharma_supply_chain.api.portal.get_prescription_scan",
+								{ name: requestedName }
+							);
 							if (requestedName !== activeName) return;
 							activeDoc = latest;
-							scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+							scans = await PP.list(
+								"pharma_supply_chain.api.portal.list_prescription_scans"
+							);
 							render();
 						} catch (err) {
-							PP.toast(err.message || "Không tải được trạng thái phiên quét.", "error");
+							PP.toast(
+								err.message || "Không tải được trạng thái phiên quét.",
+								"error"
+							);
 							refreshButton.disabled = false;
 							refreshButton.textContent = "↻ Tải lại trạng thái";
 						}
@@ -1683,21 +1897,29 @@
 						nextStepButton.className = "pp-btn pp-btn-primary";
 						nextStepButton.textContent = "Tiếp tục: đối chiếu thuốc";
 						nextStepButton.onclick = async () => {
-							if (workflowState === "Matching") {
-								preferredScanStage = "matching";
-								showScanStage("matching");
-								return;
-							}
 							nextStepButton.disabled = true;
 							try {
-								activeDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
-									name: activeDoc.name, expected_modified: activeDoc.modified, target: "Matching", reason: ""
-								});
-								scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+								await savePendingOcr();
+								if (workflowState !== "Matching")
+									activeDoc = await PP.call(
+										"pharma_supply_chain.scan_review.advance_review",
+										{
+											name: activeDoc.name,
+											expected_modified: activeDoc.modified,
+											target: "Matching",
+											reason: "",
+										}
+									);
+								scans = await PP.list(
+									"pharma_supply_chain.api.portal.list_prescription_scans"
+								);
 								preferredScanStage = "matching";
 								render();
 							} catch (err) {
-								PP.toast(err.message || "Không chuyển được sang bước đối chiếu thuốc.", "error");
+								PP.toast(
+									err.message || "Không chuyển được sang bước đối chiếu thuốc.",
+									"error"
+								);
 								nextStepButton.disabled = false;
 							}
 						};
@@ -1707,65 +1929,125 @@
 					stagePanels.ocr.prepend(slot);
 				}
 				const showScanStage = (stageId) => {
-					Object.entries(stagePanels).forEach(([id, panel]) => { panel.hidden = id !== stageId; });
+					Object.entries(stagePanels).forEach(([id, panel]) => {
+						panel.hidden = id !== stageId;
+					});
 					stageNav.querySelectorAll(".scan-workflow-tab").forEach((button) => {
 						const selected = button.dataset.scanTab === stageId;
 						button.classList.toggle("active", selected);
 						button.setAttribute("aria-selected", selected ? "true" : "false");
 					});
 				};
-				stageNav.querySelectorAll(".scan-workflow-tab:not(:disabled)").forEach((button) => {
-					button.onclick = async () => {
-						const targetStage = button.dataset.scanTab;
-						if (
-							caps.can_verify_rx &&
-							["Safety Review", "Ready"].includes(workflowState) &&
-							["ocr", "matching"].includes(targetStage)
-						) {
-							button.disabled = true;
-							try {
-								let reopenedDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
-									name: activeDoc.name, expected_modified: activeDoc.modified, target: "OCR Review", reason: ""
-								});
-								if (targetStage === "matching") {
-									reopenedDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
-										name: reopenedDoc.name, expected_modified: reopenedDoc.modified, target: "Matching", reason: ""
-									});
-								}
-								activeDoc = reopenedDoc;
-								scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
-								preferredScanStage = targetStage;
-								render();
-							} catch (err) {
+				stageNav
+					.querySelectorAll(".scan-workflow-tab:not(:disabled)")
+					.forEach((button) => {
+						button.onclick = async () => {
+							const targetStage = button.dataset.scanTab;
+							if (
+								targetStage === "matching" &&
+								workflowState === "Matching" &&
+								caps.can_verify_rx
+							) {
+								button.disabled = true;
 								try {
-									activeDoc = await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: activeName });
-									scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
-									preferredScanStage = null;
+									await savePendingOcr();
+									preferredScanStage = "matching";
 									render();
-								} catch (_refreshErr) {}
-								PP.toast(err.message || "Không thể quay lại bước chỉnh sửa.", "error");
+								} catch (err) {
+									PP.toast(
+										err.message || "Không lưu được OCR trước khi chuyển bước.",
+										"error"
+									);
+									button.disabled = false;
+								}
+								return;
 							}
-							return;
-						}
-						if (targetStage === "matching" && canAdvanceToMatching) {
-						button.disabled = true;
-						try {
-							activeDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
-								name: activeDoc.name, expected_modified: activeDoc.modified, target: "Matching", reason: ""
-							});
-							scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
-							preferredScanStage = "matching";
-							render();
-						} catch (err) {
-							PP.toast(err.message || "Không chuyển được sang bước đối chiếu thuốc.", "error");
-							button.disabled = false;
-						}
-						return;
-					}
-						preferredScanStage = targetStage;
-						showScanStage(targetStage);
-					};
-				});
+							if (
+								caps.can_verify_rx &&
+								["Safety Review", "Ready"].includes(workflowState) &&
+								["ocr", "matching"].includes(targetStage)
+							) {
+								button.disabled = true;
+								try {
+									let reopenedDoc = await PP.call(
+										"pharma_supply_chain.scan_review.advance_review",
+										{
+											name: activeDoc.name,
+											expected_modified: activeDoc.modified,
+											target: "OCR Review",
+											reason: "",
+										}
+									);
+									if (targetStage === "matching") {
+										reopenedDoc = await PP.call(
+											"pharma_supply_chain.scan_review.advance_review",
+											{
+												name: reopenedDoc.name,
+												expected_modified: reopenedDoc.modified,
+												target: "Matching",
+												reason: "",
+											}
+										);
+									}
+									activeDoc = reopenedDoc;
+									scans = await PP.list(
+										"pharma_supply_chain.api.portal.list_prescription_scans"
+									);
+									preferredScanStage = targetStage;
+									render();
+								} catch (err) {
+									try {
+										activeDoc = await PP.call(
+											"pharma_supply_chain.api.portal.get_prescription_scan",
+											{ name: activeName }
+										);
+										scans = await PP.list(
+											"pharma_supply_chain.api.portal.list_prescription_scans"
+										);
+										preferredScanStage = null;
+										render();
+									} catch (_refreshErr) {
+										// Keep the current scan visible if refreshing also fails.
+									}
+									PP.toast(
+										err.message || "Không thể quay lại bước chỉnh sửa.",
+										"error"
+									);
+								}
+								return;
+							}
+							if (targetStage === "matching" && canAdvanceToMatching) {
+								button.disabled = true;
+								try {
+									await savePendingOcr();
+									activeDoc = await PP.call(
+										"pharma_supply_chain.scan_review.advance_review",
+										{
+											name: activeDoc.name,
+											expected_modified: activeDoc.modified,
+											target: "Matching",
+											reason: "",
+										}
+									);
+									scans = await PP.list(
+										"pharma_supply_chain.api.portal.list_prescription_scans"
+									);
+									preferredScanStage = "matching";
+									render();
+								} catch (err) {
+									PP.toast(
+										err.message ||
+											"Không chuyển được sang bước đối chiếu thuốc.",
+										"error"
+									);
+									button.disabled = false;
+								}
+								return;
+							}
+							preferredScanStage = targetStage;
+							showScanStage(targetStage);
+						};
+					});
 				showScanStage(activeStageId);
 			}
 
@@ -1775,13 +2057,20 @@
 					scanRefreshBusy = true;
 					const requestedName = activeName;
 					try {
-						const latest = await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: requestedName });
-						if (requestedName === activeName &&
+						const latest = await PP.call(
+							"pharma_supply_chain.api.portal.get_prescription_scan",
+							{ name: requestedName }
+						);
+						if (
+							requestedName === activeName &&
 							(latest.modified !== activeDoc.modified ||
 								latest.scan_status !== activeDoc.scan_status ||
-								latest.workflow_state !== activeDoc.workflow_state)) {
+								latest.workflow_state !== activeDoc.workflow_state)
+						) {
 							activeDoc = latest;
-							scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+							scans = await PP.list(
+								"pharma_supply_chain.api.portal.list_prescription_scans"
+							);
 							render();
 						}
 					} catch (err) {
@@ -1812,11 +2101,14 @@
 
 			const msgBox = document.getElementById("scan-detail-msg");
 			if (activeDoc.ocr_attempt) {
-				window.PharmaOCRReview(
+				ocrReviewController = window.PharmaOCRReview(
 					document.getElementById("scan-ocr-review"),
 					activeDoc,
 					PP.call,
-					(doc) => { activeDoc = doc; render(); },
+					(doc, options) => {
+						activeDoc = doc;
+						if (!options || !options.preserveEdits) render();
+					},
 					caps.can_verify_rx,
 					{ ocrOnly: true, canCreateScan: Boolean(caps.can_create_ai_scan) }
 				);
@@ -1905,7 +2197,9 @@
 			const syncSkipReasonVisibility = () => {
 				const reasonWrap = document.getElementById("scan-skip-reason-wrap");
 				if (!reasonWrap) return;
-				const anySkipped = Array.from(container.querySelectorAll(".scan-in-skip")).some((checkbox) => checkbox.checked);
+				const anySkipped = Array.from(container.querySelectorAll(".scan-in-skip")).some(
+					(checkbox) => checkbox.checked
+				);
 				reasonWrap.style.display = anySkipped ? "flex" : "none";
 			};
 			container.querySelectorAll(".scan-in-skip").forEach((checkbox) => {
@@ -2031,6 +2325,11 @@
 			};
 
 			async function saveCurrentEdits() {
+				if (
+					activeDoc.ocr_attempt &&
+					["OCR Review", "Matching"].includes(activeDoc.workflow_state)
+				)
+					await savePendingOcr();
 				const editedItems =
 					activeDoc.prescription ||
 					(activeDoc.ocr_attempt && activeDoc.workflow_state !== "Matching")
@@ -2060,18 +2359,38 @@
 					continueSafetyBtn.disabled = true;
 					msgBox.innerHTML = "";
 					try {
-
+						const missingSkipReasons = window.PharmaScanReview.missingSkipReasons(
+							collectEditedItemsFromDom()
+						);
+						if (missingSkipReasons.length) {
+							document.getElementById("scan-skip-reason")?.focus();
+							throw new Error(
+								`Dòng ${missingSkipReasons.join(
+									", "
+								)}: chưa ghi lý do bỏ qua. Dược sĩ cần nhập lý do bỏ qua trước khi chuyển sang bước 4 — Rà soát an toàn.`
+							);
+						}
 						await saveCurrentEdits();
-						activeDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
-							name: activeDoc.name, expected_modified: activeDoc.modified, target: "Safety Review", reason: ""
-						});
-						scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+						activeDoc = await PP.call(
+							"pharma_supply_chain.scan_review.advance_review",
+							{
+								name: activeDoc.name,
+								expected_modified: activeDoc.modified,
+								target: "Safety Review",
+								reason: "",
+							}
+						);
+						scans = await PP.list(
+							"pharma_supply_chain.api.portal.list_prescription_scans"
+						);
 						preferredScanStage = "safety";
 						PP.toast("Đã lưu đối chiếu thuốc và chuyển sang rà soát an toàn.");
 						render();
 					} catch (err) {
 						continueSafetyBtn.disabled = false;
-						msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message || "Không thể chuyển bước.")}</div>`;
+						msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+							err.message || "Không thể chuyển bước."
+						)}</div>`;
 					}
 				};
 			}

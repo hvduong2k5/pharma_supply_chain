@@ -163,6 +163,12 @@ def hard_errors(doc, *, matching=False) -> list[str]:
 			errors.append(f"Dòng {index}: cần xác nhận trường confidence thấp/thiếu.")
 		if matching and (not row.get("matched_item") and row.get("resolution_status") != "Skipped"):
 			errors.append(f"Dòng {index}: chưa xác định thuốc.")
+		if (
+			matching
+			and row.get("resolution_status") == "Skipped"
+			and not (row.get("resolution_reason") or "").strip()
+		):
+			errors.append(f"Dòng {index}: bỏ qua dòng phải ghi lý do.")
 		if matching and row.get("resolution_status") != "Skipped" and row.get("matched_item"):
 			sales_warehouse = (
 				frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
@@ -481,10 +487,33 @@ def expire_stale_jobs():
 
 @frappe.whitelist(methods=["POST"])
 def review_line(name: str, expected_modified: str, row_name: str, values: str | dict):
+	return review_lines(name, expected_modified, [{"row_name": row_name, "values": values}])
+
+
+@frappe.whitelist(methods=["POST"])
+def review_lines(name: str, expected_modified: str, lines: str | list):
+	"""Save pending OCR edits together; never persist only half a reviewed form."""
 	frappe.only_for(["Pharma Pharmacist", "System Manager"])
 	doc = locked_doc(name, expected_modified)
 	if doc.get("workflow_state") not in ("OCR Review", "Matching"):
 		frappe.throw(_("Chỉ sửa OCR ở bước Kiểm tra OCR hoặc Đối chiếu thuốc."))
+	lines = json.loads(lines) if isinstance(lines, str) else lines
+	if not isinstance(lines, list) or not lines or len(lines) > len(doc.items):
+		frappe.throw(_("Danh sách dòng review không hợp lệ."))
+	seen = set()
+	for line in lines:
+		if not isinstance(line, dict) or set(line) != {"row_name", "values"}:
+			frappe.throw(_("Dòng review không hợp lệ."))
+		row_name = line["row_name"]
+		if not isinstance(row_name, str) or row_name in seen:
+			frappe.throw(_("Định danh dòng review không hợp lệ hoặc bị trùng."))
+		seen.add(row_name)
+		_apply_review_line(doc, row_name, line["values"])
+	save_internal(doc)
+	return doc.as_dict()
+
+
+def _apply_review_line(doc, row_name, values):
 	values = json.loads(values) if isinstance(values, str) else values
 	if not isinstance(values, dict) or set(values) - {
 		"extracted_drug_name",
@@ -545,16 +574,38 @@ def review_line(name: str, expected_modified: str, row_name: str, values: str | 
 		row.suggested_batch = None
 		row.batch_expiry = None
 		row.available_qty = 0
-	elif doc.get("workflow_state") == "Matching":
-		selected_item = row.get("review_selected_item")
+	if doc.get("workflow_state") == "Matching":
+		selected_item = row.get("review_selected_item") or (
+			row.get("matched_item") if "selected_item" not in values else None
+		)
 		row.matched_item = selected_item or None
 		row.resolution_status = "Matched" if selected_item else "Unresolved"
 		row.resolution_reason = None
 		row.match_status = "Manual" if selected_item else "No Match"
 		row.match_score = 100 if selected_item else 0
 		row.match_reason = "Dược sĩ chọn mặt hàng trong bước review OCR" if selected_item else None
-	save_internal(doc)
-	return doc.as_dict()
+	selected_item = row.get("review_selected_item") or row.get("matched_item")
+	if selected_item and not cint(row.get("unreadable")):
+		from pharma_supply_chain.inventory_availability import summarize_availability
+
+		warehouse = frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+		if not warehouse:
+			frappe.throw(_("Chưa cấu hình kho bán để kiểm tra tồn kho khi lưu dòng OCR."))
+		summary = summarize_availability(selected_item, warehouse, flt(row.get("qty")))
+		available = flt(summary.get("available_qty"))
+		qty = flt(row.get("qty"))
+		if qty > available:
+			frappe.throw(
+				_("Dòng {0}: số lượng ({1}) không được vượt quá tồn kho khả dụng ({2}) của {3}.").format(
+					row.idx, f"{qty:g}", f"{available:g}", selected_item
+				)
+			)
+		row.available_qty = available
+		row.reserved_qty = summary.get("reserved_qty")
+		row.suggested_batch = summary.get("fefo_batch")
+		row.batch_expiry = summary.get("fefo_expiry")
+		row.stock_status = summary.get("stock_status")
+		row.shortage_qty = summary.get("shortage_qty")
 
 
 @frappe.whitelist(methods=["POST"])

@@ -466,6 +466,17 @@ class TestBatchApprovalRBAC(IntegrationTestCase):
 		scan.save()
 		self.assertEqual(scan.verified_by, "Administrator")
 
+		# R8 (#109): OCR patient name must be pharmacist-confirmed first.
+		from pharma_supply_chain.scan_review import update_patient_name
+
+		scan.reload()
+		update_patient_name(
+			scan.name,
+			str(scan.modified),
+			scan.patient_name or "Bệnh nhân TPR",
+			"Xác nhận tên bệnh nhân từ đơn gốc",
+		)
+
 		inv_res = create_sales_invoice_from_scan(scan.name)
 		self.assertTrue(inv_res.get("sales_invoice"))
 		scan.reload()
