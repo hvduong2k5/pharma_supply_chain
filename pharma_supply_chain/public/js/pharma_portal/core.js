@@ -22,15 +22,15 @@
 		},
 		{
 			id: "pos",
-			section: "Bán hàng & Lâm sàng",
-			label: "Quầy bán lẻ (POS)",
+			section: "Bán hàng & lâm sàng",
+			label: "Quầy bán lẻ",
 			crumb: "Quầy bán lẻ",
 			icon: "⊞",
 			show: (c) => c.can_sell,
 		},
 		{
 			id: "ai-scan",
-			section: "Bán hàng & Lâm sàng",
+			section: "Bán hàng & lâm sàng",
 			label: "Quét đơn AI",
 			crumb: "Quét đơn thuốc AI",
 			icon: "⌖",
@@ -38,15 +38,15 @@
 		},
 		{
 			id: "prescriptions",
-			section: "Bán hàng & Lâm sàng",
+			section: "Bán hàng & lâm sàng",
 			label: "Đơn thuốc",
-			crumb: "Đơn thuốc (Prescription)",
+			crumb: "Đơn thuốc",
 			icon: "✚",
 			show: (c) => c.can_sell || c.can_verify_rx,
 		},
 		{
 			id: "sales-invoices",
-			section: "Bán hàng & Lâm sàng",
+			section: "Bán hàng & lâm sàng",
 			label: "Hóa đơn bán hàng",
 			crumb: "Hóa đơn bán hàng",
 			icon: "▤",
@@ -54,7 +54,7 @@
 		},
 		{
 			id: "customers",
-			section: "Bán hàng & Lâm sàng",
+			section: "Bán hàng & lâm sàng",
 			label: "Khách hàng",
 			crumb: "Quản lý khách hàng",
 			icon: "◎",
@@ -62,7 +62,7 @@
 		},
 		{
 			id: "items",
-			section: "Danh mục & Kho / QC",
+			section: "Danh mục & kho / kiểm định",
 			label: "Danh mục thuốc",
 			crumb: "Danh mục thuốc & vật tư",
 			icon: "◈",
@@ -70,15 +70,15 @@
 		},
 		{
 			id: "uoms",
-			section: "Danh mục & Kho / QC",
-			label: "Đơn vị tính (UOM)",
+			section: "Danh mục & kho / kiểm định",
+			label: "Đơn vị tính",
 			crumb: "Quản lý đơn vị tính",
 			icon: "◩",
 			show: (c) => c.can_manage_uoms,
 		},
 		{
 			id: "item-groups",
-			section: "Danh mục & Kho / QC",
+			section: "Danh mục & kho / kiểm định",
 			label: "Nhóm hàng",
 			crumb: "Quản lý nhóm hàng",
 			icon: "◧",
@@ -86,7 +86,7 @@
 		},
 		{
 			id: "suppliers",
-			section: "Danh mục & Kho / QC",
+			section: "Danh mục & kho / kiểm định",
 			label: "Nhà cung cấp",
 			crumb: "Quản lý nhà cung cấp",
 			icon: "▤",
@@ -94,31 +94,31 @@
 		},
 		{
 			id: "purchase-receipts",
-			section: "Danh mục & Kho / QC",
+			section: "Danh mục & kho / kiểm định",
 			label: "Nhập kho",
-			crumb: "Phiếu nhập kho (Cách ly)",
+			crumb: "Phiếu nhập kho cách ly",
 			icon: "↓",
 			show: (c) => c.can_buy_stock,
 		},
 		{
 			id: "batches",
-			section: "Danh mục & Kho / QC",
+			section: "Danh mục & kho / kiểm định",
 			label: "Lô thuốc",
-			crumb: "Quản lý lô thuốc (Batch)",
+			crumb: "Quản lý lô thuốc",
 			icon: "⬡",
 			show: () => true,
 		},
 		{
 			id: "batch-releases",
-			section: "Danh mục & Kho / QC",
-			label: "Duyệt nhả lô",
-			crumb: "Phiếu duyệt nhả lô",
+			section: "Danh mục & kho / kiểm định",
+			label: "Duyệt lưu hành",
+			crumb: "Phiếu duyệt lưu hành",
 			icon: "✓",
 			show: (c) => c.can_manage_qc,
 		},
 		{
 			id: "drug-recalls",
-			section: "Danh mục & Kho / QC",
+			section: "Danh mục & kho / kiểm định",
 			label: "Thu hồi thuốc",
 			crumb: "Phiếu thu hồi lô thuốc",
 			icon: "⚠",
@@ -126,7 +126,7 @@
 		},
 		{
 			id: "report",
-			section: "Giám sát & Cấu hình",
+			section: "Giám sát & cấu hình",
 			label: "Báo cáo tồn theo lô",
 			crumb: "Tồn kho theo lô dược",
 			icon: "▥",
@@ -134,7 +134,7 @@
 		},
 		{
 			id: "settings",
-			section: "Giám sát & Cấu hình",
+			section: "Giám sát & cấu hình",
 			label: "Cấu hình dược phẩm",
 			crumb: "Cấu hình kho & cảnh báo",
 			icon: "⚙",
@@ -182,13 +182,13 @@
 		return `${PP.fmtDate(s.slice(0, 10))} ${PP.escape(s.slice(11, 16))}`.trim();
 	};
 
-	PP.statusPill = function (status) {
+	PP.statusPill = function (status, plainText = false) {
 		const raw = String(status || "Draft");
 		const map = {
-			Quarantine: ["Cách ly (Quarantine)", "pp-pill-quarantine"],
-			Released: ["Đã duyệt nhả (Released)", "pp-pill-released"],
-			Hold: ["Tạm giữ (Hold)", "pp-pill-hold"],
-			Recalled: ["Đã thu hồi (Recalled)", "pp-pill-recalled"],
+			Quarantine: ["Cách ly", "pp-pill-quarantine"],
+			Released: ["Được phép lưu hành", "pp-pill-released"],
+			Hold: ["Tạm giữ", "pp-pill-hold"],
+			Recalled: ["Đã thu hồi", "pp-pill-recalled"],
 			Verified: ["Đã xác minh", "pp-pill-verified"],
 			"Pending Verification": ["Chờ xác minh", "pp-pill-quarantine"],
 			Dispensed: ["Đã cấp thuốc", "pp-pill-released"],
@@ -203,25 +203,43 @@
 			Submitted: ["Đã xác nhận", "pp-pill-released"],
 			Paid: ["Đã thanh toán", "pp-pill-released"],
 			Unpaid: ["Chưa thanh toán", "pp-pill-quarantine"],
-			Overdue: ["Quá hạn TT", "pp-pill-hold"],
+			Overdue: ["Quá hạn thanh toán", "pp-pill-hold"],
 			Return: ["Trả hàng", "pp-pill-hold"],
 			"Credit Note Issued": ["Đã có trả hàng", "pp-pill-info"],
 			Cancelled: ["Đã hủy", "pp-pill-recalled"],
 			Completed: ["Hoàn tất", "pp-pill-released"],
 			"To Bill": ["Đã nhập kho", "pp-pill-released"],
+			"Partly Paid": ["Đã thanh toán một phần", "pp-pill-info"],
+			"Unpaid and Discounted": ["Chưa thanh toán, đã chiết khấu", "pp-pill-quarantine"],
+			"Overdue and Discounted": ["Quá hạn, đã chiết khấu", "pp-pill-hold"],
+			Queued: ["Đang chờ xử lý", "pp-pill-draft"],
+			"OCR Running": ["Đang nhận dạng đơn", "pp-pill-info"],
+			"OCR Review": ["Kiểm tra nội dung đơn", "pp-pill-quarantine"],
+			Matching: ["Đối chiếu thuốc", "pp-pill-info"],
+			"Safety Review": ["Rà soát an toàn", "pp-pill-quarantine"],
+			Ready: ["Sẵn sàng xác minh", "pp-pill-info"],
+			"Not Assessed": ["Chưa được đánh giá", "pp-pill-quarantine"],
 		};
 		const pair = map[raw] || [raw, "pp-pill-neutral"];
-		return `<span class="pp-pill ${pair[1]}">${PP.escape(pair[0])}</span>`;
+		return plainText
+			? pair[0]
+			: `<span class="pp-pill ${pair[1]}">${PP.escape(pair[0])}</span>`;
 	};
+	PP.statusLabel = (status) => PP.statusPill(status, true);
+
+	PP.canReleaseBatch = (batch) =>
+		batch.pharma_quality_status !== "Recalled" &&
+		!Number(batch.disabled || 0) &&
+		Number(batch.quarantine_qty || 0) > 0;
 
 	PP.expiryBadge = function (days) {
 		if (days === null || days === undefined || days === "") return "—";
 		const d = Number(days);
-		if (d <= 0) return `<span class="pp-pill pp-pill-recalled">${d} ngày (Đã hết hạn)</span>`;
-		if (d <= 30) return `<span class="pp-pill pp-pill-hold">${d} ngày (Khẩn cấp)</span>`;
-		if (d <= 60) return `<span class="pp-pill pp-pill-quarantine">${d} ngày (Cảnh báo)</span>`;
-		if (d <= 90) return `<span class="pp-pill pp-pill-info">${d} ngày (Theo dõi)</span>`;
-		return `<span class="pp-pill pp-pill-released">${d} ngày (An toàn)</span>`;
+		if (d <= 0) return `<span class="pp-pill pp-pill-recalled">${d} ngày (đã hết hạn)</span>`;
+		if (d <= 30) return `<span class="pp-pill pp-pill-hold">${d} ngày (khẩn cấp)</span>`;
+		if (d <= 60) return `<span class="pp-pill pp-pill-quarantine">${d} ngày (cảnh báo)</span>`;
+		if (d <= 90) return `<span class="pp-pill pp-pill-info">${d} ngày (theo dõi)</span>`;
+		return `<span class="pp-pill pp-pill-released">${d} ngày (an toàn)</span>`;
 	};
 
 	PP.extractErrorMessage = function (data, fallbackStatus) {
@@ -458,7 +476,7 @@
 				</div>
 				<div class="pp-form-grid">
 					<div class="pp-field">
-						<label class="pp-label">Email</label>
+						<label class="pp-label">Thư điện tử</label>
 						<input type="email" id="qc-cust-email" class="pp-input" placeholder="email@example.com" />
 					</div>
 					<div class="pp-field">
@@ -524,7 +542,7 @@
 					<div class="pp-modal-body">${bodyHtml}</div>
 					<div class="pp-modal-footer">
 						<button type="button" class="pp-btn" id="qc-cust-cancel">Hủy</button>
-						<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; Chọn khách</button>
+						<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; chọn khách</button>
 					</div>
 				</div>
 			`;
@@ -545,7 +563,7 @@
 			bodyHtml,
 			footerHtml: `
 				<button type="button" class="pp-btn" id="qc-cust-cancel">Hủy</button>
-				<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; Chọn khách</button>
+				<button type="button" class="pp-btn pp-btn-primary" id="qc-cust-save">✓ Lưu &amp; chọn khách</button>
 			`,
 			onMount() {
 				mountHandlers(() => PP.closeModal());
@@ -644,13 +662,18 @@
 		const meta = [];
 		if (s.tax_id) meta.push(`MST ${s.tax_id}`);
 		if (s.mobile_no) meta.push(s.mobile_no);
-		const disabledTag = s.disabled ? " [Đã ngưng hoạt động]" : "";
+		const disabledTag = Number(s.disabled || 0) ? " [Đã ngưng hoạt động]" : "";
 		return `${title}${codePart}${meta.length ? " — " + meta.join(" · ") : ""}${disabledTag}`;
 	};
 
 	PP.renderSupplierOptionsHtml = function (items, selectedObj, selectedName) {
-		const list = (items || []).slice();
-		if (selectedName && !list.some((s) => s.name === selectedName)) {
+		const list = (items || []).filter((s) => !Number(s.disabled || 0));
+		const selectedSupplier = selectedObj || (items || []).find((s) => s.name === selectedName);
+		if (
+			selectedName &&
+			!Number(selectedSupplier?.disabled || 0) &&
+			!list.some((s) => s.name === selectedName)
+		) {
 			list.unshift(selectedObj || { name: selectedName, supplier_name: selectedName });
 		}
 		return (
@@ -660,28 +683,21 @@
 					(s) =>
 						`<option value="${PP.escape(s.name)}" ${
 							s.name === selectedName ? "selected" : ""
-						} ${s.disabled ? "disabled" : ""}>${PP.escape(
-							PP.formatSupplierOptionLabel(s)
-						)}</option>`
+						}>${PP.escape(PP.formatSupplierOptionLabel(s))}</option>`
 				)
 				.join("")
 		);
 	};
 
 	PP.supplierPickerHintText = function (state) {
-		const shown = (state.items || []).length;
-		const total = Number(state.total || shown);
-		if (total === 0) return "Không tìm thấy nhà cung cấp khớp bộ lọc.";
-		if (total > shown) {
-			return `Hiển thị ${shown}/${total} nhà cung cấp — nhập tên/mã/MST để lọc hoặc bấm Tải thêm.`;
-		}
-		return `Hiển thị ${shown} nhà cung cấp (NCC ngưng hoạt động bị khóa chọn).`;
+		const shown = (state.items || []).filter((s) => !Number(s.disabled || 0)).length;
+		return `Hiển thị ${shown} nhà cung cấp.`;
 	};
 
 	PP.openQuickCreateSupplierModal = function (onCreated, opts = {}) {
 		const groups = (opts && opts.supplierGroups) || [];
 		PP.openModal({
-			title: "Tạo nhanh Nhà cung cấp (Supplier)",
+			title: "Tạo nhanh nhà cung cấp",
 			bodyHtml: `
 				<div id="sup-qc-err"></div>
 				<div style="display:flex;flex-direction:column;gap:12px;">
@@ -695,9 +711,9 @@
 						<div class="pp-field">
 							<label class="pp-label">Loại nhà cung cấp</label>
 							<select id="sup-qc-type" class="pp-select">
-								<option value="Company">Doanh nghiệp (Company)</option>
-								<option value="Individual">Cá nhân (Individual)</option>
-								<option value="Partnership">Hợp danh (Partnership)</option>
+								<option value="Company">Doanh nghiệp</option>
+								<option value="Individual">Cá nhân</option>
+								<option value="Partnership">Hợp danh</option>
 							</select>
 						</div>
 						<div class="pp-field">
@@ -719,14 +735,14 @@
 						</div>
 					</div>
 					<div class="pp-field">
-						<label class="pp-label">Email liên hệ</label>
+						<label class="pp-label">Thư điện tử liên hệ</label>
 						<input type="email" id="sup-qc-email" class="pp-input" placeholder="sales@nhacungcap.vn" />
 					</div>
 				</div>
 			`,
 			footerHtml: `
 				<button type="button" class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
-				<button type="button" class="pp-btn pp-btn-primary" id="sup-qc-save">＋ Tạo &amp; Chọn NCC</button>
+				<button type="button" class="pp-btn pp-btn-primary" id="sup-qc-save">＋ Tạo &amp; chọn NCC</button>
 			`,
 			onMount() {
 				const nameEl = document.getElementById("sup-qc-name");
@@ -807,7 +823,7 @@
 				query: (state.query || "").trim(),
 				limit: 20,
 				offset: append ? (state.items || []).length : 0,
-				include_disabled: 1,
+				include_disabled: 0,
 			});
 			const nextItems = (res && res.items) || [];
 			if (append) {
@@ -916,13 +932,13 @@
 						<div class="pp-brand-mark">PD</div>
 						<div>
 							<div style="font-family:var(--pp-font-title);font-size:20px;">Pharma Supply Chain</div>
-							<div style="font-size:12.5px;color:var(--pp-muted);">Hệ thống Quản lý Chuỗi cung ứng &amp; Bán lẻ Dược</div>
+							<div style="font-size:var(--pp-text-sm);color:var(--pp-muted);">Hệ thống quản lý chuỗi cung ứng &amp; bán lẻ dược</div>
 						</div>
 					</div>
 					${errorMsg ? `<div class="pp-alert pp-alert-error">${PP.escape(errorMsg)}</div>` : ""}
 					<form id="pp-login-form" style="display:flex;flex-direction:column;gap:13px;">
 						<div class="pp-field">
-							<label class="pp-label">Email / Tài khoản <span class="pp-req">*</span></label>
+							<label class="pp-label">Thư điện tử / tài khoản <span class="pp-req">*</span></label>
 							<input type="text" id="pp-login-usr" class="pp-input" placeholder="quanly@pharma.local" required />
 						</div>
 						<div class="pp-field">
@@ -937,13 +953,13 @@
 						<div class="pp-help">Chọn nhanh tài khoản theo 3 vai trò nghiệp vụ (sau đó nhập mật khẩu):</div>
 						<div class="pp-persona-grid">
 							<button type="button" class="pp-persona-btn" data-email="thukho@pharma.local">
-								<strong>Thủ kho</strong><br/><span>Nhập &amp; Cách ly</span>
+								<strong>Thủ kho</strong><br/><span>Nhập &amp; cách ly</span>
 							</button>
 							<button type="button" class="pp-persona-btn" data-email="duocsi@pharma.local">
-								<strong>Dược sĩ</strong><br/><span>POS &amp; AI Đơn</span>
+								<strong>Dược sĩ</strong><br/><span>Bán lẻ &amp; quét đơn AI</span>
 							</button>
 							<button type="button" class="pp-persona-btn" data-email="quanly@pharma.local">
-								<strong>Quản lý</strong><br/><span>Nhả lô &amp; QC</span>
+								<strong>Quản lý</strong><br/><span>Duyệt lưu hành &amp; kiểm định</span>
 							</button>
 						</div>
 					</div>
@@ -1066,14 +1082,14 @@
 							<span class="pp-avatar">${PP.escape(initials)}</span>
 							<div>
 								<div style="font-weight:600;line-height:1.15;">${PP.escape(user.full_name)}</div>
-								<div style="font-size:11px;color:var(--pp-muted);line-height:1.1;">${PP.escape(
+								<div style="font-size:var(--pp-text-sm);color:var(--pp-muted);line-height:1.3;">${PP.escape(
 									user.role_profile || user.email
 								)}</div>
 							</div>
 						</div>
 						${
 							boot.capabilities.is_admin
-								? `<a href="/desk/pharma-overview" class="pp-btn pp-btn-sm" title="Mở Frappe Desk cho Admin kỹ thuật">Desk ↗</a>`
+								? `<a href="/desk/pharma-overview" class="pp-btn pp-btn-sm" title="Mở Frappe Desk cho quản trị viên kỹ thuật">Frappe Desk ↗</a>`
 								: ""
 						}
 						<button type="button" class="pp-btn pp-btn-sm" id="pp-logout-btn">Đăng xuất</button>
@@ -1127,7 +1143,7 @@
 				notifPop.innerHTML = `
 					<div style="padding:11px 14px;border-bottom:1px solid var(--pp-border);font-weight:600;display:flex;justify-content:space-between;">
 						<span>Thông báo hệ thống</span>
-						<a href="#report" style="font-size:12px;" id="pp-notif-goto-rep">Xem báo cáo →</a>
+						<a href="#report" style="font-size:var(--pp-text-sm);" id="pp-notif-goto-rep">Xem báo cáo →</a>
 					</div>
 					<div>
 						${
@@ -1135,9 +1151,9 @@
 								? list
 										.map(
 											(n) => `
-									<div style="padding:10px 14px;border-bottom:1px solid var(--pp-border);font-size:12.5px;">
+									<div style="padding:10px 14px;border-bottom:1px solid var(--pp-border);font-size:var(--pp-text-sm);">
 										<div>${PP.escape(PP.stripHtml(n.subject))}</div>
-										<div style="font-size:11px;color:var(--pp-muted);margin-top:3px;">${PP.fmtDateTime(
+										<div style="font-size:var(--pp-text-sm);color:var(--pp-muted);margin-top:3px;">${PP.fmtDateTime(
 											n.creation
 										)}</div>
 									</div>`
@@ -1202,7 +1218,7 @@
 						PP.state.boot.user.role_profile || PP.state.boot.user.email
 					)}) không được phép mở màn hình này.
 				</div>
-				<button class="pp-btn pp-btn-primary" onclick="PharmaPortal.navigate('overview')">← Quay về Tổng quan</button>
+				<button class="pp-btn pp-btn-primary" onclick="PharmaPortal.navigate('overview')">← Quay về tổng quan</button>
 			`;
 			return;
 		}

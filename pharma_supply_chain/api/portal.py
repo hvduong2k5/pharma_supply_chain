@@ -237,6 +237,12 @@ SELL_ROLES = (
 )
 
 
+def _can_record_invoice_payment():
+	return bool(
+		frappe.has_permission("Payment Entry", "create") and frappe.has_permission("Payment Entry", "submit")
+	)
+
+
 def _compute_capabilities(roles):
 	role_set = set(roles or [])
 	is_admin = "System Manager" in role_set
@@ -281,7 +287,7 @@ def _compute_capabilities(roles):
 				role_set
 			)
 		),
-		"can_record_payment": bool(frappe.has_permission("Payment Entry", "create")),
+		"can_record_payment": _can_record_invoice_payment(),
 		"can_return": bool(set(_get_sales_return_roles()).intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
 		"can_create_ai_scan": bool(set(AI_SCAN_CREATE_ROLES).intersection(role_set)),
@@ -559,7 +565,7 @@ def list_items(
 			"pharma_manufacturer_name",
 			"pharma_is_prescription_drug",
 		],
-		order_by="modified desc",
+		order_by="modified desc, name asc",
 		limit_start=start,
 		limit_page_length=limit,
 	)
@@ -635,18 +641,18 @@ def list_items(
 @frappe.whitelist()
 def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
 	"""Search sellable items with available stock at the configured sales
-	warehouse for the invoice form (#93). Only items with available_qty > 0
-	are returned; paging scans candidates in list_items order (bounded)."""
+	warehouse for the invoice form. Disabled items are filtered before paging;
+	FEFO/serial availability is checked at this warehouse, not total stock."""
 	_require_authenticated()
 	sales_wh, _company = _require_valid_sales_warehouse()
 	bounded_limit = min(max(cint(limit) or 20, 1), 50)
 	bounded_start = max(cint(start), 0)
-	need = bounded_start + bounded_limit
+	need = bounded_start + bounded_limit + 1
 	collected = []
 	scanned = 0
 	offset = 0
-	while offset < 500 and len(collected) < need:
-		page = list_items(search=search, limit=100, start=offset)
+	while len(collected) < need:
+		page = list_items(search=search, active_only=1, limit=100, start=offset)
 		page_items = page.get("items") or []
 		if not page_items:
 			break
@@ -679,9 +685,9 @@ def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
 		if not page.get("has_next"):
 			break
 	return {
-		"items": collected[bounded_start:need],
+		"items": collected[bounded_start : bounded_start + bounded_limit],
 		"scanned": scanned,
-		"has_next": len(collected) > need,
+		"has_next": len(collected) > bounded_start + bounded_limit,
 		"warehouse": sales_wh,
 		"limit": bounded_limit,
 		"start": bounded_start,
@@ -2147,7 +2153,10 @@ def get_invoice_payment_options(invoice: str):
 		"currency": inv.currency,
 		"outstanding_amount": outstanding,
 		"grand_total": flt(inv.grand_total),
-		"can_pay": cint(inv.docstatus) == 1 and not cint(inv.is_return) and outstanding > 0,
+		"can_pay": _can_record_invoice_payment()
+		and cint(inv.docstatus) == 1
+		and not cint(inv.is_return)
+		and outstanding > 0,
 		"modes_of_payment": modes or ["Cash"],
 		"accounts": accounts,
 	}
@@ -2168,6 +2177,7 @@ def record_sales_invoice_payment(
 	are always ERPNext-computed after submit; never set manually here."""
 	_require_authenticated()
 	frappe.has_permission("Payment Entry", "create", throw=True)
+	frappe.has_permission("Payment Entry", "submit", throw=True)
 	inv = frappe.get_doc("Sales Invoice", invoice)
 	inv.check_permission("read")
 	if cint(inv.docstatus) == 0:

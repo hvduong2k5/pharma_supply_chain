@@ -23,6 +23,25 @@
 			? fallback || "—"
 			: String(value);
 	}
+	function displayLabel(value) {
+		const labels = {
+			Open: "Chưa xử lý",
+			Acknowledged: "Đã ghi nhận",
+			Escalated: "Đã chuyển cấp",
+			Resolved: "Đã giải quyết",
+			Minor: "Nhẹ",
+			Moderate: "Trung bình",
+			Major: "Nghiêm trọng",
+			Contraindicated: "Chống chỉ định",
+			Manual: "Chọn thủ công",
+			Exact: "Khớp chính xác",
+			Matched: "Đã đối chiếu",
+			Suggested: "Có gợi ý",
+			Unmatched: "Chưa đối chiếu",
+			"Not Assessed": "Chưa được đánh giá",
+		};
+		return labels[value] || safeText(value);
+	}
 	function button(label, fn, primary) {
 		const b = el("button", label, "rxr-btn" + (primary ? " rxr-primary" : ""));
 		b.type = "button";
@@ -35,6 +54,8 @@
 		css.id = "rxr-styles";
 		css.textContent =
 			".rxr{color:#172b4d;font-size:13px}.rxr *{box-sizing:border-box}.rxr-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0 12px}.rxr-head h3{font-size:18px;margin:0}.rxr-pill{background:#eaf2ff;color:#175bb5;border-radius:99px;padding:5px 10px;font-weight:700}.rxr-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;list-style:none;padding:0;margin:0 0 12px}.rxr-step{border:1px solid #dbe4ee;border-radius:7px;padding:8px;color:#64748b;background:#f8fafc;font-size:11px}.rxr-step.active{background:#eef6ff;color:#124f9a;border-color:#77aef7;font-weight:700}.rxr-step.done{background:#f0fbf5;color:#17613a;border-color:#9ed8bd}.rxr-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rxr-card{border:1px solid #dbe4ee;border-radius:8px;background:#fff;padding:12px;margin:0 0 10px;min-width:0}.rxr-card h4{font-size:14px;margin:0 0 9px;color:#183b63}.rxr-muted{color:#64748b;font-size:12px}.rxr-alert{border:1px solid #f2c98c;background:#fff8e8;color:#774500;border-radius:7px;padding:9px 11px;margin:7px 0;white-space:pre-wrap}.rxr-error{border-color:#f4b4b4;background:#fff1f0;color:#8b1e1e}.rxr-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.rxr-btn{border:1px solid #cbd5e1;background:#fff;color:#17436f;border-radius:5px;padding:7px 10px;cursor:pointer;font-weight:600}.rxr-btn:hover{background:#f2f7fc}.rxr-btn:disabled{opacity:.55;cursor:wait}.rxr-primary{background:#1473e6;border-color:#1473e6;color:#fff}.rxr-primary:hover{background:#0d5fc4;color:#fff}.rxr-field{display:block;margin:7px 0}.rxr-field label{display:block;font-weight:600;margin-bottom:4px}.rxr-input,.rxr-textarea{width:100%;border:1px solid #cbd5e1;border-radius:5px;padding:8px;background:#fff;color:#172b4d}.rxr-textarea{min-height:54px;resize:vertical}.rxr-table-wrap{overflow:auto}.rxr-table{width:100%;border-collapse:collapse;min-width:700px}.rxr-table th,.rxr-table td{border-bottom:1px solid #e5eaf0;padding:7px;text-align:left;vertical-align:top}.rxr-table th{background:#f6f9fc;color:#41566e;font-size:11px}.rxr-tag{display:inline-block;border-radius:99px;padding:3px 7px;background:#eef2f7;font-size:11px}.rxr-good{background:#e8f7ee;color:#17613a}.rxr-warn{background:#fff1db;color:#845400}.rxr-bad{background:#fde8e7;color:#8b1e1e}.rxr-pre{white-space:pre-wrap;max-height:180px;overflow:auto;background:#f6f8fb;border-radius:5px;padding:9px;font-family:ui-monospace,monospace;font-size:12px}.rxr-preview{position:relative;display:inline-block;max-width:100%;margin:8px 0}.rxr-preview img{display:block;max-width:100%;max-height:400px;border:1px solid #dbe4ee;border-radius:5px}.rxr-box{position:absolute;pointer-events:none;border:2px solid #df3a3a;background:#df3a3a12}.rxr-find{border:1px solid #dbe4ee;border-radius:6px;padding:9px;margin:7px 0}.rxr-find.rxr-bad{border-color:#e9a6a1;background:#fffafa}.rxr-find h5{margin:0 0 5px}.rxr-details summary{cursor:pointer;font-weight:600;color:#36516f}@media(max-width:760px){.rxr-grid{grid-template-columns:1fr}.rxr-steps{grid-template-columns:1fr 1fr}.rxr-step:last-child{grid-column:span 2}.rxr-head{align-items:flex-start;flex-direction:column}}";
+		css.textContent +=
+			".rxr{font-size:16px;line-height:1.55}.rxr-muted,.rxr-step,.rxr-tag{font-size:14px}.rxr-card h4{font-size:16px}.rxr-input,.rxr-textarea,.rxr-btn{font:inherit;min-height:44px}.rxr-btn:focus-visible{outline:3px solid #1473e6;outline-offset:2px}";
 		document.head.append(css);
 	}
 	function stripHtml(value) {
@@ -877,7 +898,7 @@
 			safety,
 			"div",
 			interaction === "Not Assessed"
-				? "Tương tác thuốc chưa được đánh giá. Không có finding không đồng nghĩa là an toàn; Dược sĩ cần rà soát trước khi xác minh."
+				? "Tương tác thuốc chưa được đánh giá. Không có cảnh báo không đồng nghĩa là an toàn; dược sĩ cần rà soát trước khi xác minh."
 				: "Tương tác đã được đánh giá bằng quy tắc đã duyệt.",
 			"rxr-alert"
 		);
@@ -1060,7 +1081,9 @@
 					: r.resolution_status === "Skipped"
 					? "Đã bỏ qua"
 					: r.matched_item
-					? safeText(r.match_status, "Đã khớp")
+					? r.match_status
+						? displayLabel(r.match_status)
+						: "Đã khớp"
 					: "Cần chọn";
 				add(
 					tr,
@@ -1091,7 +1114,7 @@
 						["extracted_drug_name", "Tên thuốc"],
 						["qty", "Số lượng"],
 						["dosage_instruction", "Liều dùng"],
-						["review_reason", "Lý do review"],
+						["review_reason", "Lý do kiểm tra"],
 					].forEach(([key, label]) => {
 						const lab = add(line, "label", undefined, "rxr-field");
 						add(lab, "span", label);
@@ -1138,7 +1161,7 @@
 				"Invoiced",
 			].includes(state)
 		) {
-			const findings = card("Findings tương tác đã duyệt");
+			const findings = card("Cảnh báo tương tác từ quy tắc đã duyệt");
 			const list = add(findings, "div", "Đang tải…", "rxr-muted");
 			call("pharma_supply_chain.finding_workflow.get_scan_findings", { scan: doc.name })
 				.then((rows) => {
@@ -1149,7 +1172,7 @@
 							"div",
 							interaction === "Not Assessed"
 								? "Chưa được đánh giá. Không có dữ liệu không đồng nghĩa an toàn."
-								: "Không có finding từ quy tắc đã duyệt.",
+								: "Không có cảnh báo từ quy tắc đã duyệt.",
 							"rxr-muted"
 						);
 						return;
@@ -1167,7 +1190,7 @@
 						add(
 							box,
 							"h5",
-							safeText(f.severity) +
+							displayLabel(f.severity) +
 								" · " +
 								safeText(f.ingredient_a_name || f.ingredient_a) +
 								" + " +
@@ -1178,7 +1201,7 @@
 							box,
 							"div",
 							"Trạng thái: " +
-								safeText(f.status) +
+								displayLabel(f.status) +
 								" · Nguồn: " +
 								safeText(f.source) +
 								" " +
@@ -1188,7 +1211,7 @@
 						add(
 							box,
 							"div",
-							"Evidence: " +
+							"Bằng chứng: " +
 								safeText(safeJson(f.evidence_names, []).join(", "), "Chưa có"),
 							"rxr-muted"
 						);
@@ -1235,7 +1258,7 @@
 				})
 				.catch((err) => {
 					list.textContent =
-						"Không tải được findings: " + ((err && err.message) || "lỗi");
+						"Không tải được cảnh báo tương tác: " + ((err && err.message) || "lỗi");
 				});
 		}
 
@@ -1337,7 +1360,7 @@
 		if (state === "Invoice Draft" && doc.sales_invoice)
 			buttons.append(
 				button(
-					"Mở hóa đơn để Submit",
+					"Mở hóa đơn để ghi sổ",
 					() => frappe.set_route("Form", "Sales Invoice", doc.sales_invoice),
 					true
 				)

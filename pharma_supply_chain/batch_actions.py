@@ -252,15 +252,11 @@ def release_non_batch_item(
 	if cint(meta.disabled) or not cint(meta.is_stock_item):
 		frappe.throw(_("Mặt hàng '{0}' không phải hàng tồn kho đang hoạt động.").format(code))
 	if cint(meta.has_batch_no):
-		frappe.throw(
-			_(
-				"Mặt hàng '{0}' quản lý theo Lô (Batch); vui lòng dùng Phiếu duyệt nhả lô (Pharma Batch Release)."
-			).format(code)
-		)
+		frappe.throw(_("Mặt hàng '{0}' quản lý theo lô; vui lòng dùng Phiếu duyệt lưu hành.").format(code))
 
 	notes = (inspection_notes or "").strip()
 	if not notes:
-		frappe.throw(_("Vui lòng nhập kết quả kiểm nhận QC trước khi duyệt nhả."))
+		frappe.throw(_("Vui lòng nhập kết quả kiểm định chất lượng trước khi duyệt lưu hành."))
 
 	if not frappe.db.exists("DocType", "Pharmacy Settings"):
 		frappe.throw(_("Configure Pharmacy Settings first."))
@@ -274,7 +270,7 @@ def release_non_batch_item(
 
 	qty_val = flt(qty)
 	if qty_val <= 0:
-		frappe.throw(_("Số lượng duyệt nhả phải lớn hơn 0."))
+		frappe.throw(_("Số lượng duyệt lưu hành phải lớn hơn 0."))
 
 	avail_qty = flt(frappe.db.get_value("Bin", {"item_code": code, "warehouse": quarantine_wh}, "actual_qty"))
 	if qty_val > avail_qty:

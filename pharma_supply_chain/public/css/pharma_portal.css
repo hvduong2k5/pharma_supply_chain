@@ -29,6 +29,8 @@
 	--pp-font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 	--pp-font-title: "Alata", "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 	--pp-font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--pp-text-base: 16px;
+	--pp-text-sm: 14px;
 }
 
 *,
@@ -44,8 +46,8 @@ body {
 	background: var(--pp-bg);
 	color: var(--pp-text);
 	font-family: var(--pp-font-sans);
-	font-size: 14px;
-	line-height: 1.45;
+	font-size: var(--pp-text-base);
+	line-height: 1.55;
 	-webkit-font-smoothing: antialiased;
 }
 
@@ -64,7 +66,7 @@ textarea {
 
 .pp-mono {
 	font-family: var(--pp-font-mono);
-	font-size: 12px;
+	font-size: var(--pp-text-sm);
 	font-weight: 500;
 }
 
@@ -267,7 +269,7 @@ textarea {
 .pp-nav-section-label {
 	font-size: 11px;
 	font-weight: 600;
-	text-transform: uppercase;
+	text-transform: none;
 	letter-spacing: 0.04em;
 	color: var(--pp-muted);
 	padding: 10px 10px 4px;
@@ -342,7 +344,7 @@ textarea {
 
 .pp-page-title {
 	font-family: var(--pp-font-title);
-	font-size: 23px;
+	font-size: 28px;
 	font-weight: 400;
 	line-height: 1.3;
 	margin: 0;
@@ -421,7 +423,7 @@ textarea {
 
 .pp-kpi-value {
 	font-family: var(--pp-font-title);
-	font-size: 28px;
+	font-size: 32px;
 	line-height: 1.2;
 	margin-top: 6px;
 	color: var(--pp-text);
@@ -477,10 +479,10 @@ textarea {
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
-	height: 36px;
+	min-height: 44px;
 	padding: 0 14px;
 	border-radius: 6px;
-	font-size: 13px;
+	font-size: var(--pp-text-base);
 	font-weight: 600;
 	border: 1px solid var(--pp-border);
 	background: var(--pp-surface);
@@ -533,9 +535,9 @@ textarea {
 }
 
 .pp-btn-sm {
-	height: 30px;
+	min-height: 36px;
 	padding: 0 10px;
-	font-size: 12px;
+	font-size: var(--pp-text-sm);
 }
 
 /* Forms */
@@ -582,13 +584,13 @@ textarea {
 .pp-select,
 .pp-textarea {
 	width: 100%;
-	min-height: 36px;
+	min-height: 44px;
 	padding: 6px 11px;
 	border: 1px solid var(--pp-border);
 	border-radius: 6px;
 	background: var(--pp-surface);
 	color: var(--pp-text);
-	font-size: 13.5px;
+	font-size: var(--pp-text-base);
 }
 
 .pp-textarea {
@@ -652,14 +654,14 @@ textarea {
 .pp-table {
 	width: 100%;
 	border-collapse: collapse;
-	font-size: 13px;
+	font-size: var(--pp-text-base);
 }
 
 .pp-table th {
 	background: var(--pp-bg);
 	color: var(--pp-muted);
 	font-weight: 600;
-	font-size: 12px;
+	font-size: var(--pp-text-sm);
 	text-align: left;
 	padding: 10px 14px;
 	border-bottom: 1px solid var(--pp-border);
@@ -869,8 +871,8 @@ textarea {
 }
 
 .pp-qty-stepper button {
-	width: 26px;
-	height: 26px;
+	width: 36px;
+	height: 36px;
 	border: none;
 	background: var(--pp-bg);
 	cursor: pointer;
@@ -880,7 +882,7 @@ textarea {
 .pp-qty-stepper span {
 	min-width: 30px;
 	text-align: center;
-	font-size: 12.5px;
+	font-size: var(--pp-text-base);
 	font-weight: 600;
 }
 
@@ -993,6 +995,73 @@ textarea {
 	border-radius: 8px;
 	box-shadow: 0 10px 24px rgba(16, 24, 40, 0.14);
 	z-index: 60;
+}
+
+/* Readable supporting text across navigation, forms and dialogs. */
+.pp-label,
+.pp-help,
+.pp-pill,
+.pp-page-subtitle,
+.pp-page-crumb,
+.pp-breadcrumb-top,
+.pp-shortcut-desc,
+.pp-kpi-label,
+.pp-kpi-hint,
+.pp-nav-section-label,
+.pp-sidebar-footer,
+.pp-user-chip,
+.pp-persona-btn {
+	font-size: var(--pp-text-sm);
+}
+
+.pp-nav-item,
+.pp-check-row,
+.pp-tab,
+.pp-shortcut-title,
+.pp-alert,
+.pp-toast,
+.pp-empty,
+.pp-quick-search {
+	font-size: var(--pp-text-base);
+}
+
+.pp-app-title,
+.pp-panel-title,
+.pp-modal-title {
+	font-size: 18px;
+}
+
+.pp-nav-item,
+.pp-tab,
+.pp-quick-search {
+	min-height: 40px;
+}
+
+.pp-btn:focus-visible,
+.pp-nav-item:focus-visible,
+.pp-tab:focus-visible,
+.pp-qty-stepper button:focus-visible {
+	outline: 3px solid var(--pp-primary);
+	outline-offset: 2px;
+}
+
+.pp-modal-header,
+.pp-modal-footer,
+.pp-panel-header {
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+@media (max-width: 760px) {
+	.pp-sidebar {
+		width: 200px;
+	}
+	.pp-main {
+		padding: 18px 14px 32px;
+	}
+	.pp-quick-search {
+		display: none;
+	}
 }
 
 @media (max-width: 1100px) {

@@ -89,7 +89,7 @@ ABBR = "PAI"
 S_WH = f"Sales - {ABBR}"
 Q_WH = f"Quarantine - {ABBR}"
 R_WH = f"Return - {ABBR}"
-CUSTOMER = "PAI Walk-in Customer"
+CUSTOMER = "ZZ91 Prescription AI Customer"
 
 
 def _default_item_group():

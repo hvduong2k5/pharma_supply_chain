@@ -18,16 +18,23 @@ for (const doctype of [
 			const reviewer = ["System Manager", "Pharma Pharmacist"].some((role) =>
 				frappe.user.has_role(role)
 			);
+			const statusLabels = {
+				Draft: "Bản nháp",
+				"Under Review": "Đang rà soát",
+				Approved: "Đã phê duyệt",
+				Rejected: "Đã từ chối",
+				Retired: "Ngừng áp dụng",
+			};
 			for (const status of transitions[frm.doc.status] || []) {
 				if (["Approved", "Rejected", "Retired"].includes(status) && !reviewer) continue;
 				frm.add_custom_button(
-					__(status),
+					__(statusLabels[status] || status),
 					() => {
 						frappe.prompt(
 							{
 								fieldname: "notes",
 								fieldtype: "Small Text",
-								label: __("Review Notes"),
+								label: __("Ghi chú rà soát"),
 								reqd: 1,
 							},
 							async ({ notes }) => {
@@ -35,15 +42,15 @@ for (const doctype of [
 								await frm.set_value("status", status);
 								await frm.save();
 							},
-							__("Clinical Review: {0}", [status])
+							__("Rà soát lâm sàng: {0}", [statusLabels[status] || status])
 						);
 					},
-					__("Review")
+					__("Rà soát")
 				);
 			}
 			if (doctype === "Pharma Interaction Rule" && reviewer) {
 				frm.add_custom_button(
-					__("Export Rules"),
+					__("Xuất bộ quy tắc"),
 					async () => {
 						const { message } = await frappe.call(
 							"pharma_supply_chain.interaction_rules.export_rules"
@@ -59,17 +66,17 @@ for (const doctype of [
 						link.click();
 						URL.revokeObjectURL(url);
 					},
-					__("Exchange")
+					__("Trao đổi dữ liệu")
 				);
 				frm.add_custom_button(
-					__("Import Draft Rules"),
+					__("Nhập bộ quy tắc nháp"),
 					() => {
 						frappe.prompt(
 							{
 								fieldname: "payload",
 								fieldtype: "Code",
 								options: "JSON",
-								label: __("Clinical Exchange JSON"),
+								label: __("Dữ liệu trao đổi lâm sàng (JSON)"),
 								reqd: 1,
 							},
 							async ({ payload }) => {
@@ -79,15 +86,15 @@ for (const doctype of [
 								);
 								frappe.msgprint(
 									__(
-										"Imported / unchanged rules: {0}. Imported content is never automatically approved.",
+										"Số quy tắc đã nhập / không thay đổi: {0}. Nội dung nhập không bao giờ được tự động phê duyệt.",
 										[message.length]
 									)
 								);
 							},
-							__("Import Draft Rules")
+							__("Nhập bộ quy tắc nháp")
 						);
 					},
-					__("Exchange")
+					__("Trao đổi dữ liệu")
 				);
 			}
 		},
