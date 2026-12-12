@@ -1,4 +1,4 @@
-"""Seed a realistic Vietnamese pharmacy catalog (500+ items) on install.
+"""Seed a small, realistic Vietnamese pharmacy catalog on install.
 
 The app used to import the whole 54k-row national drug list on ``after_install``.
 That produced sites full of code-only items without prices, batches or stock.
@@ -11,7 +11,6 @@ The full national catalog import remains available as an explicit opt-in via
 ``pharma_import_full_catalog_on_install`` or ``catalog_import.import_drug_catalog``.
 """
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -296,17 +295,6 @@ def _item_description(row):
 	return ". ".join(parts) + "."
 
 
-def _short_text(value, limit=140):
-	"""Truncate catalog text to the ERPNext Data field limit (140 chars)."""
-	text = str(value or "")
-	if len(text) <= limit:
-		return text
-	idx = text.find(" (")
-	if idx > 20:
-		return text[:idx].rstrip(" ,;.-")
-	return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;.-") if " " in text[:limit] else text[:limit]
-
-
 def _ensure_items(items, currency):
 	created = 0
 	prices = 0
@@ -319,7 +307,7 @@ def _ensure_items(items, currency):
 				{
 					"doctype": "Item",
 					"item_code": code,
-					"item_name": _short_text(row["item_name"]),
+					"item_name": row["item_name"],
 					"description": _item_description(row),
 					"item_group": row["item_group"],
 					"stock_uom": row["stock_uom"],
@@ -330,11 +318,11 @@ def _ensure_items(items, currency):
 					"has_expiry_date": 1 if has_batch else 0,
 					"has_serial_no": 1 if row["tracking"] == "serial" else 0,
 					"shelf_life_in_days": 730 if has_batch else 0,
-					"pharma_active_ingredient": _short_text(row.get("pharma_active_ingredient") or ""),
-					"pharma_strength": _short_text(row.get("pharma_strength") or ""),
+					"pharma_active_ingredient": row.get("pharma_active_ingredient") or "",
+					"pharma_strength": row.get("pharma_strength") or "",
 					"pharma_dosage_form": row.get("pharma_dosage_form") or "",
-					"pharma_storage_condition": _short_text(row.get("pharma_storage_condition") or ""),
-					"pharma_manufacturer_name": _short_text(row.get("pharma_manufacturer_name") or ""),
+					"pharma_storage_condition": row.get("pharma_storage_condition") or "",
+					"pharma_manufacturer_name": row.get("pharma_manufacturer_name") or "",
 					"pharma_is_prescription_drug": cint(row.get("is_rx")),
 				}
 			)
@@ -392,56 +380,12 @@ def _supplier_items(items):
 	return grouped
 
 
-def _marker_suffix(codes):
-	payload = ",".join(sorted(set(codes or [])))
-	return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:10]
+def _purchase_receipt_marker(supplier):
+	return f"PHARMA-SEED-RECEIPT::{supplier}"
 
 
-def _purchase_receipt_marker(supplier, codes=None):
-	marker = f"PHARMA-SEED-RECEIPT::{supplier}"
-	return f"{marker}::{_marker_suffix(codes)}" if codes else marker
-
-
-def _transfer_marker(supplier, codes=None):
-	marker = f"PHARMA-SEED-TRANSFER::{supplier}"
-	return f"{marker}::{_marker_suffix(codes)}" if codes else marker
-
-
-def _missing_rows(rows, seeded_codes):
-	"""Catalog rows whose opening stock has not been seeded yet."""
-	return [row for row in rows if row["item_code"] not in seeded_codes]
-
-
-def _chunks(rows, size=300):
-	"""Split rows into receipt-sized groups (avoid thousand-line documents)."""
-	return [rows[i : i + size] for i in range(0, len(rows), size)]
-
-
-def _seeded_receipt_codes(company, supplier):
-	rows = frappe.db.sql(
-		"""
-		select distinct item.item_code
-		from `tabPurchase Receipt` receipt
-		inner join `tabPurchase Receipt Item` item on item.parent = receipt.name
-		where receipt.company = %s and receipt.supplier = %s and receipt.docstatus = 1
-		  and receipt.remarks like %s
-		""",
-		(company, supplier, _purchase_receipt_marker(supplier) + "%"),
-	)
-	return {row[0] for row in rows}
-
-
-def _seeded_transfer_codes(company, supplier):
-	rows = frappe.db.sql(
-		"""
-		select distinct item.item_code
-		from `tabStock Entry` entry
-		inner join `tabStock Entry Detail` item on item.parent = entry.name
-		where entry.company = %s and entry.docstatus = 1 and entry.remarks like %s
-		""",
-		(company, _transfer_marker(supplier) + "%"),
-	)
-	return {row[0] for row in rows}
+def _transfer_marker(supplier):
+	return f"PHARMA-SEED-TRANSFER::{supplier}"
 
 
 def _purchase_receipt_lines(rows, warehouse):
@@ -514,7 +458,7 @@ def _transfer_lines(rows, source, target):
 	return items
 
 
-def _create_purchase_receipt(company, supplier, rows, quarantine, currency, remarks=None):
+def _create_purchase_receipt(company, supplier, rows, quarantine, currency):
 	lines = _purchase_receipt_lines(rows, quarantine)
 	if not lines:
 		return None
@@ -526,7 +470,7 @@ def _create_purchase_receipt(company, supplier, rows, quarantine, currency, rema
 			"supplier": supplier,
 			"currency": currency,
 			"posting_date": today(),
-			"remarks": remarks or _purchase_receipt_marker(supplier, [r["item_code"] for r in rows]),
+			"remarks": _purchase_receipt_marker(supplier),
 			"items": lines,
 		}
 	)
@@ -582,22 +526,21 @@ def _release_batches(rows, quarantine):
 	return released
 
 
-def _transfer_non_batch(company, supplier, rows, quarantine, sales, remarks=None):
+def _transfer_non_batch(company, supplier, rows, quarantine, sales):
 	items = _transfer_lines(rows, quarantine, sales)
 	if not items:
 		return None
 
-	marker = remarks or _transfer_marker(supplier, [r["item_code"] for r in rows])
 	entry = frappe.get_doc(
 		{
 			"doctype": "Stock Entry",
 			"stock_entry_type": "Material Transfer",
 			"company": company,
-			"remarks": marker,
+			"remarks": _transfer_marker(supplier),
 			"items": items,
 		}
 	)
-	entry.flags.pharma_release = marker
+	entry.flags.pharma_release = _transfer_marker(supplier)
 	entry.insert(ignore_permissions=True)
 	entry.submit()
 	return entry.name
@@ -618,18 +561,16 @@ def _seed_stock(company, items, warehouses, currency):
 
 	for supplier, rows in _supplier_items(items).items():
 		try:
-			# Seed only items not received yet, so expanding the catalog later
-			# tops up stock instead of duplicating opening receipts.
-			missing = _missing_rows(rows, _seeded_receipt_codes(company, supplier))
-			for chunk in _chunks(missing):
-				name = _create_purchase_receipt(
-					company,
-					supplier,
-					chunk,
-					quarantine,
-					currency,
-					remarks=_purchase_receipt_marker(supplier, [r["item_code"] for r in chunk]),
-				)
+			if not frappe.db.exists(
+				"Purchase Receipt",
+				{
+					"company": company,
+					"supplier": supplier,
+					"remarks": _purchase_receipt_marker(supplier),
+					"docstatus": 1,
+				},
+			):
+				name = _create_purchase_receipt(company, supplier, rows, quarantine, currency)
 				if name:
 					result["purchase_receipts"].append(name)
 		except Exception as exc:  # pragma: no cover - depends on site accounting setup
@@ -645,16 +586,11 @@ def _seed_stock(company, items, warehouses, currency):
 			frappe.clear_messages()
 
 		try:
-			pending = _missing_rows(rows, _seeded_transfer_codes(company, supplier))
-			for chunk in _chunks(pending):
-				name = _transfer_non_batch(
-					company,
-					supplier,
-					chunk,
-					quarantine,
-					sales,
-					remarks=_transfer_marker(supplier, [r["item_code"] for r in chunk]),
-				)
+			if not frappe.db.exists(
+				"Stock Entry",
+				{"company": company, "remarks": _transfer_marker(supplier), "docstatus": 1},
+			):
+				name = _transfer_non_batch(company, supplier, rows, quarantine, sales)
 				if name:
 					result["transfers"].append(name)
 		except Exception as exc:  # pragma: no cover - depends on stock state

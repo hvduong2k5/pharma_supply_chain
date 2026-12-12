@@ -1,13 +1,11 @@
 """Integrity checks for the curated Vietnamese demo catalog (no database needed).
 
 The catalog replaces the 54k-row national import on ``after_install``; these
-tests keep it realistic and correctly sized (the full priced hospital price
-list, not the 54k code-only national catalog) and safe to seed on sites.
+tests keep it small, realistic and safe to seed on every new site.
 """
 
 import json
 import re
-import unicodedata
 
 from frappe.tests import UnitTestCase
 
@@ -67,9 +65,9 @@ class TestDemoCatalogData(UnitTestCase):
 		cls.catalog = demo_catalog.load_catalog()
 		cls.items = cls.catalog["items"]
 
-	def test_catalog_size_is_install_sized(self):
-		self.assertGreaterEqual(len(self.items), 500, "Demo catalog must feel like a real pharmacy")
-		self.assertLess(len(self.items), 4000, "Install must not seed the 50k national catalog")
+	def test_catalog_is_small_and_bilingual(self):
+		self.assertLess(len(self.items), 100, "Install must not seed the 50k national catalog")
+		self.assertGreaterEqual(len(self.items), 50)
 		self.assertIn("Bệnh viện Đa khoa Văn Bàn", self.catalog["source"])
 
 	def test_item_codes_are_unique_and_readable(self):
@@ -161,85 +159,6 @@ class TestDemoCatalogData(UnitTestCase):
 		self.assertEqual(
 			demo_catalog._purchase_receipt_marker(supplier), demo_catalog._purchase_receipt_marker(supplier)
 		)
-
-	def test_coded_markers_are_order_independent_and_top_up_missing_rows(self):
-		supplier = "Supplier"
-		coded = demo_catalog._purchase_receipt_marker(supplier, ["B-2", "A-1"])
-		self.assertEqual(coded, demo_catalog._purchase_receipt_marker(supplier, ["A-1", "B-2"]))
-		self.assertTrue(coded.startswith(demo_catalog._purchase_receipt_marker(supplier) + "::"))
-		self.assertNotEqual(coded, demo_catalog._purchase_receipt_marker(supplier, ["A-1"]))
-
-		rows = [{"item_code": "A-1"}, {"item_code": "B-2"}, {"item_code": "C-3"}]
-		self.assertEqual(
-			[row["item_code"] for row in demo_catalog._missing_rows(rows, {"A-1"})],
-			["B-2", "C-3"],
-		)
-		self.assertEqual(demo_catalog._missing_rows(rows, {"A-1", "B-2", "C-3"}), [])
-
-	def test_text_fields_fit_erpnext_limits(self):
-		for row in self.items:
-			for field in (
-				"item_name",
-				"pharma_manufacturer_name",
-				"pharma_active_ingredient",
-				"pharma_strength",
-				"pharma_storage_condition",
-				"country_of_origin",
-			):
-				self.assertLessEqual(len(row.get(field) or ""), 140, f"{row['item_code']} {field}")
-		long_text = "A" * 50 + " (Cơ sở xuất xưởng: " + "B" * 120 + ")"
-		self.assertLessEqual(len(demo_catalog._short_text(long_text)), 140)
-		self.assertEqual(demo_catalog._short_text("Ngắn"), "Ngắn")
-
-	def test_sample_prescription_drugs_are_in_catalog(self):
-		# Every drug line transcribed from the sample prescription photos
-		# (docs/samples/ocr_prescriptions.json) must resolve to a catalog item
-		# by active ingredient / name plus strength, so OCR trial runs match.
-		def _norm(text):
-			text = unicodedata.normalize("NFD", str(text or ""))
-			text = "".join(c for c in text if unicodedata.category(c) != "Mn")
-			text = text.lower().replace("đ", "d")
-			return re.sub(r"[^a-z0-9]+", " ", text).strip()
-
-		required = [
-			("cefuroxim", "250"),
-			("methylprednisolon", "4mg"),
-			("paracetamol", "500mg"),
-			("alpha chymotrypsin", "4200"),
-			("huyết thanh kháng uốn ván", "1500"),
-			("cefalexin", "500mg"),
-			("alpha chymotrypsin", "21"),
-			("seolocac", "200mg"),
-			("độc hoạt tks", ""),
-			("đại tần giao", ""),
-			("rheumatin", ""),
-			("ginkobil", ""),
-			("jex", ""),
-			("cồn xoa bóp", ""),
-			("cetirizine", "10mg"),
-			("hightamine", ""),
-			("kẽm gluconat", "10mg"),
-			("mometason", "0"),
-			("euralcin", "450mg"),
-			("methac", "16mg"),
-			("esonic", "20mg"),
-			("exome", ""),
-		]
-		for fragment, strength in required:
-			nf, ns = _norm(fragment), _norm(strength)
-			found = []
-			for row in self.items:
-				hay = _norm(row["item_name"]) + " " + _norm(row.get("pharma_active_ingredient", ""))
-				if nf not in hay:
-					continue
-				if (
-					ns
-					and ns not in _norm(row.get("pharma_strength", ""))
-					and ns not in _norm(row["item_name"])
-				):
-					continue
-				found.append(row["item_code"])
-			self.assertTrue(found, f"No catalog item for sample prescription drug: {fragment} {strength}")
 
 	def test_supplier_grouping_covers_every_item(self):
 		grouped = demo_catalog._supplier_items(self.items)
