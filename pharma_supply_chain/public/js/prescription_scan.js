@@ -283,7 +283,7 @@ frappe.ui.form.on("Prescription Scan", {
 			!frm.doc.sales_invoice &&
 			(!frm.doc.ocr_attempt || frm.doc.workflow_state === "Ready")
 		) {
-			const inv_btn = frm.add_custom_button(__("Tạo hóa đơn nháp"), () => {
+			const inv_btn = frm.add_custom_button(__("Tạo hóa đơn"), () => {
 				if (!frm.doc.verified_by_pharmacist) {
 					frappe.msgprint(
 						__(
@@ -296,15 +296,17 @@ frappe.ui.form.on("Prescription Scan", {
 					method: "pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan",
 					args: {
 						docname: frm.doc.name,
+						submit: 0,
 						partial_sale_reason: frm.doc.partial_sale_reason || "",
 					},
 					freeze: true,
 					callback(r) {
 						if (r.message && r.message.sales_invoice) {
 							frappe.show_alert({
-								message: __("Đã tạo hóa đơn nháp {0} — cần ghi sổ để trừ kho.", [
-									r.message.sales_invoice,
-								]),
+								message: __(
+									"Đã tạo hóa đơn {0} — kiểm tra giá, lưu hóa đơn rồi thanh toán.",
+									[r.message.sales_invoice]
+								),
 								indicator: "green",
 							});
 							frappe.set_route("Form", "Sales Invoice", r.message.sales_invoice);

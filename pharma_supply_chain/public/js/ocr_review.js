@@ -224,7 +224,7 @@
 			};
 			patient.append(
 				button(
-					requiresNameConfirmation ? "Xác nhận tên bệnh nhân" : "Lưu tên bệnh nhân",
+					"Lưu tên bệnh nhân",
 					async (event) => {
 						const sourceButton = event.currentTarget;
 						error.hidden = true;
@@ -255,7 +255,7 @@
 								doc = result;
 								requiresNameConfirmation = false;
 								await updated(result, { preserveEdits: true });
-								sourceButton.textContent = "Đã lưu tên bệnh nhân";
+								sourceButton.textContent = "Lưu tên bệnh nhân";
 							}
 						} catch (err) {
 							showErrorUnderButton(
@@ -903,7 +903,17 @@
 			"rxr-alert"
 		);
 		if (doc.ai_interaction_warning)
-			add(safety, "div", stripHtml(doc.ai_interaction_warning), "rxr-muted");
+			add(
+				safety,
+				"div",
+				stripHtml(doc.ai_interaction_warning)
+					.replace(/\s*\(Not Assessed\)/g, "")
+					.replace(
+						/hệ thống không dùng kết quả AI\/(?:mock|giả lập) làm cảnh báo tương tác\.\s*/gi,
+						""
+					),
+				"rxr-muted"
+			);
 		if (doc.ai_scan_error && state === "Failed")
 			add(safety, "div", "Lỗi OCR: " + doc.ai_scan_error, "rxr-card rxr-error");
 		if (doc.ai_summary_status)
@@ -939,7 +949,7 @@
 				add(confirmRow, "span", "Tôi xác nhận đã đối chiếu tên bệnh nhân với đơn gốc.");
 				patient.append(
 					button(
-						doc.patient_name_needs_review ? "Xác nhận tên" : "Lưu tên",
+						"Lưu tên bệnh nhân",
 						async () => {
 							if (!nameInput.value.trim() || !confirmation.checked) {
 								error.textContent =
@@ -1337,12 +1347,13 @@
 		if (["Verified", "Prescribed"].includes(state) && canReview && !doc.sales_invoice) {
 			buttons.append(
 				button(
-					"Tạo hóa đơn nháp",
+					"Tạo hóa đơn",
 					async () => {
 						const result = await invoke(
 							"pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan",
 							{
 								docname: doc.name,
+								submit: 0,
 								partial_sale_reason:
 									doc.partial_sale_reason || reason.value.trim(),
 							}

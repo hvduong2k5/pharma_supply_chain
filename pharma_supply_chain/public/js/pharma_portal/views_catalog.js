@@ -225,7 +225,9 @@
 	};
 
 	/* 2. Master Data: Danh mục thuốc & vật tư (Item) */
-	PP.views.items = async function (container, initialSearch = "") {
+	PP.views.supplies = (container, initialSearch = "") =>
+		PP.views.items(container, initialSearch, true);
+	PP.views.items = async function (container, initialSearch = "", materialsOnly = false) {
 		const caps = PP.state.boot.capabilities || {};
 		const NON_DRUG_GROUPS = new Set(["Thiết bị y tế", "Vật tư y tế"]);
 		let searchVal = initialSearch || "";
@@ -239,6 +241,7 @@
 				search: searchVal,
 				item_group: groupVal,
 				prescription_filter: prescriptionVal,
+				materials_only: materialsOnly ? 1 : 0,
 				limit: 20,
 				start: append ? page.start : 0,
 			});
@@ -257,9 +260,19 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Danh mục &amp; kho › Danh mục thuốc &amp; vật tư</div>
-						<h1 class="pp-page-title">Danh mục thuốc &amp; vật tư</h1>
-						<div class="pp-page-subtitle">Quản lý thông tin hoạt chất, hàm lượng, số đăng ký, phân loại ETC/OTC, quản lý lô &amp; sê-ri</div>
+						<div class="pp-page-crumb">Danh mục &amp; kho › ${
+							materialsOnly ? "Quản lý vật tư" : "Danh mục thuốc &amp; vật tư"
+						}</div>
+						<h1 class="pp-page-title">${
+							materialsOnly
+								? "Quản lý vật tư &amp; thiết bị y tế"
+								: "Danh mục thuốc &amp; vật tư"
+						}</h1>
+						<div class="pp-page-subtitle">${
+							materialsOnly
+								? "Quản lý vật tư, thiết bị y tế, giá và tồn kho theo lô hoặc số sê-ri"
+								: "Quản lý thông tin hoạt chất, hàm lượng, số đăng ký, phân loại ETC/OTC, quản lý lô &amp; sê-ri"
+						}</div>
 					</div>
 					<div class="pp-toolbar">
 						${
@@ -278,7 +291,7 @@
 								searchVal
 							)}" />
 						</div>
-						<div class="pp-field" style="min-width:190px;">
+						<div class="pp-field" style="min-width:190px;${materialsOnly ? "display:none;" : ""}">
 							<label class="pp-label">Phân loại thuốc</label>
 							<select id="pp-item-rx-filter" class="pp-select">
 								<option value="" ${prescriptionVal === "" ? "selected" : ""}>Tất cả</option>
@@ -293,6 +306,7 @@
 							<select id="pp-item-group-filter" class="pp-select">
 								<option value="">Tất cả nhóm hàng</option>
 								${(parties.item_groups || [])
+									.filter((g) => !materialsOnly || NON_DRUG_GROUPS.has(g))
 									.map(
 										(g) =>
 											`<option value="${PP.escape(g)}" ${
@@ -497,8 +511,10 @@
 			const it = item || {
 				item_code: "",
 				item_name: "",
-				item_group: (parties.item_groups || [])[0] || "Thuốc không kê đơn (OTC)",
-				stock_uom: "Viên",
+				item_group: materialsOnly
+					? "Vật tư y tế"
+					: (parties.item_groups || [])[0] || "Thuốc không kê đơn (OTC)",
+				stock_uom: materialsOnly ? "Cái" : "Viên",
 				has_batch_no: 1,
 				has_expiry_date: 1,
 				has_serial_no: 0,
@@ -804,15 +820,31 @@
 							<label class="pp-check-row"><input type="checkbox" id="f-item-etc" ${
 								it.pharma_is_prescription_drug ? "checked" : ""
 							} ${ro} /> Thuốc kê đơn (ETC)</label>
-							<label class="pp-check-row"><input type="checkbox" id="f-item-batch" ${
-								it.has_batch_no ? "checked" : ""
-							} ${isEdit ? "disabled" : ro} /> Theo dõi theo lô</label>
+							<div class="pp-field">
+								<label class="pp-label">Theo dõi hàng hóa <span class="pp-req">*</span></label>
+								<select id="f-item-tracking" class="pp-select" required ${
+									isEdit && (it.has_batch_no || it.has_serial_no)
+										? "disabled"
+										: ro
+								}>
+									<option value="">— Chọn cách theo dõi —</option>
+									<option value="batch" ${it.has_batch_no && !it.has_serial_no ? "selected" : ""}>Lô</option>
+									<option value="serial" ${it.has_serial_no && !it.has_batch_no ? "selected" : ""}>Số sê-ri</option>
+									${
+										it.has_batch_no && it.has_serial_no
+											? '<option value="legacy" selected>Lô &amp; sê-ri (dữ liệu cũ, giữ nguyên)</option>'
+											: ""
+									}
+								</select>
+								${
+									isEdit
+										? '<div class="pp-help">Không tự đổi cách theo dõi đã có. Mặt hàng chưa theo dõi cần chọn lô/sê-ri; ERPNext kiểm tra khả năng thay đổi theo lịch sử tồn kho.</div>'
+										: ""
+								}
+							</div>
 							<label class="pp-check-row"><input type="checkbox" id="f-item-exp" ${
 								it.has_expiry_date ? "checked" : ""
 							} ${isEdit ? "disabled" : ro} /> Có hạn dùng</label>
-							<label class="pp-check-row"><input type="checkbox" id="f-item-serial" ${
-								it.has_serial_no ? "checked" : ""
-							} ${isEdit ? "disabled" : ro} /> Theo dõi sê-ri (thiết bị)</label>
 						</div>
 					</div>
 				`,
@@ -1080,6 +1112,14 @@
 						}
 						saveBtn.disabled = true;
 						try {
+							const tracking = document.getElementById("f-item-tracking").value;
+							if (!["batch", "serial", "legacy"].includes(tracking))
+								throw new Error("Vui lòng chọn cách theo dõi: Lô hoặc Số sê-ri.");
+							const itemGroup = document.getElementById("f-item-group").value;
+							if (materialsOnly && !NON_DRUG_GROUPS.has(itemGroup))
+								throw new Error(
+									"Vui lòng chọn nhóm Vật tư y tế hoặc Thiết bị y tế."
+								);
 							const payload = {
 								item_code: document.getElementById("f-item-code").value.trim(),
 								item_name: document.getElementById("f-item-name").value.trim(),
@@ -1107,20 +1147,18 @@
 									.checked
 									? 1
 									: 0,
-								has_batch_no: document.getElementById("f-item-batch").checked
-									? 1
-									: 0,
+								has_batch_no:
+									tracking === "batch" || tracking === "legacy" ? 1 : 0,
 								has_expiry_date: document.getElementById("f-item-exp").checked
 									? 1
 									: 0,
-								has_serial_no: document.getElementById("f-item-serial").checked
-									? 1
-									: 0,
+								has_serial_no:
+									tracking === "serial" || tracking === "legacy" ? 1 : 0,
 							};
 							await PP.call("pharma_supply_chain.api.portal.save_item", { payload });
 							PP.closeModal();
 							PP.toast("Đã lưu thông tin mặt hàng.");
-							PP.views.items(container, "");
+							await PP.views.items(container, "", materialsOnly);
 						} catch (err) {
 							saveBtn.disabled = false;
 							document.getElementById(

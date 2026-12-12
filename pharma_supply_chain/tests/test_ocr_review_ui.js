@@ -139,6 +139,32 @@ function fixture(overrides = {}, canReview = true) {
 	};
 }
 
+test("patient name save button keeps its label before and after success", async () => {
+	assert.doesNotMatch(
+		fs.readFileSync(path.join(__dirname, "../public/js/ocr_review.js"), "utf8"),
+		/\? "Xác nhận tên" : "Lưu tên"/
+	);
+	const view = fixture();
+	const name = descendants(
+		view.root,
+		(node) => node.tagName === "INPUT" && node.maxLength === 140
+	)[0];
+	name.value = "Synthetic Updated";
+	const confirm = descendants(
+		view.root,
+		(node) => node.tagName === "INPUT" && node.type === "checkbox"
+	)[0];
+	confirm.checked = true;
+	const button = descendants(
+		view.root,
+		(node) => node.tagName === "BUTTON" && node.textContent === "Lưu tên bệnh nhân"
+	)[0];
+	assert.ok(button);
+	await button.listeners.click({ currentTarget: button });
+	assert.equal(button.textContent, "Lưu tên bệnh nhân");
+	assert.equal(view.calls[0].args.patient_name, "Synthetic Updated");
+});
+
 test("hide raw confidence JSON without dropping metadata", () => {
 	const view = fixture();
 	assert.equal(view.root.textContent.includes('"qty":null'), false);

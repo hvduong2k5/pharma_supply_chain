@@ -612,7 +612,9 @@ class TestCallGeminiVision(TestCase):
 	def test_format_warning_html_always_shows_not_assessed_never_claims_safety(self):
 		"""AI-R1.4 (#72): empty operational notices still display Not Assessed, never claim safety."""
 		html = _format_warning_html([], [])
-		self.assertIn("Not Assessed", html)
+		self.assertNotIn("Not Assessed", html)
+		self.assertNotIn("AI/mock", html)
+		self.assertIn("Không có cảnh báo không đồng nghĩa với an toàn", html)
 		self.assertIn("Chưa được đánh giá", html)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", html)
 		self.assertNotIn("Đánh giá lâm sàng AI", html)
@@ -1243,6 +1245,16 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True)
 
+	def test_portal_explicit_draft_overrides_auto_submit_setting(self):
+		frappe.db.set_single_value("Pharmacy Settings", "auto_submit_scan_invoice", 1)
+		scan = self._make_verified_scan(qty=1)
+		result = create_sales_invoice_from_scan(scan.name, submit=0)
+		self.assertEqual(result["docstatus"], 0)
+		inv = frappe.get_doc("Sales Invoice", result["sales_invoice"])
+		self.assertEqual(inv.docstatus, 0)
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoice Draft")
+
 	def test_update_scan_items_blocked_after_prescription_created(self):
 		scan = self._make_verified_scan(qty=10)
 		rx_res = create_prescription_from_scan(scan.name)
@@ -1373,6 +1385,17 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 		frappe.delete_doc("Sales Invoice", inv_name, ignore_permissions=True)
 
 	def test_auto_submit_scan_invoice_setting(self):
+		# Auto-submit must have a real sales price; zero-price drafts are reviewed in Portal.
+		frappe.db.set_single_value("Selling Settings", "selling_price_list", "Standard Selling")
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": SYNC_PAI_ITEM,
+				"price_list": "Standard Selling",
+				"currency": "VND",
+				"price_list_rate": 2000,
+			}
+		).insert(ignore_permissions=True)
 		settings = frappe.get_single("Pharmacy Settings")
 		settings.auto_submit_scan_invoice = 1
 		settings.save(ignore_permissions=True)
@@ -2594,7 +2617,8 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertEqual(res1["interaction_check_status"], "Not Assessed")
 		scan1.reload()
 		self.assertEqual(scan1.interaction_check_status, "Not Assessed")
-		self.assertIn("Not Assessed", scan1.ai_interaction_warning)
+		self.assertIn("Chưa được đánh giá", scan1.ai_interaction_warning)
+		self.assertNotIn("Not Assessed", scan1.ai_interaction_warning)
 		self.assertNotIn("CRITICAL FAKE INTERACTION", scan1.ai_interaction_warning)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan1.ai_interaction_warning)
 
@@ -2628,7 +2652,7 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 
 		scan2.reload()
 		self.assertEqual(scan2.interaction_check_status, "Not Assessed")
-		self.assertIn("Not Assessed", scan2.ai_interaction_warning)
+		self.assertIn("Chưa được đánh giá", scan2.ai_interaction_warning)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan2.ai_interaction_warning)
 
 		# Deterministic verification and invoice flow still works cleanly
@@ -2679,7 +2703,7 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertEqual(res["interaction_check_status"], "Not Assessed")
 		scan.reload()
 		self.assertEqual(scan.interaction_check_status, "Not Assessed")
-		self.assertIn("Not Assessed", scan.ai_interaction_warning)
+		self.assertIn("Chưa được đánh giá", scan.ai_interaction_warning)
 		self.assertNotIn("FATAL MOCK INTERACTION", scan.ai_interaction_warning)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan.ai_interaction_warning)
 

@@ -63,9 +63,17 @@
 		{
 			id: "items",
 			section: "Danh mục & kho / kiểm định",
-			label: "Danh mục thuốc",
+			label: "Danh mục thuốc & vật tư",
 			crumb: "Danh mục thuốc & vật tư",
 			icon: "◈",
+			show: () => true,
+		},
+		{
+			id: "supplies",
+			section: "Danh mục & kho / kiểm định",
+			label: "Quản lý vật tư",
+			crumb: "Quản lý vật tư & thiết bị y tế",
+			icon: "◩",
 			show: () => true,
 		},
 		{
@@ -227,6 +235,14 @@
 	};
 	PP.statusLabel = (status) => PP.statusPill(status, true);
 
+	PP.cleanInteractionWarning = (html) =>
+		String(html || "")
+			.replace(/\s*\(Not Assessed\)/g, "")
+			.replace(
+				/hệ thống không dùng kết quả AI\/(?:mock|giả lập) làm cảnh báo tương tác\.\s*/gi,
+				""
+			);
+
 	PP.canReleaseBatch = (batch) =>
 		batch.pharma_quality_status !== "Recalled" &&
 		!Number(batch.disabled || 0) &&
@@ -247,17 +263,18 @@
 		if (data._server_messages) {
 			try {
 				const arr = JSON.parse(data._server_messages);
-				const msgs = arr
-					.map((item) => {
-						try {
-							const obj = JSON.parse(item);
-							return PP.stripHtml(obj.message || item);
-						} catch (_) {
-							return PP.stripHtml(item);
-						}
-					})
+				const parsed = arr.map((item) => {
+					try {
+						return JSON.parse(item);
+					} catch (_) {
+						return { message: item };
+					}
+				});
+				const fatal = parsed.filter((item) => item.raise_exception);
+				const msgs = (fatal.length ? fatal : parsed)
+					.map((item) => PP.stripHtml(item.message || ""))
 					.filter(Boolean);
-				if (msgs.length) return msgs.join(" • ");
+				if (msgs.length) return [...new Set(msgs)].join(" • ");
 			} catch (_) {
 				// fall through
 			}
@@ -1064,7 +1081,10 @@
 						<div>
 							<div class="pp-app-title">Pharma Supply Chain</div>
 							<div class="pp-breadcrumb-top">
-								<span>${PP.escape(boot.company || "Nhà thuốc Pharma Demo")}</span>
+								<span>${PP.escape(
+									(window.PHARMA_BOOT && window.PHARMA_BOOT.site_name) ||
+										"pharma.localhost"
+								)}</span>
 								<span>›</span>
 								<span id="pp-top-crumb">Tổng quan</span>
 							</div>
@@ -1103,7 +1123,6 @@
 								(window.PHARMA_BOOT && window.PHARMA_BOOT.site_name) ||
 									"pharma.localhost"
 							)}</strong></div>
-							<div style="margin-top:2px;">Hiển thị theo phân quyền vai trò</div>
 						</div>
 					</aside>
 					<main class="pp-main" id="pp-view-container"></main>

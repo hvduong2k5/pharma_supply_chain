@@ -85,7 +85,6 @@
 			customer: "",
 			warehouse: salesWhConfig.warehouse || settings.sales_warehouse || "",
 			pharma_prescription: "",
-			submit: true,
 		};
 		let formLines = [
 			{
@@ -284,6 +283,92 @@
 					};
 				},
 			});
+		}
+
+		async function openInvoice(name) {
+			try {
+				const doc = await PP.call("pharma_supply_chain.api.portal.get_sales_invoice", {
+					name,
+				});
+				const editable = Number(doc.docstatus) === 0;
+				PP.openModal({
+					title: `Hóa đơn ${doc.name}`,
+					bodyHtml: `
+						<div id="sinv-edit-error"></div>
+						<div class="pp-alert pp-alert-info">${
+							editable
+								? "Kiểm tra đơn giá rồi bấm Lưu hóa đơn để ghi sổ và xuất kho. Sau đó bấm Thanh toán để ghi nhận tiền; lưu hóa đơn không có nghĩa là đã thanh toán."
+								: "Hóa đơn đã ghi sổ. Trạng thái thanh toán được tính theo tiền đã nhận."
+						}</div>
+						<p>Khách hàng: <strong>${PP.escape(doc.customer_name || doc.customer)}</strong></p>
+						<div class="pp-table-wrap"><table class="pp-table">
+							<thead><tr><th>Mặt hàng</th><th>Số lượng</th><th>Kho / lô</th><th>Đơn giá</th></tr></thead>
+							<tbody>${(doc.items || [])
+								.map(
+									(row, index) => `<tr>
+								<td>${PP.escape(row.item_code)} — ${PP.escape(row.item_name || "")}</td>
+								<td>${PP.fmtNum(row.qty)} ${PP.escape(row.uom || "")}</td>
+								<td>${PP.escape(row.warehouse || "")}<div>${PP.escape(
+										row.batch_no || row.serial_no || ""
+									)}</div></td>
+								<td><input type="number" id="sinv-edit-rate-${index}" class="pp-input sinv-edit-rate" data-row="${PP.escape(
+										row.name
+									)}" min="0.01" step="any" value="${PP.escape(
+										row.rate || 0
+									)}" ${editable ? "" : "disabled"} /></td>
+							</tr>`
+								)
+								.join("")}</tbody>
+						</table></div>`,
+					footerHtml: `<button class="pp-btn" onclick="PharmaPortal.closeModal()">Đóng</button>${
+						editable
+							? '<button type="button" class="pp-btn pp-btn-primary" id="sinv-edit-save">Lưu hóa đơn</button>'
+							: ""
+					}`,
+					onMount() {
+						const save = document.getElementById("sinv-edit-save");
+						if (!save) return;
+						save.onclick = async () => {
+							const error = document.getElementById("sinv-edit-error");
+							error.innerHTML = "";
+							save.disabled = true;
+							try {
+								const items = (doc.items || []).map((row, index) => ({
+									name: row.name,
+									rate: Number(
+										document.getElementById(`sinv-edit-rate-${index}`).value
+									),
+								}));
+								if (
+									items.some(
+										(row) => !Number.isFinite(row.rate) || row.rate <= 0
+									)
+								)
+									throw new Error(
+										"Vui lòng nhập đơn giá lớn hơn 0 cho tất cả mặt hàng."
+									);
+								await PP.call(
+									"pharma_supply_chain.api.portal.save_sales_invoice",
+									{ name: doc.name, items }
+								);
+								PP.closeModal();
+								PP.toast(
+									`Đã lưu và xuất kho hóa đơn ${doc.name}. Bấm Thanh toán để ghi nhận tiền.`
+								);
+								await Promise.all([PP.refreshBootstrap(), loadInvoices(false)]);
+								render();
+							} catch (err) {
+								save.disabled = false;
+								error.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(
+									err.message
+								)}</div>`;
+							}
+						};
+					},
+				});
+			} catch (err) {
+				PP.toast(err.message, "error");
+			}
 		}
 
 		function render() {
@@ -547,15 +632,12 @@
 						</div>
 
 						<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-							<label class="pp-check-row">
-								<input type="checkbox" id="sinv-submit-chk" ${formHeader.submit ? "checked" : ""} />
-								<span>Ghi sổ &amp; trừ tồn kho ngay sau khi lưu</span>
-							</label>
+							<div class="pp-help">Tạo hóa đơn → kiểm tra giá và lưu hóa đơn → thanh toán</div>
 							<div style="display:flex;gap:8px;">
 								<button type="button" class="pp-btn" id="sinv-cancel-btn">Hủy</button>
 								<button type="button" class="pp-btn pp-btn-primary" id="sinv-save-btn" ${
 									salesWhConfig.valid ? "" : "disabled"
-								}>Lưu hóa đơn bán</button>
+								}>Tạo hóa đơn</button>
 							</div>
 						</div>
 					</div>
@@ -660,7 +742,7 @@
 													inv.docstatus === 0
 														? `<button type="button" class="pp-btn pp-btn-primary pp-btn-sm sinv-submit-row" data-name="${PP.escape(
 																inv.name
-														  )}">✓ Ghi sổ &amp; xuất kho</button>`
+														  )}">Kiểm tra &amp; lưu hóa đơn</button>`
 														: ""
 												}
 												${
@@ -733,24 +815,7 @@
 				};
 
 			container.querySelectorAll(".sinv-submit-row").forEach((btn) => {
-				btn.onclick = async () => {
-					const name = btn.getAttribute("data-name");
-					btn.disabled = true;
-					btn.textContent = "Đang gửi...";
-					try {
-						await PP.call("pharma_supply_chain.api.portal.submit_sales_invoice", {
-							name,
-						});
-						PP.toast(`Đã ghi sổ và trừ tồn kho hóa đơn ${name}.`);
-						await PP.refreshBootstrap();
-						await loadInvoices(false);
-						render();
-					} catch (err) {
-						btn.disabled = false;
-						btn.textContent = "✓ Ghi sổ & xuất kho";
-						PP.toast(err.message, "error");
-					}
-				};
+				btn.onclick = () => openInvoice(btn.getAttribute("data-name"));
 			});
 
 			container.querySelectorAll(".sinv-cancel-row").forEach((btn) => {
@@ -784,7 +849,6 @@
 					sinvCustomerState.selected = formHeader.customer;
 					formHeader.warehouse = document.getElementById("sinv-warehouse").value;
 					formHeader.pharma_prescription = document.getElementById("sinv-rx").value;
-					formHeader.submit = document.getElementById("sinv-submit-chk").checked;
 					container.querySelectorAll(".sinv-ln-item").forEach((el) => {
 						formLines[Number(el.getAttribute("data-idx"))].item_code = el.value;
 					});
@@ -956,7 +1020,7 @@
 									customer: formHeader.customer,
 									warehouse: formHeader.warehouse,
 									pharma_prescription: formHeader.pharma_prescription,
-									submit: formHeader.submit ? 1 : 0,
+									submit: 0,
 									update_stock: 1,
 									items: formLines.filter((l) => l.item_code),
 								},
@@ -969,6 +1033,7 @@
 						await PP.refreshBootstrap();
 						await loadInvoices(false);
 						render();
+						await openInvoice(res.name);
 					} catch (err) {
 						btn.disabled = false;
 						errBox.innerHTML = `<div class="pp-alert pp-alert-error"><strong>Chốt chặn nghiệp vụ đã từ chối giao dịch:</strong> ${PP.escape(
@@ -980,6 +1045,7 @@
 		}
 
 		render();
+		if (param) await openInvoice(param);
 	};
 
 	/* 10. SCR-POS-001: Quầy bán lẻ nhà thuốc (Retail POS) */

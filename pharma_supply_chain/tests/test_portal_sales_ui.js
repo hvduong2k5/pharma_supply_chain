@@ -115,6 +115,7 @@ function portalHarness({ canPay = true, invoices = [], items = [], batches = [],
 			return { items: [] };
 		},
 		fmtNum: (value) => String(value),
+		stripHtml: (value) => String(value).replace(/<[^>]*>/g, ""),
 		fmtMoney: (value) => String(value),
 		fmtDate: (value) => value || "",
 		toast: (message) => toasts.push(message),
@@ -135,6 +136,7 @@ function portalHarness({ canPay = true, invoices = [], items = [], batches = [],
 	vm.runInNewContext(source("views_sales.js"), context);
 	vm.runInNewContext(source("views_qc.js"), context);
 	vm.runInNewContext(source("views_catalog.js"), context);
+	vm.runInNewContext(source("views_clinical.js"), context);
 	return {
 		PP,
 		container,
@@ -183,6 +185,125 @@ const deferred = () => {
 	});
 	return { promise, resolve };
 };
+
+test("sidebar uses the site name and removes the role footer without changing company scope", () => {
+	const core = source("core.js");
+	assert.doesNotMatch(core, /Hiển thị theo phân quyền vai trò/);
+	assert.doesNotMatch(core, /PP\.escape\(boot\.company/);
+	assert.match(core, /label: "Danh mục thuốc & vật tư"/);
+	assert.match(core, /label: "Quản lý vật tư"/);
+	assert.match(core, /window\.PHARMA_BOOT\.site_name/);
+});
+
+test("legacy interaction warning loses English and AI/mock sentence but keeps clinical warning", () => {
+	const { PP } = portalHarness();
+	const clean = PP.cleanInteractionWarning(
+		"Chưa được đánh giá (Not Assessed). hệ thống không dùng kết quả AI/mock làm cảnh báo tương tác. Không có cảnh báo không đồng nghĩa với an toàn"
+	);
+	assert.doesNotMatch(clean, /Not Assessed|AI\/mock/);
+	assert.match(clean, /Không có cảnh báo không đồng nghĩa với an toàn/);
+	assert.equal(PP.statusLabel("Not Assessed"), "Chưa được đánh giá");
+});
+
+test("error extraction prefers fatal stock error over repeated valuation notifications", () => {
+	const { PP } = portalHarness();
+	const message = "Không đủ tồn tại kho bán";
+	assert.equal(
+		PP.extractErrorMessage({
+			_server_messages: JSON.stringify([
+				JSON.stringify({ message: "zero valuation warning" }),
+				JSON.stringify({ message, raise_exception: 1 }),
+				JSON.stringify({ message, raise_exception: 1 }),
+			]),
+		}),
+		message
+	);
+});
+
+test("prescription creation starts blank, preserves patient through add/remove and saves without null field error", async () => {
+	const view = portalHarness();
+	view.PP.state.boot.capabilities.can_verify_rx = true;
+	view.PP.bindDrugPickers = () => {};
+	await view.PP.views.prescriptions(view.container);
+	view.ids.get("rx-toggle-new").onclick();
+	assert.equal(view.container.querySelector(".rx-ln-item").value, "");
+	assert.equal(view.container.querySelector(".rx-ln-qty").value, "1");
+	assert.equal(view.container.querySelector(".rx-ln-ins").value, "");
+	view.ids.get("rx-patient").value = "Synthetic Patient";
+	view.ids.get("rx-add-line").onclick();
+	assert.equal(view.ids.get("rx-patient").value, "Synthetic Patient");
+	view.container.querySelector('.rx-ln-del[data-idx="1"]').onclick();
+	assert.equal(view.ids.get("rx-patient").value, "Synthetic Patient");
+	view.container.querySelector(".rx-ln-item").value = "UI-ITEM";
+	await view.ids.get("rx-save-btn").onclick();
+	const saved = view.requests.find((r) => r.method.endsWith("create_prescription"));
+	assert.equal(saved.args.payload.patient_name, "Synthetic Patient");
+	assert.equal(saved.args.payload.items[0].item_code, "UI-ITEM");
+});
+
+test("materials view uses backend filter and a single tracking dropdown", async () => {
+	const view = portalHarness();
+	view.PP.state.boot.capabilities.can_manage_items = true;
+	await view.PP.views.supplies(view.container);
+	assert.equal(
+		view.requests.find((r) => r.method.endsWith("list_items")).args.materials_only,
+		1
+	);
+	assert.match(view.container.html, /Quản lý vật tư &amp; thiết bị y tế/);
+	await view.ids.get("pp-new-item-btn").onclick();
+	assert.match(view.modal.bodyHtml, /id="f-item-tracking"[^>]*required/);
+	assert.match(view.modal.bodyHtml, /value="batch"/);
+	assert.match(view.modal.bodyHtml, /value="serial"/);
+	assert.doesNotMatch(view.modal.bodyHtml, /id="f-item-(?:batch|serial)"/);
+});
+
+test("invoice route opens draft price review; save is separate and never calls payment", async () => {
+	const draft = invoice({
+		docstatus: 0,
+		status: "Draft",
+		items: [{ name: "ROW-1", item_code: "UI-ITEM", qty: 1, rate: 0 }],
+	});
+	const view = portalHarness({
+		invoices: [draft],
+		call: async (method) => (method.endsWith("get_sales_invoice") ? draft : undefined),
+	});
+	await view.PP.views["sales-invoices"](view.container, draft.name);
+	assert.match(view.modal.footerHtml, /Lưu hóa đơn/);
+	view.modal.onMount();
+	await view.ids.get("sinv-edit-save").onclick();
+	assert.equal(
+		view.requests.some((r) => r.method.endsWith("save_sales_invoice")),
+		false
+	);
+	view.ids.get("sinv-edit-rate-0").value = "2500";
+	await view.ids.get("sinv-edit-save").onclick();
+	const saved = view.requests.find((r) => r.method.endsWith("save_sales_invoice"));
+	assert.equal(saved.args.items[0].rate, 2500);
+	assert.equal(
+		view.requests.some((r) => r.method.endsWith("record_sales_invoice_payment")),
+		false
+	);
+	assert.match(view.toasts.at(-1), /Bấm Thanh toán/);
+});
+
+test("invoice create form forces a draft before review/save and removes auto-submit checkbox", async () => {
+	const view = await invoiceView(true, [], {
+		items: [item()],
+		call: async (method) => {
+			if (method.endsWith("create_sales_invoice")) return { name: "UI-NEW", docstatus: 0 };
+			if (method.endsWith("get_sales_invoice"))
+				return invoice({ name: "UI-NEW", docstatus: 0, items: [] });
+		},
+	});
+	await view.ids.get("sinv-toggle-new").onclick();
+	assert.doesNotMatch(view.container.html, /sinv-submit-chk/);
+	await view.ids.get("sinv-save-btn").onclick();
+	assert.equal(
+		view.requests.find((r) => r.method.endsWith("create_sales_invoice")).args.payload.submit,
+		0
+	);
+	assert.match(view.modal.footerHtml, /Lưu hóa đơn/);
+});
 
 test("invoice create form renders stock and UOM options without referencing the wrong item variable", async () => {
 	const view = await invoiceView(true, [], { items: [item()] });
@@ -407,8 +528,8 @@ test("consolidated AI view retains all five tabs and the OCR autosave and skip-r
 	assert.match(clinical, /PharmaScanReview\.rowAppearance/);
 	assert.match(clinical, /canCreateDocuments/);
 	const html = fs.readFileSync(path.join(root, "www/pharma.html"), "utf8");
-	assert.match(html, /ocr_review\.js\?v=2026\.23/);
-	assert.match(html, /views_clinical\.js\?v=2026\.23/);
+	assert.match(html, /ocr_review\.js\?v=2026\.24/);
+	assert.match(html, /views_clinical\.js\?v=2026\.24/);
 });
 
 test("AI panels use stable markup rather than translated warning text", () => {

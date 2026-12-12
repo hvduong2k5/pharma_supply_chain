@@ -141,18 +141,7 @@
 			PP.list("pharma_supply_chain.api.portal.list_items", { limit: 100 }),
 		]);
 
-		let draftLines = [
-			{
-				item_code:
-					(
-						catalogItems.find((i) => i.pharma_is_prescription_drug) ||
-						catalogItems[0] ||
-						{}
-					).item_code || "",
-				prescribed_qty: 20,
-				instructions: "Uống 1 viên/lần x 2 lần/ngày sau ăn",
-			},
-		];
+		let draftLines = [{ item_code: "", prescribed_qty: 1, instructions: "" }];
 
 		function render() {
 			const tabs = [
@@ -205,6 +194,10 @@
 					<div class="pp-panel-body">
 						<div id="rx-form-err"></div>
 						<div class="pp-form-grid-3" style="margin-bottom:14px;">
+							<div class="pp-field">
+								<label class="pp-label">Họ tên bệnh nhân <span class="pp-req">*</span></label>
+								<input type="text" id="rx-patient" class="pp-input" maxlength="140" placeholder="Nhập họ tên bệnh nhân" />
+							</div>
 							<div class="pp-field">
 								<label class="pp-label">Bác sĩ kê đơn / cơ sở y tế</label>
 								<input type="text" id="rx-prescriber" class="pp-input" placeholder="BS. Trần Minh — BV Đa khoa" />
@@ -433,7 +426,7 @@
 					});
 					container.querySelectorAll(".rx-ln-qty").forEach((el) => {
 						draftLines[Number(el.getAttribute("data-idx"))].prescribed_qty = Number(
-							el.value || 1
+							el.value
 						);
 					});
 					container.querySelectorAll(".rx-ln-ins").forEach((el) => {
@@ -467,7 +460,7 @@
 					const prescVal = document.getElementById("rx-prescriber").value;
 					const dateVal = document.getElementById("rx-date").value;
 					const consentChecked = document.getElementById("rx-consent-given").checked;
-					draftLines.push({ item_code: "", prescribed_qty: 10, instructions: "" });
+					draftLines.push({ item_code: "", prescribed_qty: 1, instructions: "" });
 					render();
 					document.getElementById("rx-patient").value = patientVal;
 					document.getElementById("rx-prescriber").value = prescVal;
@@ -513,6 +506,18 @@
 								: 0,
 							items: draftLines.filter((l) => l.item_code),
 						};
+						if (!payload.patient_name)
+							throw new Error("Vui lòng nhập họ tên bệnh nhân.");
+						if (!payload.items.length)
+							throw new Error("Vui lòng chọn ít nhất một thuốc trong đơn.");
+						if (
+							payload.items.some(
+								(line) =>
+									!Number.isFinite(line.prescribed_qty) ||
+									line.prescribed_qty <= 0
+							)
+						)
+							throw new Error("Số lượng kê phải lớn hơn 0.");
 						const res = await PP.call(
 							"pharma_supply_chain.api.portal.create_prescription",
 							{ payload }
@@ -1288,16 +1293,13 @@
 
 								${
 									activeDoc.ai_interaction_warning
-										? `<div data-scan-stage="safety" style="margin-bottom:16px;border-radius:6px;overflow:hidden;">${activeDoc.ai_interaction_warning}</div>`
+										? `<div data-scan-stage="safety" style="margin-bottom:16px;border-radius:6px;overflow:hidden;">${PP.cleanInteractionWarning(
+												activeDoc.ai_interaction_warning
+										  )}</div>`
 										: `<div data-scan-stage="safety" style="margin-bottom:16px;padding:10px 12px;border-left:4px solid #64748b;background:#f8fafc;color:#334155;border-radius:6px;">
-											<strong>Kiểm tra tương tác thuốc: Chưa khả dụng / chưa được đánh giá (${PP.escape(
-												PP.statusLabel(
-													activeDoc.interaction_check_status ||
-														"Not Assessed"
-												)
-											)})</strong>
+											<strong>Kiểm tra tương tác thuốc: Chưa được đánh giá</strong>
 											<div style="margin-top:4px;font-size:var(--pp-text-sm);">
-												Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt; hệ thống không dùng kết quả AI/giả lập làm cảnh báo tương tác. Không có cảnh báo không đồng nghĩa với an toàn — dược sĩ bắt buộc tự rà soát lâm sàng.
+												Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt. Không có cảnh báo không đồng nghĩa với an toàn — dược sĩ bắt buộc tự rà soát lâm sàng trước khi xác minh.
 											</div>
 										</div>`
 								}
@@ -1635,7 +1637,7 @@
 																		canCreateDocuments
 																			? ""
 																			: "disabled"
-																  }>▤ Tạo hóa đơn nháp →</button>`
+																  }>▤ Tạo hóa đơn</button>`
 																: ""
 														}`
 													: `<span class="pp-help">Chỉ dược sĩ mới được lập đơn thuốc / hóa đơn từ phiên quét AI.</span>`
@@ -2498,12 +2500,13 @@
 							"pharma_supply_chain.api.prescription_ai.create_sales_invoice_from_scan",
 							{
 								docname: activeDoc.name,
+								submit: 0,
 							}
 						);
 						PP.toast(
 							res.docstatus === 1
 								? `Đã tạo và ghi sổ hóa đơn ${res.sales_invoice}!`
-								: `Đã tạo hóa đơn nháp ${res.sales_invoice} — vui lòng mở hóa đơn để ghi sổ và trừ kho.`
+								: `Đã tạo hóa đơn ${res.sales_invoice} — vui lòng nhập giá, lưu hóa đơn rồi thanh toán.`
 						);
 						await PP.refreshBootstrap();
 						PP.navigate("sales-invoices", res.sales_invoice);

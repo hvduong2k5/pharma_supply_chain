@@ -1078,13 +1078,12 @@ def _mock_scan_result():
 
 def _format_warning_html(operational_notices, etc_items, interaction_status="Not Assessed"):
 	"""Render deterministic interaction status (Not Assessed) plus operational notices only (#54)."""
-	status_text = frappe.utils.escape_html(str(interaction_status or "Not Assessed"))
 	interaction_block = (
 		'<div style="padding:10px 12px;border-left:4px solid #64748b;background:#f8fafc;color:#334155;">'
-		f"<strong>Kiểm tra tương tác thuốc: Chưa được đánh giá ({status_text})</strong>"
-		'<div style="margin-top:4px;font-size:12px;">'
-		"Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt; hệ thống không dùng kết quả AI/mock "
-		"làm cảnh báo tương tác. Không có cảnh báo không đồng nghĩa với an toàn — Dược sĩ bắt buộc tự "
+		"<strong>Kiểm tra tương tác thuốc: Chưa được đánh giá</strong>"
+		'<div style="margin-top:4px;font-size:14px;">'
+		"Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt. "
+		"Không có cảnh báo không đồng nghĩa với an toàn — dược sĩ bắt buộc tự "
 		"rà soát lâm sàng trước khi xác minh."
 		"</div>"
 		"</div>"
@@ -1959,7 +1958,7 @@ def _diff_prescription_vs_scan(rx_items, scan_items) -> list[str]:
 
 
 @frappe.whitelist(methods=["POST"])
-def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
+def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = "", submit: int | None = None):
 	with _scan_transition_lock(docname) as locked_row:
 		scan_doc = frappe.get_doc("Prescription Scan", docname)
 		scan_doc.check_permission("write")
@@ -2180,7 +2179,15 @@ def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 
 		assert_prescription_allowed(inv.items, inv.get("pharma_prescription"), invoice_name=inv.name)
 		inv.insert()
-		if cint(frappe.db.get_single_value("Pharmacy Settings", "auto_submit_scan_invoice")):
+		should_submit = (
+			cint(frappe.db.get_single_value("Pharmacy Settings", "auto_submit_scan_invoice"))
+			if submit is None
+			else cint(submit)
+		)
+		if should_submit:
+			from pharma_supply_chain.api.portal import _validate_invoice_for_sale
+
+			_validate_invoice_for_sale(inv)
 			inv.submit()
 		scan_doc.sales_invoice = inv.name
 		scan_doc.scan_status = "Invoiced" if inv.docstatus == 1 else "Invoice Draft"

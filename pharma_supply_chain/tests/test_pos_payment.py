@@ -14,8 +14,10 @@ from pharma_supply_chain.api.portal import (
 	create_sales_invoice,
 	get_invoice_payment_options,
 	get_pos_catalog,
+	get_sales_invoice,
 	pos_checkout,
 	record_sales_invoice_payment,
+	save_sales_invoice,
 )
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.test_prescription_ai import (
@@ -303,6 +305,38 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 
 	# --- #95 Payment Entry recording ---
 
+	def test_create_review_save_then_payment_is_the_only_paid_transition(self):
+		before = _bin_qty(AVAIL_ITEM)
+		inv = self._make_invoice(submit=0)
+		self.assertEqual(_bin_qty(AVAIL_ITEM), before)
+		self.assertEqual(inv.docstatus, 0)
+		draft = get_sales_invoice(inv.name)
+		save_sales_invoice(inv.name, [{"name": row.name, "rate": 2500} for row in draft["items"]])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 1)
+		self.assertEqual(_bin_qty(AVAIL_ITEM), before - 2)
+		self.assertNotEqual(inv.status, "Paid")
+		self.assertEqual(flt(inv.outstanding_amount), 5000)
+		record_sales_invoice_payment(invoice=inv.name, amount=5000, paid_to=self._cash_account())
+		inv.reload()
+		self.assertEqual(inv.status, "Paid")
+
+	def test_save_rejects_missing_price_and_unknown_rows(self):
+		inv = self._make_invoice(submit=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "chưa có giá bán"):
+			save_sales_invoice(inv.name, [{"name": row.name, "rate": 0} for row in inv.items])
+		with self.assertRaises(frappe.ValidationError):
+			save_sales_invoice(inv.name, [{"name": "other-row", "rate": 2000}])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 0)
+
+	def test_save_rechecks_aggregate_stock_with_clear_error(self):
+		inv = self._make_invoice(qty=_bin_qty(AVAIL_ITEM) + 1, submit=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "Không đủ tồn bán được"):
+			save_sales_invoice(inv.name, [{"name": row.name, "rate": 2000} for row in inv.items])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 0)
+
 	def test_full_payment_clears_outstanding(self):
 		inv = self._make_invoice()
 		self.assertEqual(flt(inv.outstanding_amount), 4000.0)
@@ -425,9 +459,16 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 					"roles": [{"role": "Pharma Pharmacist"}],
 				}
 			).insert(ignore_permissions=True)
-		inv = self._make_invoice()
+		inv = self._make_invoice(submit=0)
 		account = self._cash_account()
 		frappe.set_user(user)
+		self.assertEqual(get_sales_invoice(inv.name)["docstatus"], 0)
+		self.assertTrue(frappe.has_permission("Item", "read"))
+		self.assertFalse(frappe.has_permission("Item", "write"))
+		save_sales_invoice(inv.name, [{"name": row.name, "rate": 2000} for row in inv.items])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 1)
+		self.assertNotEqual(inv.status, "Paid")
 		self.assertNotIn("Accounts User", frappe.get_roles())
 		self.assertTrue(_compute_capabilities(frappe.get_roles())["can_record_payment"])
 		self.assertTrue(get_invoice_payment_options(inv.name)["can_pay"])

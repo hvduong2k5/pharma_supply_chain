@@ -395,7 +395,11 @@ def setup_pharma_defaults():
 		),
 		(
 			"Item",
-			(("Stock Manager", ("select", "read", "create", "write")),),
+			(
+				("Stock Manager", ("select", "read", "create", "write")),
+				# ERPNext checks Item read access while validating invoice rows.
+				("Pharma Pharmacist", ("select", "read")),
+			),
 		),
 		(
 			"Customer",

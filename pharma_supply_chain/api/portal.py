@@ -7,6 +7,7 @@ so RBAC permissions, Stock Ledger, GL Entries, FEFO bundles, and pharma_supply_c
 
 import json
 import re
+from math import isfinite
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -477,10 +478,13 @@ def list_items(
 	active_only: int = 0,
 	limit: int = 20,
 	start: int = 0,
+	materials_only: int = 0,
 ):
 	_require_authenticated()
 	settings = _get_settings_dict()
 	filters = [["is_stock_item", "=", 1]]
+	if cint(materials_only):
+		filters.append(["item_group", "in", list(NON_DRUG_ITEM_GROUPS)])
 
 	if cint(active_only):
 		filters.append(["disabled", "=", 0])
@@ -519,6 +523,7 @@ def list_items(
 		"""select count(*) from `tabItem`
 		   where is_stock_item = 1
 		     and (%(active_only)s = 0 or IFNULL(disabled, 0) = 0)
+		     and (%(materials_only)s = 0 or item_group in %(non_drug_groups)s)
 		     and (%(item_group)s = '' or item_group = %(item_group)s)
 		     and (
 		          %(rx_flag)s = ''
@@ -536,6 +541,7 @@ def list_items(
 		     )""",
 		{
 			"active_only": 1 if cint(active_only) else 0,
+			"materials_only": 1 if cint(materials_only) else 0,
 			"item_group": item_group or "",
 			"rx_flag": rx_flag,
 			"non_drug_groups": NON_DRUG_ITEM_GROUPS,
@@ -711,6 +717,8 @@ def save_item(payload: str | dict):
 		doc.item_code = item_code
 		doc.is_stock_item = 1
 
+	old_tracking = (cint(doc.has_batch_no), cint(doc.has_serial_no))
+
 	for field in (
 		"item_name",
 		"item_group",
@@ -728,6 +736,14 @@ def save_item(payload: str | dict):
 	for flag_field in ("has_batch_no", "has_expiry_date", "has_serial_no", "pharma_is_prescription_drug"):
 		if flag_field in data:
 			doc.set(flag_field, cint(data.get(flag_field)))
+
+	tracking = (cint(doc.has_batch_no), cint(doc.has_serial_no))
+	# Keep existing dual-tracked records intact; never silently migrate stock history.
+	legacy_unchanged = bool(is_existing and old_tracking == (1, 1) and tracking == old_tracking)
+	if tracking not in ((1, 0), (0, 1)) and not legacy_unchanged:
+		frappe.throw(_("Vui lòng chọn đúng một cách theo dõi: Lô hoặc Số sê-ri."))
+	if is_existing and any(old_tracking) and tracking != old_tracking:
+		frappe.throw(_("Không đổi cách theo dõi của mặt hàng đã quản lý lô/sê-ri. Hãy tạo mã hàng mới."))
 
 	if cint(doc.has_batch_no):
 		doc.create_new_batch = 1
@@ -1440,6 +1456,8 @@ def create_prescription(payload: str | dict):
 	frappe.has_permission("Prescription", "create", throw=True)
 	data = frappe._dict(_parse_json(payload, {}))
 	items = _parse_json(data.get("items"), [])
+	if not (data.get("patient_name") or "").strip():
+		frappe.throw(_("Vui lòng nhập họ tên bệnh nhân."))
 	if not items:
 		frappe.throw(_("Đơn thuốc cần ít nhất 1 dòng thuốc."))
 
@@ -1447,8 +1465,8 @@ def create_prescription(payload: str | dict):
 	for r in items:
 		code = (r.get("item_code") or "").strip()
 		qty = flt(r.get("prescribed_qty") or r.get("qty"))
-		if not code:
-			continue
+		if not code or not isfinite(qty) or qty <= 0:
+			frappe.throw(_("Mỗi dòng đơn thuốc phải có mã thuốc và số lượng lớn hơn 0."))
 		uom = r.get("uom") or frappe.db.get_value("Item", code, "stock_uom") or "Viên"
 		rx_rows.append(
 			{
@@ -2034,16 +2052,102 @@ def create_sales_invoice(payload: str | dict):
 	assert_prescription_allowed(inv.items, data.get("pharma_prescription"))
 	inv.insert()
 	if cint(data.get("submit", 1)):
+		_validate_invoice_for_sale(inv)
 		inv.submit()
 
 	return {"name": inv.name, "docstatus": inv.docstatus, "grand_total": inv.grand_total}
 
 
+def _validate_invoice_for_sale(doc):
+	"""Friendly prechecks only; ERPNext submit remains authoritative for stock/valuation."""
+	if cint(doc.is_return):
+		return
+	sales_wh, company = _require_valid_sales_warehouse(_get_settings_dict())
+	if doc.company != company or not cint(doc.update_stock):
+		frappe.throw(_("Hóa đơn phải xuất kho bán hàng của đúng công ty đã cấu hình."))
+	totals = {}
+	batch_totals = {}
+	for row in doc.items:
+		if not isfinite(flt(row.rate)) or flt(row.rate) <= 0:
+			frappe.throw(
+				_(
+					"Mặt hàng {0} chưa có giá bán. Vui lòng nhập đơn giá lớn hơn 0 trước khi lưu hóa đơn."
+				).format(row.item_code)
+			)
+		if flt(row.qty) <= 0 or row.warehouse != sales_wh:
+			frappe.throw(
+				_("Mặt hàng {0} phải có số lượng lớn hơn 0 và xuất từ kho {1}.").format(
+					row.item_code, sales_wh
+				)
+			)
+		if not frappe.db.exists("Item", {"name": row.item_code, "disabled": 0}):
+			frappe.throw(_("Mặt hàng {0} không tồn tại hoặc đã bị vô hiệu hóa.").format(row.item_code))
+		qty = flt(row.qty) * (flt(row.conversion_factor) or 1)
+		totals[row.item_code] = totals.get(row.item_code, 0) + qty
+		if row.batch_no:
+			key = (row.item_code, row.batch_no)
+			batch_totals[key] = batch_totals.get(key, 0) + qty
+	for code, needed in totals.items():
+		available, _batch, _expiry = _find_fefo_batch(code, sales_wh)
+		if needed > flt(available) + 1e-6:
+			frappe.throw(
+				_(
+					"Không đủ tồn bán được cho {0} tại {1}: cần {2}, hiện có {3} (đã trừ giữ chỗ). Hãy bổ sung/chuyển kho hợp lệ hoặc giảm số lượng."
+				).format(code, sales_wh, needed, flt(available))
+			)
+	for (code, batch), needed in batch_totals.items():
+		available = flt(
+			get_batch_qty(
+				batch_no=batch,
+				item_code=code,
+				warehouse=sales_wh,
+				for_stock_levels=True,
+				ignore_reserved_stock=False,
+			)
+		)
+		if needed > available + 1e-6:
+			frappe.throw(
+				_(
+					"Lô {0} của {1} tại {2} không đủ tồn: cần {3}, hiện có {4}. Hãy chọn lô đã phát hành còn tồn."
+				).format(batch, code, sales_wh, needed, available)
+			)
+
+
 @frappe.whitelist()
+def get_sales_invoice(name: str):
+	_require_authenticated()
+	doc = frappe.get_doc("Sales Invoice", name)
+	doc.check_permission("read")
+	return doc.as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def save_sales_invoice(name: str, items: str | list):
+	"""Review draft prices, then save/submit normally; payment is a separate action."""
+	_require_authenticated()
+	doc = frappe.get_doc("Sales Invoice", name)
+	doc.check_permission("write")
+	doc.check_permission("submit")
+	if cint(doc.docstatus) != 0 or cint(doc.is_return):
+		frappe.throw(_("Chỉ lưu được hóa đơn bán hàng chưa ghi sổ."))
+	rows = _parse_json(items, [])
+	by_name = {row.get("name"): row for row in rows}
+	if len(by_name) != len(rows) or set(by_name) != {row.name for row in doc.items}:
+		frappe.throw(_("Các dòng hóa đơn đã thay đổi. Vui lòng mở lại hóa đơn."))
+	for row in doc.items:
+		row.rate = flt(by_name[row.name].get("rate"))
+	_validate_invoice_for_sale(doc)
+	doc.save()
+	doc.submit()
+	return {"name": doc.name, "docstatus": doc.docstatus, "status": doc.status}
+
+
+@frappe.whitelist(methods=["POST"])
 def submit_sales_invoice(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("submit")
+	_validate_invoice_for_sale(doc)
 	doc.submit()
 	return {"name": doc.name, "docstatus": doc.docstatus}
 
