@@ -714,7 +714,7 @@ test("consolidated AI view retains all five tabs and the OCR autosave and skip-r
 	assert.match(clinical, /canCreateDocuments/);
 	const html = fs.readFileSync(path.join(root, "www/pharma.html"), "utf8");
 	assert.match(html, /ocr_review\.js\?v=2026\.25/);
-	assert.match(html, /views_clinical\.js\?v=2026\.25/);
+	assert.match(html, /views_clinical\.js\?v=2026\.26/);
 });
 
 test("AI panels use stable markup rather than translated warning text", () => {
