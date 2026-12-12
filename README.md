@@ -90,20 +90,49 @@ cd apps/pharma_supply_chain
 
 > **Lưu ý khi dùng Docker trên Windows:** Nếu bạn chỉ kéo code giao diện/API mới mà không thay đổi schema DocType, có thể bỏ qua lệnh `bench migrate` và chỉ chạy `install_custom_fields` + `bench build` + `clear-cache` để tránh bước `Removing orphan doctypes` quét thư mục bind-mount NTFS lâu.
 
-### Bước 4: Nạp dữ liệu Demo chuẩn (Idempotent)
+### Bước 4: Dữ liệu mẫu tự động khi cài đặt (khuyến nghị)
 
-Script `demo_full.seed_all` được thiết kế **idempotent** (chạy lại nhiều lần không gây trùng dữ liệu):
+Khi cài app, `after_install` tự nạp **61 mặt hàng thật** từ bảng giá Bệnh viện Đa khoa Văn Bàn (Sở Y tế Lào Cai) thay vì import toàn bộ 54.000 dòng danh mục quốc gia. Dữ liệu gồm:
+
+- **Đơn vị tính thật:** Viên, Vỉ, Hộp, Cái, Ống, Lọ, Gói, Chai, Bộ, Đôi, Test, Lít, Gam…
+- **Nhóm hàng:** Thuốc không kê đơn (OTC), Thuốc kê đơn (ETC), Vật tư y tế, Thiết bị y tế, Hóa chất xét nghiệm.
+- **Nhà cung cấp thật:** Dược Hậu Giang (DHG Pharma), Imexpharm, Danameco, Omron Healthcare Việt Nam, B. Braun Việt Nam, Roche Diagnostics Việt Nam.
+- **Giá bán theo bảng giá gốc**, giá mua mẫu bằng 72% giá bán (làm tròn) để có biên lợi nhuận thực tế.
+- **Tồn kho thật:** phiếu nhập kho vào Kho Cách Ly → duyệt lô (`Pharma Batch Release`) → chuyển kho bán hàng; 44 lô có hạn dùng và 21 số sê-ri thiết bị.
+
+Seeder **idempotent** (chạy lại không nhân đôi dữ liệu). Chạy lại thủ công khi cần:
 
 ```bash
-# Nạp công ty, 3 kho GSP/GPP, 5 mặt hàng mẫu, 6 lô mẫu, Quầy POS và 3 tài khoản RBAC
+bench --site pharma.localhost execute pharma_supply_chain.demo_catalog.seed_demo_catalog
+```
+
+Tắt dữ liệu mẫu (site thật, tự nhập danh mục):
+
+```bash
+bench --site pharma.localhost set-config pharma_seed_demo_catalog_on_install 0
+```
+
+Vẫn muốn nhập toàn bộ danh mục quốc gia `ds-thuoc.xlsx` (54k dòng, không có giá/tồn):
+
+```bash
+bench --site pharma.localhost set-config pharma_import_full_catalog_on_install 1
+bench --site pharma.localhost execute pharma_supply_chain.catalog_import.import_drug_catalog
+```
+
+> Seeder chỉ tạo giá và tồn khi công ty mặc định dùng tiền tệ **VND**; nếu không, app vẫn tạo mặt hàng nhưng bỏ qua giá/tồn và ghi cảnh báo.
+
+### Bước 4b (tùy chọn): Bộ demo nâng cao cho `pharma.localhost`
+
+Script `demo_full.seed_all` bổ sung Quầy POS, 5 mặt hàng/lô kịch bản xấu (lô quá hạn, lô Hold, lô cận hạn) và 3 tài khoản RBAC. Script cũng **idempotent**:
+
+```bash
 bench --site pharma.localhost execute pharma_supply_chain.demo_full.seed_all
 
 # Kích hoạt bộ quét cảnh báo cận hạn để tạo sẵn Notification Log & ToDo
 bench --site pharma.localhost execute pharma_supply_chain.alerts.run_expiry_alert_now
 ```
 
-**Dữ liệu mẫu được khởi tạo gồm:**
-- **Công ty & 3 Kho:** `Nhà thuốc Pharma Demo` (`PD`), `Kho Cách Ly - PD`, `Kho Bán Hàng - PD`, `Kho Chờ Đánh Giá / Thu Hồi - PD`.
+**Dữ liệu bổ sung gồm:**
 - **5 Mặt hàng & Bảng giá VND:** `PARA-500` (OTC, Batch, `Viên`/`Vỉ=10`/`Hộp=100`), `AMOX-500` (ETC kê đơn, Batch), `IBU-400` (OTC, Batch), `OMRON-BP` (Thiết bị y tế theo Serial `OMRON-001`, `OMRON-002`), `MASK-MED` (Vật tư y tế).
 - **6 Lô mẫu:** `BATCH-EXPIRED` (`Quarantine`, quá hạn), `BATCH-HOLD` (`Hold`), `BATCH-NEAR` (`Released`, +20 ngày), `BATCH-FAR` (`Released`, +540 ngày), `BATCH-AMOX-01` (`Released`), `BATCH-IBU-01` (`Released`).
 - **3 Tài khoản nghiệp vụ mẫu:** `thukho@pharma.local` (Thủ kho), `duocsi@pharma.local` (Dược sĩ), `quanly@pharma.local` (Quản lý) — xem hoặc tùy chỉnh thông tin khởi tạo tài khoản mẫu tại `pharma_supply_chain/demo_full.py`.
@@ -203,8 +232,9 @@ pharma_supply_chain/
 │   ├── dispensing.py                   # Kiểm soát xuất bán thuốc kê đơn (ETC)
 │   ├── quality.py                      # Chốt chặn Kho Cách Ly & Kho Trả Hàng
 │   ├── setup.py                        # Custom Fields, Role Profiles, Custom DocPerms, Stock Settings FEFO
-│   ├── demo_full.py                    # Idempotent demo data seeder
-│   └── tests/                          # 79 Automated Integration Tests (4 suites)
+│   ├── demo_catalog.py                 # Curated 61-item Vietnamese catalog + stock/serial seeder (after_install)
+│   ├── demo_full.py                    # Idempotent advanced demo seeder for pharma.localhost
+│   └── tests/                          # Automated unit/integration tests
 └── .github/workflows/ci.yml            # GitHub Actions CI (Frappe + ERPNext v16)
 ```
 

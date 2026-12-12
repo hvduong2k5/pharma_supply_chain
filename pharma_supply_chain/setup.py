@@ -311,14 +311,25 @@ def after_install():
 		if frappe.db.exists("DocType", doctype):
 			frappe.db.updatedb(doctype)
 
-	from pharma_supply_chain.catalog_import import import_drug_catalog
+	# A new site gets a small, realistic Vietnamese catalog (units, groups,
+	# suppliers, prices, batches, stock, serial numbers) instead of the whole
+	# 54k-row national list. Set pharma_seed_demo_catalog_on_install = 0 to skip.
+	if frappe.conf.get("pharma_seed_demo_catalog_on_install", 1) not in (0, "0", False):
+		from pharma_supply_chain.demo_catalog import seed_demo_catalog
 
-	import_drug_catalog()
+		summary = seed_demo_catalog()
+		frappe.logger("pharma").info("Seeded demo catalog: %s", summary)
 
-	if frappe.conf.get("pharma_load_dav_updates_on_install", 1) not in (0, "0", False):
-		from pharma_supply_chain.dav_import import apply_updates_file
+	# The full national catalog remains an explicit opt-in for production sites.
+	if frappe.conf.get("pharma_import_full_catalog_on_install", 0) in (1, "1", True):
+		from pharma_supply_chain.catalog_import import import_drug_catalog
 
-		apply_updates_file(apply=True)
+		import_drug_catalog()
+
+		if frappe.conf.get("pharma_load_dav_updates_on_install", 1) not in (0, "0", False):
+			from pharma_supply_chain.dav_import import apply_updates_file
+
+			apply_updates_file(apply=True)
 
 
 def setup_pharma_defaults():
@@ -471,11 +482,39 @@ def setup_pharma_defaults():
 					for ptype in ptypes:
 						update_permission_property(target_dt, role, 0, ptype, 1)
 
-	for uom_name in ("Viên", "Vỉ", "Hộp", "Cái"):
+	for uom_name in (
+		"Viên",
+		"Vỉ",
+		"Hộp",
+		"Cái",
+		"Ống",
+		"Lọ",
+		"Gói",
+		"Chai",
+		"Bộ",
+		"Tuýp",
+		"Cuộn",
+		"Sợi",
+		"Lít",
+		"Kg",
+		"ml",
+		"Túi",
+		"Miếng",
+		"Can",
+		"Thùng",
+		"Tờ",
+		"Đôi",
+		"Gam",
+		"Test",
+	):
 		if not frappe.db.exists("UOM", uom_name):
-			frappe.get_doc({"doctype": "UOM", "uom_name": uom_name, "must_be_whole_number": 1}).insert(
-				ignore_permissions=True
-			)
+			frappe.get_doc(
+				{
+					"doctype": "UOM",
+					"uom_name": uom_name,
+					"must_be_whole_number": 0 if uom_name in ("Lít", "Kg", "ml", "Gam") else 1,
+				}
+			).insert(ignore_permissions=True)
 
 	parent_group = None
 	if frappe.db.exists("Item Group", "All Item Groups"):
@@ -489,6 +528,7 @@ def setup_pharma_defaults():
 			"Thuốc không kê đơn (OTC)",
 			"Thiết bị y tế",
 			"Vật tư y tế",
+			"Hóa chất xét nghiệm",
 		):
 			if not frappe.db.exists("Item Group", group_name):
 				frappe.get_doc(
