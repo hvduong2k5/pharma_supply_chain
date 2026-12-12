@@ -293,6 +293,88 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 			self.assertNotIn(hidden, by_code)
 		self.assertTrue(all(flt(row["available_qty"]) > 0 for row in catalog["items"]))
 
+	def _make_fefo_item(self, batches):
+		"""Batch item with ``batches`` = [(suffix, expiry_offset, status, qty)] in S_WH."""
+		suffix = frappe.generate_hash(length=6).upper()
+		code = f"ZZ95-FEFO-{suffix}"
+		_ensure_item_forced(
+			code,
+			item_name=f"ZZ95 FEFO Drug {suffix}",
+			ingredient=f"zz95-fefo-{suffix.lower()}",
+			has_batch_no=1,
+			create_new_batch=0,
+			has_expiry_date=1,
+			shelf_life_in_days=365,
+		)
+		names = {}
+		rows = []
+		for label, offset, status, qty in batches:
+			batch_id = f"ZZ95-{label}-{suffix}"
+			names[label] = batch_id
+			frappe.get_doc(
+				{
+					"doctype": "Batch",
+					"batch_id": batch_id,
+					"item": code,
+					"expiry_date": add_days(today(), offset),
+				}
+			).insert(ignore_permissions=True)
+			frappe.db.set_value("Batch", batch_id, "pharma_quality_status", status)
+			rows.append(
+				{
+					"item_code": code,
+					"t_warehouse": S_WH,
+					"qty": qty,
+					"uom": "Viên",
+					"basic_rate": 1000,
+					"batch_no": batch_id,
+					"use_serial_batch_fields": 1,
+				}
+			)
+		_stock_entry(rows)
+		return code, names
+
+	def test_pos_fefo_skips_held_nearest_batch(self):
+		# Regression (found while recording the demo): the nearest-expiry
+		# batch is on Hold in the sales warehouse, the next batch is
+		# Released with enough stock. POS used to leave batch_no empty,
+		# ERPNext FEFO picked the held batch, and the quality guard
+		# blocked the whole sale.
+		code, names = self._make_fefo_item([("HOLDNEAR", 20, "Hold", 20), ("RELFAR", 180, "Released", 20)])
+		receipt = pos_checkout(
+			customer=CUSTOMER,
+			items=[{"item_code": code, "qty": 5, "rate": 1000}],
+		)
+		self.assertTrue(receipt["name"])
+		self.assertEqual(receipt["deducted_items"][0]["batches"], [names["RELFAR"]])
+
+	def test_pos_fefo_splits_across_released_batches_skipping_hold(self):
+		code, names = self._make_fefo_item(
+			[
+				("HOLDNEAR", 20, "Hold", 20),
+				("RELNEAR", 60, "Released", 3),
+				("RELFAR", 180, "Released", 20),
+			]
+		)
+		receipt = pos_checkout(
+			customer=CUSTOMER,
+			items=[{"item_code": code, "qty": 5, "rate": 1000}],
+		)
+		used = [batch for row in receipt["deducted_items"] for batch in row["batches"]]
+		self.assertEqual(used, [names["RELNEAR"], names["RELFAR"]])
+		self.assertEqual(
+			[row["stock_qty"] for row in receipt["deducted_items"]],
+			[3.0, 2.0],
+		)
+
+	def test_pos_fefo_still_blocks_when_only_held_stock(self):
+		code, _names = self._make_fefo_item([("HOLDONLY", 20, "Hold", 20)])
+		with self.assertRaises(frappe.ValidationError):
+			pos_checkout(
+				customer=CUSTOMER,
+				items=[{"item_code": code, "qty": 5, "rate": 1000}],
+			)
+
 	def test_pos_checkout_rechecks_stock_at_payment(self):
 		receipt = pos_checkout(
 			customer=CUSTOMER,

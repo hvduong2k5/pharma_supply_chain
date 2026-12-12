@@ -19,10 +19,12 @@ from pharma_supply_chain.alerts import get_near_expiry_card_count
 from pharma_supply_chain.api.catalog_masters import ITEM_GROUP_MANAGE_ROLES, UOM_MANAGE_ROLES
 from pharma_supply_chain.api.customers import CUSTOMER_MANAGER_ROLES, CUSTOMER_UPDATE_ROLES
 from pharma_supply_chain.api.prescription_ai import (
+	_allocate_fefo_batches,
 	_count_available_serials,
 	_find_available_serials,
 	_find_fefo_batch,
 	_parse_serial_list,
+	_valid_fefo_batches,
 	_validate_serial_qty,
 	match_drug,
 )
@@ -2755,13 +2757,15 @@ def pos_checkout(
 	# availability shown in the catalog may have changed since page load.
 	demand = {}
 	avail_cache = {}
+	allocated_batches = {}
 	for row_idx, r in enumerate(cart, start=1):
 		code = (r.get("item_code") or "").strip()
 		qty = flt(r.get("qty"))
 		if not code or qty <= 0:
 			frappe.throw(_("Dòng {0} trong giỏ không có mã hàng hoặc số lượng <= 0.").format(row_idx))
 		meta = (
-			frappe.db.get_value("Item", code, ["stock_uom", "has_serial_no"], as_dict=True) or frappe._dict()
+			frappe.db.get_value("Item", code, ["stock_uom", "has_serial_no", "has_batch_no"], as_dict=True)
+			or frappe._dict()
 		)
 		stock_uom = meta.get("stock_uom") or "Viên"
 		chosen_uom = (r.get("uom") or stock_uom).strip()
@@ -2793,25 +2797,62 @@ def pos_checkout(
 			"rate": rate,
 			"warehouse": r.get("warehouse") or target_wh,
 		}
-		# Allow optional explicit batch_no (e.g. negative demo test), otherwise leave empty so ERPNext FEFO picks earliest expiry!
+		# Explicit batch_no stays as sent (e.g. negative demo test: selling
+		# a held batch by name must still be blocked by the quality guard).
 		if r.get("batch_no"):
 			entry["batch_no"] = r.get("batch_no")
 			entry["use_serial_batch_fields"] = 1
+			inv.append("items", entry)
 		elif cint(meta.get("has_serial_no")):
 			serials = r.get("serial_no")
 			if not serials:
-				active_serials = frappe.get_all(
+				serial_rows = frappe.get_all(
 					"Serial No",
 					filters={"item_code": code, "warehouse": entry["warehouse"], "status": "Active"},
-					pluck="name",
+					fields=["name", "batch_no"],
 					order_by="creation asc",
-					limit=cint(qty) or 1,
 				)
-				serials = "\n".join(active_serials)
+				if cint(meta.get("has_batch_no")):
+					# Skip serials sitting in Hold/Quarantine/Recalled/expired
+					# batches, same FEFO sellable rule as batch items below.
+					sellable = {b.name for b in _valid_fefo_batches(code)}
+					serial_rows = [s for s in serial_rows if not s.batch_no or s.batch_no in sellable]
+				serials = "\n".join(s.name for s in serial_rows[: cint(qty) or 1])
 			if serials:
 				entry["serial_no"] = serials
 				entry["use_serial_batch_fields"] = 1
-		inv.append("items", entry)
+			inv.append("items", entry)
+		elif cint(meta.get("has_batch_no")):
+			# Allocate sellable batches explicitly in FEFO order. Leaving
+			# batch_no empty lets ERPNext pick the earliest-expiry batch
+			# regardless of pharma_quality_status, so a held nearest-expiry
+			# batch blocked the whole sale even when the next batch had
+			# enough stock.
+			alloc_key = (code, entry["warehouse"])
+			allocations = _allocate_fefo_batches(
+				code,
+				entry["warehouse"],
+				qty * cf,
+				allocated=allocated_batches.setdefault(alloc_key, {}),
+			)
+			if sum(alloc_qty for _batch, alloc_qty in allocations) < qty * cf - 1e-9:
+				frappe.throw(
+					_("Tồn khả dụng của {0} tại kho {1} không đủ (cần {2}, còn {3}).").format(
+						code, entry["warehouse"], flt(qty * cf), flt(avail_cache[code])
+					)
+				)
+			for batch_no, alloc_qty in allocations:
+				inv.append(
+					"items",
+					{
+						**entry,
+						"qty": alloc_qty / cf if cf else alloc_qty,
+						"batch_no": batch_no,
+						"use_serial_batch_fields": 1,
+					},
+				)
+		else:
+			inv.append("items", entry)
 
 	assert_prescription_allowed(inv.items, prescription)
 
