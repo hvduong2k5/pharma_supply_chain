@@ -132,7 +132,9 @@ def apply_ocr_patient_name(doc, result):
 	bbox = result.get("patient_name_bbox")
 	doc.patient_name_bbox = dumps(bbox) if bbox is not None else None
 	existing_name = (doc.get("patient_name") or "").strip()
-	name_mismatch = bool(existing_name and _normalize_patient_name(existing_name) != _normalize_patient_name(patient_name))
+	name_mismatch = bool(
+		existing_name and _normalize_patient_name(existing_name) != _normalize_patient_name(patient_name)
+	)
 	doc.patient_name_needs_review = 1 if confidence is None or flt(confidence) < 0.7 or name_mismatch else 0
 	if not existing_name:
 		doc.patient_name = patient_name
@@ -176,9 +178,9 @@ def hard_errors(doc, *, matching=False) -> list[str]:
 					summarize_availability(row.get("matched_item"), sales_warehouse).get("available_qty")
 				)
 				qty = flt(row.get("qty"))
-				if qty >= available:
+				if qty > available:
 					errors.append(
-						f"Dòng {index}: số lượng yêu cầu ({qty:g}) phải nhỏ hơn tồn khả dụng ({available:g}) "
+						f"Dòng {index}: số lượng yêu cầu ({qty:g}) không được vượt quá tồn khả dụng ({available:g}) "
 						"hoặc đánh dấu bỏ qua dòng thuốc."
 					)
 	return errors
@@ -234,12 +236,18 @@ def validate_review(doc, previous):
 				for field in ("needs_review", "field_confidence", "page", "bbox"):
 					if (row.get(field) or "") != (old.get(field) or "" if old else ""):
 						frappe.throw(_("Không được sửa metadata confidence/trang."))
-				if (row.get("review_selected_item") or "") != (old.get("review_selected_item") or "" if old else ""):
+				if (row.get("review_selected_item") or "") != (
+					old.get("review_selected_item") or "" if old else ""
+				):
 					frappe.throw(_("Dùng giao diện review OCR để chọn mặt hàng."), frappe.PermissionError)
 				if row.get("reviewed") and (not old or not old.get("reviewed")):
 					frappe.throw(_("Dùng API review để xác nhận dòng thuốc."))
-				if not INTERNAL.get() and old and any(
-					row.get(k) != old.get(k) for k in ("extracted_drug_name", "qty", "dosage_instruction")
+				if (
+					not INTERNAL.get()
+					and old
+					and any(
+						row.get(k) != old.get(k) for k in ("extracted_drug_name", "qty", "dosage_instruction")
+					)
 				):
 					row.reviewed = 0
 					row.needs_review = 1
@@ -516,7 +524,10 @@ def review_line(name: str, expected_modified: str, row_name: str, values: str | 
 	row.reviewed = 0 if cint(row.get("unreadable")) else 1
 	if (row.get("extracted_drug_name") or "") != previous_drug_name:
 		row.matched_item = None
-		row.review_selected_item = None
+		# A selection made in this same review call was chosen against the
+		# new name; only clear selections from earlier calls on rename.
+		if "selected_item" not in values:
+			row.review_selected_item = None
 		row.resolution_status = "Unresolved"
 		row.resolution_reason = None
 		row.match_status = "No Match"
@@ -551,7 +562,9 @@ def update_patient_name(
 	before_name = doc.get("patient_name") or ""
 	if value != before_name and (doc.get("prescription") or doc.get("sales_invoice")):
 		frappe.throw(
-			_("Phiên quét đã liên kết đơn thuốc/hóa đơn; không thể sửa tên bệnh nhân. Tạo phiên mới nếu cần."),
+			_(
+				"Phiên quét đã liên kết đơn thuốc/hóa đơn; không thể sửa tên bệnh nhân. Tạo phiên mới nếu cần."
+			),
 			frappe.PermissionError,
 		)
 	doc.patient_name = value
@@ -603,7 +616,9 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 				disabled = frappe.db.get_value("Item", selected_code, "disabled")
 				if disabled is None or cint(disabled):
 					frappe.throw(_("Mặt hàng đã chọn trong review OCR không còn khả dụng."))
-			resolved_code = selected_code or ai._resolve_matched_item(row.as_dict()) or match_result["matched_item"]
+			resolved_code = (
+				selected_code or ai._resolve_matched_item(row.as_dict()) or match_result["matched_item"]
+			)
 			if selected_code:
 				row.matched_item = selected_code
 				row.match_status = "Manual"

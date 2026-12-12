@@ -2,6 +2,7 @@
 
 import io
 import math
+import re
 
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
@@ -60,6 +61,29 @@ def _validate_bbox(bbox):
 	return bbox
 
 
+def _normalize_qty(value):
+	"""Best-effort numeric quantity from OCR output.
+
+	Gemini frequently returns quantities as strings ("20", "20 viên").
+	Parseable positive numbers become floats; anything else stays None
+	so the row is routed to human review instead of failing the scan.
+	"""
+	if isinstance(value, bool):
+		return None
+	if isinstance(value, (int, float)):
+		return float(value) if math.isfinite(value) and value > 0 else None
+	if isinstance(value, str):
+		match = re.search(r"\d+(?:[.,]\d+)?", value)
+		if not match:
+			return None
+		try:
+			parsed = float(match.group(0).replace(",", "."))
+		except ValueError:
+			return None
+		return parsed if parsed > 0 else None
+	return None
+
+
 def validate_result(result: dict, page: int) -> dict:
 	"""Unknown/missing values stay null. Missing confidence never means certainty."""
 	if not isinstance(result, dict) or not isinstance(result.get("items"), list):
@@ -94,12 +118,7 @@ def validate_result(result: dict, page: int) -> dict:
 			if value is not None and (not isinstance(value, str) or len(value) > limit):
 				raise ValueError("Invalid OCR string")
 			row[key] = value.strip() or None if value is not None else None
-		qty = entry.get("qty")
-		if qty is not None and (
-			isinstance(qty, bool) or not isinstance(qty, (int, float)) or not math.isfinite(qty) or qty <= 0
-		):
-			raise ValueError("Invalid OCR quantity")
-		row["qty"] = qty
+		row["qty"] = _normalize_qty(entry.get("qty"))
 		confidence = entry.get("field_confidence") or {}
 		if not isinstance(confidence, dict):
 			raise ValueError("Invalid field confidence")

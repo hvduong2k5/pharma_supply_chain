@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from frappe.utils import flt
 from pypdf import PdfWriter
 
 from pharma_supply_chain import scan_review as review
@@ -91,16 +92,28 @@ class TestOCRBoundary(TestCase):
 		for result in (
 			[],
 			{"items": "oops"},
-			extraction(qty="10"),
-			extraction(qty=float("nan")),
-			extraction(qty=-1),
-			extraction(qty=True),
 			extraction(bbox=[0, 0, 2, 1]),
 			extraction(field_confidence={"qty": 2}),
 			extraction(extracted_drug_name=123),
 		):
 			with self.subTest(result=result), self.assertRaises(ValueError):
 				validate_result(result, 1)
+
+	def test_qty_normalization_accepts_numeric_strings_and_nulls_invalid(self):
+		for raw, expected in (
+			("10", 10.0),
+			("20 viên", 20.0),
+			("2.5", 2.5),
+			("2,5", 2.5),
+			(7, 7.0),
+			(3.5, 3.5),
+		):
+			row = validate_result(extraction(qty=raw), 1)["items"][0]
+			self.assertEqual(row["qty"], expected, raw)
+		for raw in ("abc", "", 0, -1, float("nan"), True, None):
+			row = validate_result(extraction(qty=raw), 1)["items"][0]
+			self.assertIsNone(row["qty"], raw)
+			self.assertTrue(row["needs_review"], raw)
 
 	def test_pdf_page_limit_and_encryption_fail_closed(self):
 		for count, encrypted in ((21, False), (1, True)):
@@ -512,6 +525,32 @@ class TestOCRReviewFlow(IntegrationTestCase):
 						"is_stock_item": 1,
 					}
 				).insert()
+		# Safety Review now requires sellable stock for the picked item.
+		sales_wh = frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+		if sales_wh:
+			company = frappe.db.get_value("Warehouse", sales_wh, "company")
+			bin_qty = flt(
+				frappe.db.get_value("Bin", {"item_code": pick_code, "warehouse": sales_wh}, "actual_qty")
+			)
+			if company and bin_qty < 10:
+				se = frappe.get_doc(
+					{
+						"doctype": "Stock Entry",
+						"stock_entry_type": "Material Receipt",
+						"company": company,
+						"items": [
+							{
+								"item_code": pick_code,
+								"t_warehouse": sales_wh,
+								"qty": 10 - bin_qty,
+								"uom": "Viên",
+								"basic_rate": 1000,
+							}
+						],
+					}
+				)
+				se.insert(ignore_permissions=True)
+				se.submit()
 		self.queue()
 		self.run_worker()
 		with self.assertRaises(frappe.ValidationError):
