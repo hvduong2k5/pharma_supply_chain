@@ -1,0 +1,15 @@
+{
+ "doctype": "DocType", "name": "Pharma Catalog Import", "module": "Pharma Supply Chain", "autoname": "Prompt", "track_changes": 1,
+ "field_order": ["source_file", "source_checksum", "source_version", "parser_version", "total_rows", "pending_rows", "rejected_rows", "report"],
+ "fields": [
+  {"fieldname":"source_file","label":"Source File","fieldtype":"Data","read_only":1},
+  {"fieldname":"source_checksum","label":"SHA-256","fieldtype":"Data","reqd":1,"read_only":1},
+  {"fieldname":"source_version","label":"Source Version","fieldtype":"Data","reqd":1,"in_list_view":1,"read_only":1},
+  {"fieldname":"parser_version","label":"Parser Version","fieldtype":"Data","reqd":1,"read_only":1},
+  {"fieldname":"total_rows","label":"Total Rows","fieldtype":"Int","read_only":1,"in_list_view":1},
+  {"fieldname":"pending_rows","label":"Pending Review","fieldtype":"Int","read_only":1},
+  {"fieldname":"rejected_rows","label":"Rejected for Automatic Mapping","fieldtype":"Int","read_only":1},
+  {"fieldname":"report","label":"Import / Reject Report (JSON)","fieldtype":"Code","options":"JSON","read_only":1}
+ ],
+ "permissions":[{"role":"System Manager","read":1,"create":1,"report":1,"export":1},{"role":"Pharma Pharmacist","read":1,"create":1,"report":1,"export":1}]
+}

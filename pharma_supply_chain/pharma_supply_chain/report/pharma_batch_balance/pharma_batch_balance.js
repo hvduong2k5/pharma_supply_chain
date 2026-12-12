@@ -2,26 +2,26 @@ frappe.query_reports["Pharma Batch Balance"] = {
 	filters: [
 		{
 			fieldname: "warehouse",
-			label: __("Warehouse"),
+			label: __("Kho"),
 			fieldtype: "Link",
 			options: "Warehouse",
 		},
 		{
 			fieldname: "days_threshold",
-			label: __("Days Threshold"),
+			label: __("Ngưỡng số ngày"),
 			fieldtype: "Select",
 			options: "\n30\n60\n90\n180",
 			default: "90",
 		},
 		{
 			fieldname: "status",
-			label: __("Quality Status"),
+			label: __("Trạng thái chất lượng"),
 			fieldtype: "Select",
 			options: "\nQuarantine\nReleased\nHold\nRecalled",
 		},
 		{
 			fieldname: "include_expired",
-			label: __("Include Expired"),
+			label: __("Bao gồm lô hết hạn"),
 			fieldtype: "Check",
 			default: 1,
 		},
@@ -63,7 +63,9 @@ frappe.query_reports["Pharma Batch Balance"] = {
 				Recalled: "pharma-pill-recalled",
 			};
 			const pillClass = pillClasses[data.raw_status] || "pharma-pill-draft";
-			value = `<span class="pharma-pill ${pillClass}">${frappe.utils.escape_html(data.status)}</span>`;
+			value = `<span class="pharma-pill ${pillClass}">${frappe.utils.escape_html(
+				data.status
+			)}</span>`;
 		}
 
 		return value;
@@ -80,7 +82,7 @@ frappe.query_reports["Pharma Batch Balance"] = {
 							title: __("Cảnh báo cận hạn"),
 							indicator: "blue",
 							message: __(
-								"Đã kiểm tra {0} lô cận hạn/hết hạn; tạo {1} thông báo (Notification Log) và {2} việc cần làm (ToDo).",
+								"Đã kiểm tra {0} lô cận hạn/hết hạn; tạo {1} thông báo và {2} việc cần làm.",
 								[
 									r.message.batches_alerted || 0,
 									r.message.notifications_created || 0,

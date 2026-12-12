@@ -1,0 +1,900 @@
+# Translations template for Pharma Supply Chain.
+# Copyright (C) 2026 hvd
+# This file is distributed under the same license as the Pharma Supply Chain project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Pharma Supply Chain VERSION\n"
+"Report-Msgid-Bugs-To: hd2005555@gmail.com\n"
+"POT-Creation-Date: 2026-12-10 08:43+0000\n"
+"PO-Revision-Date: 2026-12-10 08:17+0000\n"
+"Last-Translator: hd2005555@gmail.com\n"
+"Language-Team: hd2005555@gmail.com\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.16.0\n"
+
+#. Label of the ai_interaction_warning (Text Editor) field in DocType
+#. 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Operational & Dispensing Notices"
+msgstr "Thông báo vận hành & cấp phát"
+
+#. Label of the ai_mode (Data) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "AI Mode"
+msgstr "Chế độ AI"
+
+#: pharma_supply_chain/public/js/prescription_scan.js:41
+msgid "AI đang đọc đơn thuốc và gợi ý lô FEFO..."
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:34
+msgid "Active Ingredient"
+msgstr "Hoạt chất"
+
+#. Label of the batches (Table) field in DocType 'Drug Recall'
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall/drug_recall.json
+msgid "Affected Batches"
+msgstr "Các lô bị ảnh hưởng"
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:53
+msgid "An toàn"
+msgstr ""
+
+#. Label of the approved_by (Link) field in DocType 'Drug Recall'
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall/drug_recall.json
+msgid "Approved By"
+msgstr "Người phê duyệt"
+
+#: pharma_supply_chain/batch_actions.py:36
+msgid "Approved via Batch form"
+msgstr "Đã duyệt qua biểu mẫu Lô"
+
+#: pharma_supply_chain/api/prescription_ai.py:336
+msgid "At least one matched Item is required to create a Prescription."
+msgstr "Cần ít nhất một mặt hàng khớp để tạo Đơn thuốc."
+
+#. Label of the available_qty (Float) field in DocType 'Prescription Scan Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Available Qty"
+msgstr "Tồn khả dụng"
+
+#. Label of the batch_no (Link) field in DocType 'Drug Recall Batch'
+#. Label of the batch_no (Link) field in DocType 'Pharma Batch Release'
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall_batch/drug_recall_batch.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.json
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:35
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Batch"
+msgstr "Lô"
+
+#. Label of the batch_expiry (Date) field in DocType 'Prescription Scan Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Batch Expiry"
+msgstr "Hạn dùng lô"
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall/drug_recall.py:10
+msgid "Batch must belong to the selected item."
+msgstr "Lô phải thuộc mặt hàng đã chọn."
+
+#: pharma_supply_chain/api/portal.py:599
+#: pharma_supply_chain/batch_actions.py:32
+#: pharma_supply_chain/batch_actions.py:59
+#: pharma_supply_chain/batch_controls.py:18
+msgid "Batch {0} does not exist"
+msgstr "Không tìm thấy lô {0}"
+
+#: pharma_supply_chain/batch_controls.py:20
+msgid "Batch {0} is disabled and cannot be sold"
+msgstr "Lô {0} đã bị vô hiệu hóa và không được bán"
+
+#: pharma_supply_chain/batch_controls.py:28
+msgid "Batch {0} is expired and cannot be sold"
+msgstr "Lô {0} đã hết hạn và không được bán"
+
+#: pharma_supply_chain/batch_controls.py:23
+msgid "Batch {0} is not released for sale (status: {1})"
+msgstr "Lô {0} chưa được phép bán (trạng thái: {1})"
+
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Batch-Wise Balance History"
+msgstr "Lịch sử tồn kho theo lô"
+
+#: pharma_supply_chain/api/portal.py:1217
+msgid "Chưa cấu hình Kho Bán Hàng trong Pharmacy Settings."
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:73
+msgid "Chạy cảnh báo cận hạn ngay"
+msgstr "Chạy cảnh báo cận hạn ngay"
+
+#: pharma_supply_chain/api/prescription_ai.py:384
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.py:12
+msgid "Configure Pharmacy Settings first."
+msgstr "Hãy cấu hình dược phẩm trước."
+
+#. Label of the customer (Link) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Customer"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:50
+msgid "Cảnh báo"
+msgstr ""
+
+#: pharma_supply_chain/alerts.py:19
+msgid "Cảnh báo (≤ 60 ngày)"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:80
+msgid "Cảnh báo cận hạn"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:39
+msgid "Days Remaining"
+msgstr "Số ngày còn lại"
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:11
+msgid "Days Threshold"
+msgstr "Ngưỡng ngày cận hạn"
+
+#. Option for the 'Status' (Select) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Dispensed"
+msgstr "Đã cấp thuốc"
+
+#. Label of the dosage_instruction (Data) field in DocType 'Prescription Scan
+#. Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Dosage Instruction"
+msgstr "Liều dùng"
+
+#. Option for the 'Status' (Select) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Draft"
+msgstr "Bản nháp"
+
+#. Name of a DocType
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall/drug_recall.json
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Drug Recall"
+msgstr "Thu hồi lô thuốc"
+
+#. Name of a DocType
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall_batch/drug_recall_batch.json
+msgid "Drug Recall Batch"
+msgstr "Lô thuốc thu hồi"
+
+#: pharma_supply_chain/public/js/batch.js:69
+msgid "Duyệt nhả lô"
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:45
+#: pharma_supply_chain/public/js/batch.js:52
+msgid "Duyệt nhả lô (Release)"
+msgstr "Duyệt nhả lô (Release)"
+
+#: pharma_supply_chain/public/js/prescription_scan.js:88
+msgid "Dược sĩ phải tích 'Verified by Pharmacist' và Lưu trước khi tạo Hóa đơn bán!"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.py:16
+msgid "Expired batch."
+msgstr "Lô đã hết hạn."
+
+#. Label of the expiry_alert_days (Int) field in DocType 'Pharmacy Settings'
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.json
+msgid "Expiry Alert Days"
+msgstr "Số ngày cảnh báo cận hạn"
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.py:13
+msgid "Expiry Alert Days cannot be negative."
+msgstr "Số ngày cảnh báo cận hạn không được âm."
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:38
+msgid "Expiry Date"
+msgstr "Hạn dùng"
+
+#. Label of the extracted_drug_name (Data) field in DocType 'Prescription Scan
+#. Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Extracted Drug Name"
+msgstr "Tên thuốc đọc từ đơn"
+
+#: pharma_supply_chain/api/portal.py:1212
+msgid "Giỏ hàng đang trống."
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:103
+#: pharma_supply_chain/public/js/batch.js:105
+msgid "Giữ lô (Hold)"
+msgstr "Giữ lô (Hold)"
+
+#: pharma_supply_chain/public/js/batch.js:109
+msgid "Hold Reason"
+msgstr "Lý do tạm giữ"
+
+#: pharma_supply_chain/api/portal.py:1014
+msgid "Hóa đơn bán cần ít nhất 1 dòng hàng hóa."
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:24
+msgid "Include Expired"
+msgstr "Bao gồm lô đã hết hạn"
+
+#. Label of the inspection_notes (Small Text) field in DocType 'Pharma Batch
+#. Release'
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.json
+#: pharma_supply_chain/public/js/batch.js:63
+msgid "Inspection Result"
+msgstr "Kết quả kiểm nhận"
+
+#. Label of the instructions (Small Text) field in DocType 'Prescription Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_item/prescription_item.json
+msgid "Instructions"
+msgstr "Hướng dẫn"
+
+#: pharma_supply_chain/dispensing.py:19
+msgid "Invoice items, units and quantities must match the verified prescription."
+msgstr "Mặt hàng, đơn vị tính và số lượng trên hóa đơn phải khớp với đơn thuốc đã xác minh."
+
+#. Option for the 'Scan Status' (Select) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Invoiced"
+msgstr "Đã lập hóa đơn"
+
+#. Label of the item_code (Link) field in DocType 'Drug Recall Batch'
+#. Label of the item_code (Link) field in DocType 'Prescription Item'
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall_batch/drug_recall_batch.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_item/prescription_item.json
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:32
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Item"
+msgstr "Mặt hàng"
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:33
+msgid "Item Name"
+msgstr "Tên mặt hàng"
+
+#. Label of the items (Table) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Items"
+msgstr "Danh sách mặt hàng"
+
+#: pharma_supply_chain/api/portal.py:1094
+msgid "Không tìm thấy hóa đơn gốc {0}."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:459
+msgid "Không tìm thấy mặt hàng {0}."
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:47
+msgid "Khẩn cấp"
+msgstr ""
+
+#: pharma_supply_chain/alerts.py:17
+msgid "Khẩn cấp (≤ 30 ngày)"
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:126
+msgid "Lô đã chuyển sang trạng thái Tạm giữ (Hold)."
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:26
+msgid "Lý do"
+msgstr ""
+
+#. Label of the matched_item (Link) field in DocType 'Prescription Scan Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Matched Item"
+msgstr "Mã thuốc khớp ERPNext"
+
+#. Label of the transfer (Link) field in DocType 'Pharma Batch Release'
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.json
+msgid "Material Transfer"
+msgstr "Điều chuyển kho"
+
+#: pharma_supply_chain/api/portal.py:314
+msgid "Mã hàng (Item Code) là bắt buộc."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:1038
+msgid "Mỗi dòng bán hàng phải có Mã hàng và Số lượng > 0."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:454
+msgid "Mỗi dòng nhập kho phải có Mã hàng và Số lượng > 0."
+msgstr ""
+
+#: pharma_supply_chain/public/js/pharma_desk.js:41
+msgid "Mở giao diện ứng dụng Pharma Supply Chain mới (/pharma)"
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:8
+msgid "Người duyệt"
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:8
+msgid "Nhấn 'Quét đơn AI' để trích xuất tên thuốc, khớp tồn kho FEFO và kiểm tra cảnh báo tương tác. Kết quả AI chỉ mang tính gợi ý."
+msgstr ""
+
+#: pharma_supply_chain/api/prescription_ai.py:388
+msgid "No matched items found in Prescription Scan."
+msgstr "Không tìm thấy thuốc nào khớp trong kết quả quét đơn."
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.py:20
+msgid "Only an authorized verifier may verify a prescription"
+msgstr "Chỉ người có quyền mới được xác minh đơn thuốc"
+
+#. Label of the patient_name (Data) field in DocType 'Prescription'
+#. Label of the patient_name (Data) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Patient Name"
+msgstr "Tên bệnh nhân"
+
+#. Option for the 'Scan Status' (Select) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Pending"
+msgstr "Chờ quét"
+
+#. Option for the 'Status' (Select) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Pending Verification"
+msgstr "Chờ xác minh"
+
+#. Name of a report
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.json
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Pharma Batch Balance"
+msgstr "Tồn kho theo lô dược"
+
+#. Name of a DocType
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.json
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Pharma Batch Release"
+msgstr "Duyệt nhả lô"
+
+msgid "Pharma Manager"
+msgstr "Quản lý dược phẩm"
+
+#. Name of a Workspace
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Pharma Overview"
+msgstr "Tổng quan dược phẩm"
+
+#. Name of a role
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Pharma Pharmacist"
+msgstr "Dược sĩ Pharma"
+
+msgid "Pharma Pharmacist Profile"
+msgstr "Nhóm quyền Dược sĩ Pharma"
+
+msgid "Pharma Storekeeper"
+msgstr "Thủ kho dược"
+
+#: pharma_supply_chain/api/prescription_ai.py:368
+msgid "Pharmacist must verify the scanned result before creating a Prescription."
+msgstr "Dược sĩ phải xác nhận kết quả quét trước khi tạo đơn thuốc!"
+
+#: pharma_supply_chain/api/prescription_ai.py:378
+msgid "Pharmacist verification is required before creating a Sales Invoice."
+msgstr "Dược sĩ phải xác nhận kết quả quét trước khi tạo hóa đơn bán!"
+
+#. Name of a DocType
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.json
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Pharmacy Settings"
+msgstr "Cấu hình dược phẩm"
+
+#: pharma_supply_chain/api/portal.py:436
+msgid "Phiếu nhập kho cần ít nhất 1 dòng hàng hóa."
+msgstr ""
+
+#: pharma_supply_chain/batch_actions.py:62
+msgid "Please provide a reason for holding this batch."
+msgstr "Vui lòng nhập lý do tạm giữ lô."
+
+#: pharma_supply_chain/api/prescription_ai.py:398
+msgid "Please select a Customer on the Prescription Scan."
+msgstr "Vui lòng chọn Khách hàng trên phiếu quét đơn."
+
+#. Label of the prescriber_name (Data) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Prescriber Name"
+msgstr "Tên người kê đơn"
+
+#. Name of a DocType
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Prescription"
+msgstr "Đơn thuốc"
+
+#. Label of the attachment (Attach) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Prescription Attachment"
+msgstr "Tệp đính kèm đơn thuốc"
+
+#. Label of the prescription_date (Date) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Prescription Date"
+msgstr "Ngày kê đơn"
+
+#. Label of the is_prescription_drug (Check) field in DocType 'Prescription
+#. Scan Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Prescription Drug (ETC)"
+msgstr "Thuốc kê đơn (ETC)"
+
+#: pharma_supply_chain/quality.py:82
+msgid "Prescription Drug (ETC) detected ({0}) without a linked Verified Prescription."
+msgstr "Phát hiện thuốc kê đơn (ETC) ({0}) nhưng chưa liên kết Đơn thuốc đã xác minh."
+
+#. Label of the prescription_image (Attach Image) field in DocType
+#. 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Prescription Image"
+msgstr "Ảnh đơn thuốc"
+
+#. Name of a DocType
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_item/prescription_item.json
+msgid "Prescription Item"
+msgstr "Dòng thuốc kê đơn"
+
+#. Name of a DocType
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Prescription Scan"
+msgstr "Quét đơn thuốc (AI)"
+
+#. Name of a DocType
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Prescription Scan Item"
+msgstr "Chi tiết thuốc quét từ đơn"
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.py:14
+msgid "Prescription attachment must be private"
+msgstr "Tệp đính kèm đơn thuốc phải ở chế độ riêng tư"
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.py:16
+msgid "Private prescription file not found"
+msgstr "Không tìm thấy tệp đơn thuốc riêng tư"
+
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Purchase Invoice"
+msgstr "Hóa đơn mua hàng"
+
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Purchase Order"
+msgstr "Đơn đặt mua"
+
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Purchase Receipt"
+msgstr "Phiếu nhập hàng"
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:18
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:36
+msgid "Quality Status"
+msgstr "Trạng thái chất lượng"
+
+#. Label of the prescribed_qty (Float) field in DocType 'Prescription Item'
+#. Label of the qty (Float) field in DocType 'Prescription Scan Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_item/prescription_item.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Quantity"
+msgstr "Số lượng"
+
+#: pharma_supply_chain/batch_actions.py:35
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.py:11
+msgid "Quantity must be greater than zero"
+msgstr "Số lượng phải lớn hơn 0"
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:92
+msgid "Quarantine"
+msgstr "Cách ly"
+
+#. Label of the quarantine_warehouse (Link) field in DocType 'Pharmacy
+#. Settings'
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.json
+msgid "Quarantine Warehouse"
+msgstr "Kho cách ly"
+
+#: pharma_supply_chain/quality.py:63
+msgid "Quarantine Warehouse Violation"
+msgstr "Vi phạm quy tắc kho cách ly"
+
+#: pharma_supply_chain/public/js/pharma_desk.js:27
+msgid "Quay về Tổng quan Dược phẩm"
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:36
+msgid "Quét đơn AI"
+msgstr "Quét đơn AI"
+
+#. Label of the raw_ocr_text (Long Text) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Raw OCR Text"
+msgstr "Văn bản OCR gốc"
+
+#. Label of the reason (Small Text) field in DocType 'Drug Recall'
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall/drug_recall.json
+msgid "Reason and Source"
+msgstr "Lý do và nguồn thông tin"
+
+#: pharma_supply_chain/batch_actions.py:66
+msgid "Recalled batches cannot be changed to Hold."
+msgstr "Lô đã thu hồi không thể chuyển sang Tạm giữ."
+
+#: pharma_supply_chain/quality.py:68
+msgid "Receive returned stock in the return/recall or quarantine warehouse."
+msgstr "Vui lòng nhập hàng trả về Kho chờ đánh giá / thu hồi hoặc Kho cách ly."
+
+#. Option for the 'Status' (Select) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Rejected"
+msgstr "Đã từ chối"
+
+#. Label of the qty (Float) field in DocType 'Pharma Batch Release'
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.json
+#: pharma_supply_chain/public/js/batch.js:56
+msgid "Release Quantity in Stock UOM"
+msgstr "Số lượng nhả theo đơn vị tồn kho"
+
+#. Label of the return_warehouse (Link) field in DocType 'Pharmacy Settings'
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.json
+msgid "Return / Recall Warehouse"
+msgstr "Kho chờ đánh giá / thu hồi"
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.py:11
+msgid "Return / Recall Warehouse must be distinct from Sales Warehouse."
+msgstr "Kho chờ đánh giá / thu hồi phải khác Kho bán hàng."
+
+#: pharma_supply_chain/quality.py:69
+msgid "Return Warehouse Violation"
+msgstr "Vi phạm quy tắc kho trả hàng"
+
+#. Label of the sales_invoice (Link) field in DocType 'Prescription'
+#. Label of the sales_invoice (Link) field in DocType 'Prescription Scan'
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Sales Invoice"
+msgstr "Hóa đơn bán hàng"
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.py:27
+msgid "Sales Invoice must be submitted"
+msgstr "Hóa đơn bán hàng phải được xác nhận"
+
+#. Name of a role
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Sales Manager"
+msgstr ""
+
+#. Name of a role
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Sales User"
+msgstr ""
+
+#. Label of the sales_warehouse (Link) field in DocType 'Pharmacy Settings'
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.json
+msgid "Sales Warehouse"
+msgstr "Kho bán hàng"
+
+#: pharma_supply_chain/quality.py:62
+msgid "Sales from restricted or quarantine warehouse '{0}' are blocked."
+msgstr "Không được phép xuất bán từ kho cách ly/hạn chế '{0}'."
+
+#. Label of the scan_status (Select) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Scan Status"
+msgstr "Trạng thái quét"
+
+#. Option for the 'Scan Status' (Select) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Scanned"
+msgstr "Đã quét"
+
+#. Label of the items (Table) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Scanned Items"
+msgstr "Danh sách thuốc đọc được"
+
+#: pharma_supply_chain/dispensing.py:17
+msgid "Select a stock-updating sale."
+msgstr "Chọn hóa đơn bán hàng có cập nhật tồn kho."
+
+#: pharma_supply_chain/dispensing.py:27
+msgid "Select an available verified prescription."
+msgstr "Chọn đơn thuốc đã xác minh và chưa cấp thuốc"
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.py:9
+msgid "Select distinct quarantine and sales warehouses."
+msgstr "Vui lòng chọn Kho cách ly và Kho bán hàng khác nhau."
+
+#. Label of the naming_series (Select) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Series"
+msgstr "Mẫu đánh số"
+
+#. Label of the status (Select) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Status"
+msgstr "Trạng thái"
+
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Stock Entry"
+msgstr "Chứng từ kho"
+
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Stock Ledger"
+msgstr "Sổ kho"
+
+#. Name of a role
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall/drug_recall.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.json
+msgid "Stock Manager"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:40
+msgid "Stock Qty"
+msgstr "Số lượng tồn"
+
+#: pharma_supply_chain/quality.py:27 pharma_supply_chain/quality.py:32
+msgid "Submit a Batch Release or Drug Recall to change this status."
+msgstr "Xác nhận chứng từ duyệt nhả hoặc thu hồi để thay đổi trạng thái."
+
+#. Label of the suggested_batch (Link) field in DocType 'Prescription Scan
+#. Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+msgid "Suggested FEFO Batch"
+msgstr "Lô FEFO gợi ý"
+
+#. Name of a role
+#: pharma_supply_chain/pharma_supply_chain/doctype/drug_recall/drug_recall.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharmacy_settings/pharmacy_settings.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "System Manager"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:41
+msgid "Theo dõi"
+msgstr ""
+
+#: pharma_supply_chain/alerts.py:21
+msgid "Theo dõi (≤ 90 ngày)"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/pharma_batch_release/pharma_batch_release.py:14
+msgid "This batch or quantity is not eligible for release."
+msgstr "Lô hoặc số lượng này không đủ điều kiện nhả."
+
+#: pharma_supply_chain/api/prescription_ai.py:218
+msgid "Thuốc kê đơn (ETC) trong đơn: {0} — yêu cầu Dược sĩ xác nhận trước khi lập hóa đơn."
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:14
+msgid "Trạng thái Cách ly (Quarantine): Lô chưa được phép xuất bán. Quản lý cần duyệt nhả lô để chuyển sang kho bán hàng."
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:29
+msgid "Trạng thái Tạm giữ (Hold){0}{1}: Đang khóa xuất bán trên mọi kênh."
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:19
+msgid "Trạng thái Đã duyệt nhả (Released){0}: Được phép xuất bán theo FEFO khi còn hạn sử dụng."
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:34
+msgid "Trạng thái Đã thu hồi (Recalled): Lô bị khóa bán vĩnh viễn và không thể mở bán lại."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:85
+msgid "Tạo Hóa Đơn Bán"
+msgstr "Tạo Hóa Đơn Bán"
+
+#: pharma_supply_chain/public/js/prescription_scan.js:62
+msgid "Tạo Đơn thuốc (Prescription)"
+msgstr "Tạo Đơn thuốc (Prescription)"
+
+#: pharma_supply_chain/public/js/pharma_batch_release.js:12
+msgid "Tồn khả dụng tại Kho Cách Ly cho lô {0}: {1} (theo Stock UOM). Khi Submit sẽ tự động tạo Stock Entry chuyển sang Kho Bán Hàng."
+msgstr ""
+
+#: pharma_supply_chain/public/js/pharma_desk.js:28
+msgid "Tổng quan Dược phẩm"
+msgstr ""
+
+#. Label of the uom (Link) field in DocType 'Prescription Item'
+#. Label of the uom (Link) field in DocType 'Prescription Scan Item'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_item/prescription_item.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan_item/prescription_scan_item.json
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:41
+msgid "UOM"
+msgstr "Đơn vị tính"
+
+#: pharma_supply_chain/api/portal.py:920
+#: pharma_supply_chain/api/prescription_ai.py:292
+msgid "Unknown Drug"
+msgstr "Thuốc không xác định"
+
+#: pharma_supply_chain/quality.py:44
+msgid "Use Pharma Batch Release to move stock out of quarantine."
+msgstr "Dùng chứng từ duyệt nhả để chuyển hàng ra khỏi kho cách ly."
+
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.py:25
+msgid "Verification and Sales Invoice are required before dispensing"
+msgstr "Cần xác minh đơn và liên kết hóa đơn bán hàng trước khi cấp thuốc"
+
+#. Option for the 'Status' (Select) field in DocType 'Prescription'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+msgid "Verified"
+msgstr "Đã xác minh"
+
+#. Label of the verified_by (Link) field in DocType 'Prescription'
+#. Label of the verified_by (Link) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Verified By"
+msgstr "Người xác minh"
+
+#. Label of the verified_on (Datetime) field in DocType 'Prescription'
+#. Label of the verified_on (Datetime) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription/prescription.json
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Verified On"
+msgstr "Thời điểm xác minh"
+
+#. Label of the prescription (Link) field in DocType 'Prescription Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Verified Prescription"
+msgstr "Đơn thuốc đã xác minh"
+
+#. Label of the verified_by_pharmacist (Check) field in DocType 'Prescription
+#. Scan'
+#: pharma_supply_chain/pharma_supply_chain/doctype/prescription_scan/prescription_scan.json
+msgid "Verified by Pharmacist"
+msgstr "Dược sĩ đã xác minh"
+
+#: pharma_supply_chain/api/portal.py:1010
+msgid "Vui lòng chọn Khách hàng (Customer)."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:432
+msgid "Vui lòng chọn Nhà cung cấp (Supplier)."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:428
+msgid "Vui lòng chọn kho nhập hoặc cấu hình Kho Cách Ly trong Pharmacy Settings."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:727
+msgid "Vui lòng chọn ít nhất 1 lô thuốc bị ảnh hưởng."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:736
+msgid "Vui lòng chọn ít nhất 1 lô thuốc hợp lệ."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:64
+msgid "Vui lòng tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc."
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:26
+msgid "Vui lòng đăng nhập để sử dụng hệ thống."
+msgstr ""
+
+#. Label of a shortcut in the Pharma Overview Workspace
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:5
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.py:37
+#: pharma_supply_chain/pharma_supply_chain/workspace/pharma_overview/pharma_overview.json
+msgid "Warehouse"
+msgstr "Kho"
+
+#: pharma_supply_chain/public/js/prescription.js:37
+msgid "Xác minh đơn thuốc"
+msgstr "Xác minh đơn thuốc"
+
+#: pharma_supply_chain/public/js/batch.js:114
+msgid "Xác nhận giữ lô"
+msgstr ""
+
+#: pharma_supply_chain/api/prescription_ai.py:366
+msgid "You are not permitted to create Prescriptions."
+msgstr "Bạn không có quyền tạo Đơn thuốc."
+
+#: pharma_supply_chain/alerts.py:67
+msgid "[{0}] Lô {1} ({2}) tại {3} — còn {4} ngày (tồn {5})"
+msgstr ""
+
+#: pharma_supply_chain/batch_controls.py:24
+msgid "not set"
+msgstr "chưa đặt"
+
+#: pharma_supply_chain/public/js/batch.js:83
+msgid "Đã duyệt nhả lô ({0}) và chuyển kho ({1})"
+msgstr ""
+
+#: pharma_supply_chain/public/js/pharma_batch_release.js:29
+msgid "Đã duyệt nhả lô và tự động tạo phiếu điều chuyển kho {0}."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:29
+msgid "Đã hoàn tất lập Hóa đơn bán {0} từ kết quả quét AI."
+msgstr ""
+
+#: pharma_supply_chain/alerts.py:15
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:44
+msgid "Đã hết hạn"
+msgstr ""
+
+#: pharma_supply_chain/pharma_supply_chain/report/pharma_batch_balance/pharma_batch_balance.js:82
+msgid "Đã kiểm tra {0} lô cận hạn/hết hạn; tạo {1} thông báo (Notification Log) và {2} việc cần làm (ToDo)."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:45
+msgid "Đã quét xong ({0}) — {1} thuốc."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:15
+msgid "Đã quét đơn{0} và Dược sĩ đã xác nhận. Có thể tạo Đơn thuốc hoặc Hóa đơn bán."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:20
+msgid "Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc hoặc Hóa đơn bán."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:99
+msgid "Đã tạo Hóa đơn bán {0}"
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription_scan.js:74
+msgid "Đã tạo Đơn thuốc {0}"
+msgstr ""
+
+#: pharma_supply_chain/api/portal.py:792
+msgid "Đơn thuốc cần ít nhất 1 dòng thuốc."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription.js:12
+msgid "Đơn thuốc đang chờ Dược sĩ kiểm tra và xác minh trước khi cấp phát."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription.js:28
+msgid "Đơn thuốc đã bị từ chối và không thể dùng để cấp phát."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription.js:22
+msgid "Đơn thuốc đã hoàn tất cấp phát theo hóa đơn {0}."
+msgstr ""
+
+#: pharma_supply_chain/public/js/prescription.js:17
+msgid "Đơn thuốc đã được xác minh bởi Dược sĩ. Có thể liên kết vào Hóa đơn bán hàng (Sales Invoice)."
+msgstr ""
+
+#: pharma_supply_chain/public/js/batch.js:66
+msgid "Đạt kiểm định cảm quan, nhãn và hạn dùng."
+msgstr ""
+

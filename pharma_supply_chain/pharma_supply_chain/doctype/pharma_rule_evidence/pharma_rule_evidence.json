@@ -1,0 +1,6 @@
+{
+ "doctype":"DocType","name":"Pharma Rule Evidence","module":"Pharma Supply Chain","istable":1,
+ "field_order":["evidence"],
+ "fields":[{"fieldname":"evidence","label":"Evidence","fieldtype":"Link","options":"Pharma Interaction Evidence","reqd":1,"in_list_view":1}],
+ "permissions":[]
+}

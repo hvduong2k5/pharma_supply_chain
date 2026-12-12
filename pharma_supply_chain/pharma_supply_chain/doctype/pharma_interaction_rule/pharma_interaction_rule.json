@@ -1,0 +1,21 @@
+{
+ "doctype":"DocType","name":"Pharma Interaction Rule","module":"Pharma Supply Chain","autoname":"Prompt","track_changes":1,
+ "field_order":["ingredient_a","ingredient_b","rule_key","severity","recommendation","effective_from","effective_to","source","source_version","evidence","status","review_notes","reviewed_by","reviewed_on"],
+ "fields":[
+  {"fieldname":"ingredient_a","label":"Ingredient A","fieldtype":"Link","options":"Pharma Active Ingredient","reqd":1,"in_list_view":1},
+  {"fieldname":"ingredient_b","label":"Ingredient B","fieldtype":"Link","options":"Pharma Active Ingredient","reqd":1,"in_list_view":1},
+  {"fieldname":"rule_key","label":"Canonical Pair / Source Version Key","fieldtype":"Data","read_only":1,"unique":1},
+  {"fieldname":"severity","label":"Severity","fieldtype":"Select","options":"Minor\nModerate\nMajor\nContraindicated","reqd":1,"in_list_view":1},
+  {"fieldname":"recommendation","label":"Evidence-backed Recommendation","fieldtype":"Small Text","reqd":1},
+  {"fieldname":"effective_from","label":"Effective From","fieldtype":"Date","reqd":1},
+  {"fieldname":"effective_to","label":"Effective To (inclusive)","fieldtype":"Date"},
+  {"fieldname":"source","label":"Rule Source","fieldtype":"Data","reqd":1},
+  {"fieldname":"source_version","label":"Rule Version","fieldtype":"Data","reqd":1},
+  {"fieldname":"evidence","label":"Supporting Evidence","fieldtype":"Table","options":"Pharma Rule Evidence","reqd":1},
+  {"fieldname":"status","label":"Status","fieldtype":"Select","options":"Draft\nUnder Review\nApproved\nRejected\nRetired","default":"Draft","reqd":1,"in_list_view":1},
+  {"fieldname":"review_notes","label":"Review Notes","fieldtype":"Small Text"},
+  {"fieldname":"reviewed_by","label":"Reviewed By","fieldtype":"Link","options":"User","read_only":1},
+  {"fieldname":"reviewed_on","label":"Reviewed On","fieldtype":"Datetime","read_only":1}
+ ],
+ "permissions":[{"role":"System Manager","read":1,"create":1,"write":1,"report":1,"export":1},{"role":"Pharma Pharmacist","read":1,"create":1,"write":1,"report":1,"export":1}]
+}

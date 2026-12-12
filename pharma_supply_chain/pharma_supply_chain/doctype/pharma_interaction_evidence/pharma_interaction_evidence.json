@@ -1,0 +1,18 @@
+{
+ "doctype":"DocType","name":"Pharma Interaction Evidence","module":"Pharma Supply Chain","autoname":"Prompt","track_changes":1,
+ "field_order":["title","citation","source","source_version","source_url","published_on","excerpt","status","review_notes","reviewed_by","reviewed_on"],
+ "fields":[
+  {"fieldname":"title","label":"Evidence Title","fieldtype":"Data","reqd":1,"in_list_view":1},
+  {"fieldname":"citation","label":"Citation / Document Locator","fieldtype":"Small Text","reqd":1},
+  {"fieldname":"source","label":"Source / Publisher","fieldtype":"Data","reqd":1,"in_list_view":1},
+  {"fieldname":"source_version","label":"Source Version","fieldtype":"Data","reqd":1},
+  {"fieldname":"source_url","label":"Source URL","fieldtype":"Data","options":"URL"},
+  {"fieldname":"published_on","label":"Publication Date","fieldtype":"Date"},
+  {"fieldname":"excerpt","label":"Supporting Evidence Excerpt","fieldtype":"Small Text","reqd":1},
+  {"fieldname":"status","label":"Status","fieldtype":"Select","options":"Draft\nUnder Review\nApproved\nRejected\nRetired","default":"Draft","reqd":1,"in_list_view":1},
+  {"fieldname":"review_notes","label":"Review Notes","fieldtype":"Small Text"},
+  {"fieldname":"reviewed_by","label":"Reviewed By","fieldtype":"Link","options":"User","read_only":1},
+  {"fieldname":"reviewed_on","label":"Reviewed On","fieldtype":"Datetime","read_only":1}
+ ],
+ "permissions":[{"role":"System Manager","read":1,"create":1,"write":1,"report":1,"export":1},{"role":"Pharma Pharmacist","read":1,"create":1,"write":1,"report":1,"export":1}]
+}
