@@ -757,6 +757,48 @@ def _find_fefo_batch(item_code, warehouse):
 	return total_qty, suggested_batch, suggested_expiry
 
 
+def _allocate_fefo_batches(item_code, warehouse, qty, allocated=None):
+	"""Allocate ``qty`` (stock UOM) across sellable batches in FEFO order.
+
+	Only Released, unexpired batches are considered, so a Hold /
+	Quarantine / Recalled / expired batch nearest to expiry is skipped
+	instead of blocking the sale when a later batch has stock. POS must
+	use this instead of leaving ``batch_no`` empty: ERPNext's own FEFO
+	pick does not know ``pharma_quality_status`` and would select the
+	held batch, which the quality guard then rejects at submit.
+
+	``allocated`` maps batch name -> stock qty already allocated earlier
+	in the same document, so duplicate cart lines cannot double-book a
+	batch. Returns ``[(batch_no, stock_qty), ...]``; the total may be
+	less than ``qty`` when sellable stock is genuinely insufficient and
+	the caller must fail closed in that case.
+	"""
+	remaining = flt(qty)
+	allocations = []
+	if not item_code or not warehouse or remaining <= 0:
+		return allocations
+	allocated = allocated if allocated is not None else {}
+	for batch in _valid_fefo_batches(item_code):
+		if remaining <= 1e-9:
+			break
+		available = flt(
+			get_batch_qty(
+				batch_no=batch.name,
+				item_code=item_code,
+				warehouse=warehouse,
+				for_stock_levels=True,
+				ignore_reserved_stock=False,
+			)
+		) - flt(allocated.get(batch.name))
+		if available <= 0:
+			continue
+		take = min(available, remaining)
+		allocations.append((batch.name, take))
+		allocated[batch.name] = flt(allocated.get(batch.name)) + take
+		remaining -= take
+	return allocations
+
+
 def _parse_serial_list(serial_text: str | None) -> list[str]:
 	if not serial_text:
 		return []
