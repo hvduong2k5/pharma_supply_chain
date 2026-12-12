@@ -1,8 +1,109 @@
 """Reproducible pharmacy customizations on ERPNext standard records."""
 
 import frappe
+from frappe import _
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.utils import getdate, today
+
+# Schema pieces the AI Prescription Scan flow depends on (issue #52).
+# ``run_pre_deploy_check`` below fails the deploy when any of these is
+# missing after ``bench migrate``, instead of letting scans/settings
+# break at runtime with obscure errors.
+EXPECTED_SCAN_STATUSES = (
+	"Pending",
+	"Processing",
+	"Scanned",
+	"Failed",
+	"Invoice Draft",
+	"Invoiced",
+	"Cancelled",
+)
+EXPECTED_PHARMACY_SETTINGS_FIELDS = (
+	"quarantine_warehouse",
+	"sales_warehouse",
+	"return_warehouse",
+	"expiry_alert_days",
+	"enforce_verifier_segregation",
+	"allow_pharmacist_sales_return",
+	"auto_submit_scan_invoice",
+	"enable_ai_scan",
+	"block_contraindicated_sales",
+	"prescription_retention_days",
+)
+EXPECTED_SCAN_INTAKE_FIELDS = (
+	"consent_given",
+	"consent_by",
+	"consent_on",
+	"source_file",
+	"source_file_mime",
+	"source_file_size",
+	"source_file_sha256",
+	"source_file_owner",
+	"retention_until",
+	"interaction_check_status",
+	"partial_sale_reason",
+	"workflow_state",
+	"ocr_job_token",
+	"ocr_attempt",
+	"ocr_result_json",
+	"review_audit",
+	"ocr_model_version",
+	"ocr_prompt_version",
+	"ocr_data_version",
+)
+EXPECTED_SCAN_ITEM_FIELDS = (
+	"resolution_status",
+	"resolution_reason",
+	"candidate_items",
+	"page",
+	"bbox",
+	"field_confidence",
+	"needs_review",
+	"reviewed",
+	"unreadable",
+	"review_reason",
+	"match_status",
+	"match_score",
+	"match_reason",
+)
+EXPECTED_KNOWLEDGE_DOCUMENT_FIELDS = (
+	"title",
+	"source_type",
+	"item_code",
+	"source_checksum",
+	"sync_status",
+	"access_level",
+	"status",
+	"version",
+)
+EXPECTED_KNOWLEDGE_CHUNK_FIELDS = (
+	"document",
+	"item_code",
+	"chunk_index",
+	"content",
+	"content_hash",
+	"status",
+	"embedding_model",
+	"embedding_json",
+)
+EXPECTED_PRESCRIPTION_GATE_FIELDS = (
+	"consent_given",
+	"source_scan",
+	"partial_dispense_reason",
+)
+EXPECTED_INVOICE_CUSTOM_FIELDS = (
+	"pharma_prescription",
+	"pharma_partial_sale_reason",
+)
+EXPECTED_ITEM_CUSTOM_FIELDS = (
+	"pharma_active_ingredient",
+	"pharma_strength",
+	"pharma_dosage_form",
+	"pharma_registration_number",
+	"pharma_storage_condition",
+	"pharma_manufacturer_name",
+	"pharma_is_prescription_drug",
+)
 
 
 def install_custom_fields():
@@ -20,8 +121,7 @@ def install_custom_fields():
 		{
 			"fieldname": "pharma_storage_condition",
 			"label": "Storage Condition",
-			"fieldtype": "Select",
-			"options": "\nAmbient\nCool (15-25 C)\nRefrigerated (2-8 C)\nFrozen\nProtect from Light",
+			"fieldtype": "Data",
 		},
 		{"fieldname": "pharma_manufacturer_name", "label": "Manufacturer", "fieldtype": "Data"},
 		{
@@ -89,7 +189,15 @@ def install_custom_fields():
 			"options": "Prescription",
 			"insert_after": "customer",
 			"no_copy": 1,
-		}
+		},
+		{
+			"fieldname": "pharma_partial_sale_reason",
+			"label": "Partial Sale / Omission Reason",
+			"fieldtype": "Small Text",
+			"insert_after": "pharma_prescription",
+			"no_copy": 1,
+			"description": "Bắt buộc ghi lý do khi xuất bán một phần hoặc lược bớt dòng thuốc so với đơn gốc.",
+		},
 	]
 
 	custom_fields_map = {
@@ -99,10 +207,118 @@ def install_custom_fields():
 		"Sales Invoice": invoice_fields,
 	}
 	if frappe.db.exists("DocType", "POS Invoice"):
-		custom_fields_map["POS Invoice"] = [dict(invoice_fields[0])]
+		custom_fields_map["POS Invoice"] = [dict(f) for f in invoice_fields]
 
 	create_custom_fields(custom_fields_map, update=True)
 	setup_pharma_defaults()
+
+
+def run_pre_deploy_check():
+	"""Verify the migrated schema before deploy (issue #52, AI-R1.1).
+
+		Run after ``bench migrate`` and ``bench clear-cache``::
+
+		    bench --site <site> execute pharma_supply_chain.setup.run_pre_deploy_check
+
+		Throws ``frappe.ValidationError`` listing *every* missing piece so the
+		deploy stops here instead of failing later inside Prescription Scan or
+	the Pharmacy Settings screens. Returns a summary dict for CI logs.
+	"""
+	missing = []
+
+	if not frappe.db.exists("DocType", "Prescription Scan"):
+		missing.append("DocType Prescription Scan")
+		scan_options = []
+	else:
+		scan_meta = frappe.get_meta("Prescription Scan")
+		scan_field = scan_meta.get_field("scan_status") if scan_meta else None
+		scan_options = (
+			[opt.strip() for opt in (scan_field.options or "").splitlines() if opt.strip()]
+			if scan_field
+			else []
+		)
+		for status in EXPECTED_SCAN_STATUSES:
+			if status not in scan_options:
+				missing.append(f"Prescription Scan.scan_status option '{status}'")
+		for fieldname in EXPECTED_SCAN_INTAKE_FIELDS:
+			if not scan_meta.has_field(fieldname):
+				missing.append(f"Prescription Scan.{fieldname}")
+
+	if not frappe.db.exists("DocType", "Pharmacy Settings"):
+		missing.append("DocType Pharmacy Settings")
+		settings_fields = []
+	else:
+		settings_meta = frappe.get_meta("Pharmacy Settings")
+		settings_fields = [f for f in EXPECTED_PHARMACY_SETTINGS_FIELDS if settings_meta.has_field(f)]
+		for fieldname in EXPECTED_PHARMACY_SETTINGS_FIELDS:
+			if fieldname not in settings_fields:
+				missing.append(f"Pharmacy Settings.{fieldname}")
+
+	item_meta = frappe.get_meta("Item") if frappe.db.exists("DocType", "Item") else None
+	item_fields = [f for f in EXPECTED_ITEM_CUSTOM_FIELDS if item_meta.has_field(f)] if item_meta else []
+	for fieldname in EXPECTED_ITEM_CUSTOM_FIELDS:
+		if fieldname not in item_fields:
+			missing.append(f"Item.{fieldname}")
+
+	scan_item_meta = (
+		frappe.get_meta("Prescription Scan Item")
+		if frappe.db.exists("DocType", "Prescription Scan Item")
+		else None
+	)
+	for fieldname in EXPECTED_SCAN_ITEM_FIELDS:
+		if not scan_item_meta or not scan_item_meta.has_field(fieldname):
+			missing.append(f"Prescription Scan Item.{fieldname}")
+
+	rx_meta = frappe.get_meta("Prescription") if frappe.db.exists("DocType", "Prescription") else None
+	for fieldname in EXPECTED_PRESCRIPTION_GATE_FIELDS:
+		if not rx_meta or not rx_meta.has_field(fieldname):
+			missing.append(f"Prescription.{fieldname}")
+
+	for kb_dt, kb_fields in (
+		("Pharma Knowledge Document", EXPECTED_KNOWLEDGE_DOCUMENT_FIELDS),
+		("Pharma Knowledge Chunk", EXPECTED_KNOWLEDGE_CHUNK_FIELDS),
+	):
+		kb_meta = frappe.get_meta(kb_dt) if frappe.db.exists("DocType", kb_dt) else None
+		for fieldname in kb_fields:
+			if not kb_meta or not kb_meta.has_field(fieldname):
+				missing.append(f"{kb_dt}.{fieldname}")
+
+	for inv_dt in ("Sales Invoice", "POS Invoice"):
+		if frappe.db.exists("DocType", inv_dt):
+			inv_meta = frappe.get_meta(inv_dt)
+			for fieldname in EXPECTED_INVOICE_CUSTOM_FIELDS:
+				if not inv_meta or not inv_meta.has_field(fieldname):
+					missing.append(f"{inv_dt}.{fieldname}")
+
+	if missing:
+		frappe.throw(
+			_(
+				"Pre-deploy check thất bại, thiếu: {0}. Hãy chạy lại 'bench migrate' rồi 'bench clear-cache'."
+			).format("; ".join(missing))
+		)
+
+	return {
+		"scan_status_options": scan_options,
+		"pharmacy_settings_fields": settings_fields,
+		"item_custom_fields": item_fields,
+	}
+
+
+def after_install():
+	install_custom_fields()
+
+	for doctype in ("Item", "Warehouse", "Batch", "Sales Invoice", "POS Invoice"):
+		if frappe.db.exists("DocType", doctype):
+			frappe.db.updatedb(doctype)
+
+	from pharma_supply_chain.catalog_import import import_drug_catalog
+
+	import_drug_catalog()
+
+	if frappe.conf.get("pharma_load_dav_updates_on_install", 1) not in (0, "0", False):
+		from pharma_supply_chain.dav_import import apply_updates_file
+
+		apply_updates_file(apply=True)
 
 
 def setup_pharma_defaults():
@@ -148,6 +364,15 @@ def setup_pharma_defaults():
 
 	for target_dt, role_grants in (
 		(
+			"Payment Entry",
+			(("Pharma Pharmacist", ("select", "read", "create", "write", "submit")),),
+		),
+		(
+			"Account",
+			# ERPNext's standard receipt builder checks read access to cash/bank accounts.
+			(("Pharma Pharmacist", ("select", "read")),),
+		),
+		(
 			"Sales Invoice",
 			(
 				("Pharma Pharmacist", ("select", "read", "create", "write", "submit", "print")),
@@ -170,7 +395,55 @@ def setup_pharma_defaults():
 		),
 		(
 			"Item",
-			(("Stock Manager", ("select", "read", "create", "write")),),
+			(
+				("Stock Manager", ("select", "read", "create", "write")),
+				# ERPNext checks Item read access while validating invoice rows.
+				("Pharma Pharmacist", ("select", "read")),
+			),
+		),
+		(
+			"Customer",
+			(
+				("Sales Manager", ("select", "read", "create", "write")),
+				("Pharma Pharmacist", ("select", "read", "create", "write")),
+				("Sales User", ("select", "read", "create", "write")),
+			),
+		),
+		(
+			"Supplier",
+			(
+				("Purchase Manager", ("select", "read", "create", "write")),
+				("Stock Manager", ("select", "read", "create", "write")),
+				("Purchase User", ("select", "read", "create")),
+				# #112: Stock User quick-creates suppliers on Purchase Receipts.
+				("Stock User", ("select", "read", "create")),
+			),
+		),
+		(
+			"UOM",
+			(
+				("Stock User", ("select", "read", "create", "write", "delete")),
+				("Stock Manager", ("select", "read", "create", "write", "delete")),
+				("Item Manager", ("select", "read", "create", "write", "delete")),
+			),
+		),
+		(
+			"Item Group",
+			(
+				("Stock Manager", ("select", "read", "create", "write", "delete")),
+				("Item Manager", ("select", "read", "create", "write", "delete")),
+			),
+		),
+		# #112: legacy Custom DocPerms on Prescription (Pharmacist/System
+		# Manager only) override the standard DocPerms and lock out sales
+		# managers, who must be able to view prescriptions read-only.
+		(
+			"Prescription",
+			(
+				("Sales Manager", ("select", "read", "report", "print")),
+				("Sales Master Manager", ("select", "read", "report", "print")),
+				("Sales User", ("select", "read")),
+			),
 		),
 	):
 		if frappe.db.exists("DocType", target_dt):
@@ -179,9 +452,20 @@ def setup_pharma_defaults():
 			for role, ptypes in role_grants:
 				if not frappe.db.exists("Role", role):
 					continue
+				if target_dt in ("Payment Entry", "Account"):
+					# Repair partial grants on existing sites as well as new installs.
+					# No cancellation/deletion or Accounts User role is granted.
+					if not frappe.db.exists(
+						"Custom DocPerm", {"parent": target_dt, "role": role, "permlevel": 0}
+					):
+						add_permission(target_dt, role, 0, ptype="read")
+					for ptype in ptypes:
+						update_permission_property(target_dt, role, 0, ptype, 1)
+					continue
+				check_key = "delete" if "delete" in ptypes else ("write" if "write" in ptypes else "create")
 				if not frappe.db.exists(
 					"Custom DocPerm",
-					{"parent": target_dt, "role": role, "permlevel": 0, "write": 1},
+					{"parent": target_dt, "role": role, "permlevel": 0, check_key: 1},
 				):
 					add_permission(target_dt, role, 0, ptype="read")
 					for ptype in ptypes:
@@ -229,6 +513,24 @@ def setup_pharma_defaults():
 		for fieldname, value in defaults.items():
 			if stock_meta.has_field(fieldname):
 				frappe.db.set_single_value("Stock Settings", fieldname, value)
+
+	if frappe.db.exists("DocType", "Pharmacy Settings"):
+		# AI-R7.3 kill switch and the #63 contraindicated-sales gate default
+		# ON (meta default "1"), but Frappe casts a missing Singles row for a
+		# Check field to 0 — seed missing rows once so migrated/existing
+		# sites are not silently disabled. An explicit stored 0 (operator
+		# turned it off) is never overwritten.
+		# tabSingles has no `creation` column, so get_all's default ordering
+		# fails on it — query the table directly (parameterised).
+		for fieldname in ("enable_ai_scan", "block_contraindicated_sales"):
+			if not frappe.get_meta("Pharmacy Settings").has_field(fieldname):
+				continue
+			has_row = frappe.db.sql(
+				"SELECT value FROM tabSingles WHERE doctype=%s AND field=%s LIMIT 1",
+				("Pharmacy Settings", fieldname),
+			)
+			if not has_row:
+				frappe.db.set_single_value("Pharmacy Settings", fieldname, 1)
 
 
 def ensure_erpnext_prerequisites(country="Vietnam", currency="VND"):

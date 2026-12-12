@@ -1,10 +1,11 @@
 import frappe
-from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, today
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
 from erpnext.stock.doctype.batch.batch import get_batch_qty
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, today
 
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
+from pharma_supply_chain.tests.intake_helpers import create_test_file
 
 COMPANY = "Test Pharma Validation Co"
 ABBR = "TPV"
@@ -236,9 +237,7 @@ class TestStockValidation(IntegrationTestCase):
 		self._receive_stock(Q_WH, batch_id, 10)
 
 		si = self._make_sales_invoice(Q_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)(quarantine|restricted)", si.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)(quarantine|restricted)", si.insert)
 
 		if frappe.db.exists("DocType", "POS Settings"):
 			pos_meta = frappe.get_meta("POS Settings")
@@ -272,37 +271,87 @@ class TestStockValidation(IntegrationTestCase):
 				],
 			}
 		)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)(quarantine|restricted)", pos_inv.insert
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)(quarantine|restricted)", pos_inv.insert)
+
+	def _seed_stock_entry_receipt(self, warehouse, batch_id, qty=10):
+		se = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": COMPANY,
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": qty,
+						"basic_rate": 1000,
+						"t_warehouse": warehouse,
+						"batch_no": batch_id,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
 		)
+		se.insert(ignore_permissions=True)
+		se.submit()
+		return se
+
+	def test_block_purchase_receipt_directly_into_sales_warehouse(self):
+		batch_id = self._create_batch("TPV-LOT-DIRECT-SALES", 90)
+		pr = frappe.get_doc(
+			{
+				"doctype": "Purchase Receipt",
+				"company": COMPANY,
+				"supplier": SUPPLIER,
+				"currency": "VND",
+				"posting_date": today(),
+				"items": [
+					{
+						"item_code": ITEM,
+						"qty": 5,
+						"rate": 1000,
+						"warehouse": S_WH,
+						"batch_no": batch_id,
+						"use_serial_batch_fields": 1,
+					}
+				],
+			}
+		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)kho cách ly|quarantine", pr.insert)
+
+		from pharma_supply_chain.api.portal import create_purchase_receipt
+
+		with self.assertRaises(frappe.ValidationError):
+			create_purchase_receipt(
+				{
+					"company": COMPANY,
+					"supplier": SUPPLIER,
+					"warehouse": S_WH,
+					"items": [{"item_code": ITEM, "qty": 5, "batch_no": batch_id}],
+				}
+			)
 
 	def test_block_sale_unreleased_hold_recalled_batch(self):
 		batch_id = self._create_batch("TPV-LOT-STAT", 90)
-		self._receive_stock(S_WH, batch_id, 10)
+		self._seed_stock_entry_receipt(S_WH, batch_id, 10)
 
 		# Quarantine in sales warehouse is still blocked
 		si_q = self._make_sales_invoice(S_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)not released for sale", si_q.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si_q.insert)
 
 		# Hold status is blocked
 		frappe.db.set_value("Batch", batch_id, "pharma_quality_status", "Hold")
 		si_h = self._make_sales_invoice(S_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)not released for sale", si_h.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si_h.insert)
 
 		# Recalled status is blocked
 		frappe.db.set_value("Batch", batch_id, "pharma_quality_status", "Recalled")
 		si_r = self._make_sales_invoice(S_WH, batch_id, 1)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)not released for sale", si_r.insert
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)not released for sale", si_r.insert)
 
 	def test_block_sale_expired_batch(self):
 		batch_id = self._create_batch("TPV-LOT-EXP", 30)
-		self._receive_stock(S_WH, batch_id, 10)
+		self._receive_stock(Q_WH, batch_id, 10)
+		self._release_batch(batch_id, 10)
 		frappe.db.set_value(
 			"Batch",
 			batch_id,
@@ -334,9 +383,7 @@ class TestStockValidation(IntegrationTestCase):
 			}
 		)
 		se.insert(ignore_permissions=True)
-		self.assertRaisesRegex(
-			frappe.ValidationError, r"(?i)Pharma Batch Release", se.submit
-		)
+		self.assertRaisesRegex(frappe.ValidationError, r"(?i)Pharma Batch Release", se.submit)
 
 	def test_fefo_sale_picks_near_expiry_first(self):
 		near_batch = self._create_batch("TPV-LOT-NEAR", 15)
@@ -414,12 +461,15 @@ class TestStockValidation(IntegrationTestCase):
 		self._receive_stock(Q_WH, batch_id, 10)
 		self._release_batch(batch_id, 10)
 
+		rx_file = create_test_file()
 		rx = frappe.get_doc(
 			{
 				"doctype": "Prescription",
 				"naming_series": "RX-.YYYY.-.#####",
 				"patient_name": "Test Patient RX",
 				"prescription_date": today(),
+				"attachment": rx_file.file_url,
+				"consent_given": 1,
 				"status": "Pending Verification",
 				"items": [{"item_code": ITEM, "prescribed_qty": 2, "uom": "Viên"}],
 			}

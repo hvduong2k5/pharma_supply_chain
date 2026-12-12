@@ -9,31 +9,74 @@ app_license = "mit"
 # ------------------
 
 required_apps = ["erpnext"]
-add_to_apps_screen = [{
-    "name": app_name,
-    "title": app_title,
-    "logo": "/assets/pharma_supply_chain/pharma.svg",
-    "route": "/pharma",
-    "sequence_id": 2,
-}]
-after_install = "pharma_supply_chain.setup.install_custom_fields"
+add_to_apps_screen = [
+	{
+		"name": app_name,
+		"title": app_title,
+		"logo": "/assets/pharma_supply_chain/pharma.svg",
+		"route": "/pharma",
+		"sequence_id": 2,
+	}
+]
+after_install = [
+	"pharma_supply_chain.setup.after_install",
+	"pharma_supply_chain.clinical_data.migrate_legacy_ingredients",
+]
 after_migrate = "pharma_supply_chain.setup.install_custom_fields"
 
-scheduler_events = {"daily": ["pharma_supply_chain.alerts.near_expiry"]}
+doctype_js = {
+	"Pharma Active Ingredient": "public/js/clinical_governance.js",
+	"Pharma Mapping Review": "public/js/clinical_governance.js",
+	"Pharma Interaction Evidence": "public/js/clinical_governance.js",
+	"Pharma Interaction Rule": "public/js/clinical_governance.js",
+	"Pharma Knowledge Document": "public/js/pharma_knowledge_document.js",
+}
+
+scheduler_events = {
+	"daily": ["pharma_supply_chain.alerts.near_expiry"],
+	"cron": {"*/10 * * * *": ["pharma_supply_chain.scan_review.expire_stale_jobs"]},
+}
 doc_events = {
+	"Item": {
+		"validate": "pharma_supply_chain.clinical_data.validate_item_ingredients",
+		"after_insert": "pharma_supply_chain.knowledge_base.enqueue_item_sync_from_doc",
+		"on_update": "pharma_supply_chain.knowledge_base.enqueue_item_sync_from_doc",
+		"on_trash": "pharma_supply_chain.knowledge_base.enqueue_item_sync_from_doc",
+	},
 	"Sales Invoice": {
-		"validate": "pharma_supply_chain.quality.invoice",
-		"before_submit": "pharma_supply_chain.quality.invoice",
+		"validate": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
+		],
+		"before_submit": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
+		],
 		"on_submit": "pharma_supply_chain.dispensing.dispense",
 		"on_cancel": "pharma_supply_chain.dispensing.undo_dispense",
+		"on_trash": "pharma_supply_chain.dispensing.unlink_draft_invoice",
 	},
 	"POS Invoice": {
-		"validate": "pharma_supply_chain.quality.invoice",
-		"before_submit": "pharma_supply_chain.quality.invoice",
+		"validate": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
+		],
+		"before_submit": [
+			"pharma_supply_chain.quality.invoice",
+			"pharma_supply_chain.dispensing.validate_prescription_invoice",
+			"pharma_supply_chain.interaction_engine.validate_no_contraindicated_sale",
+		],
 	},
 	"Delivery Note": {
 		"validate": "pharma_supply_chain.quality.invoice",
 		"before_submit": "pharma_supply_chain.quality.invoice",
+	},
+	"Purchase Receipt": {
+		"validate": "pharma_supply_chain.quality.validate_purchase_receipt",
+		"before_submit": "pharma_supply_chain.quality.validate_purchase_receipt",
 	},
 	"Batch": {"validate": "pharma_supply_chain.quality.protect_batch"},
 	"Stock Entry": {"before_submit": "pharma_supply_chain.quality.protect_transfer"},
@@ -321,4 +364,3 @@ fixtures = [
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-

@@ -4,27 +4,59 @@
  "module": "Pharma Supply Chain",
  "istable": 1,
  "field_order": [
+  "page",
+  "bbox",
+  "field_confidence",
+  "needs_review",
+  "reviewed",
+  "unreadable",
+  "review_reason",
+  "review_selected_item",
   "extracted_drug_name",
   "dosage_instruction",
   "qty",
   "matched_item",
+  "resolution_status",
+  "resolution_reason",
+  "substitution_reason",
+  "candidate_items",
+  "match_status",
+  "match_score",
+  "match_reason",
+  "pharma_active_ingredient",
+  "pharma_strength",
+  "pharma_dosage_form",
+  "pharma_manufacturer_name",
+  "pharma_registration_number",
+  "normalized_ingredients",
   "uom",
   "available_qty",
+  "stock_status",
+  "shortage_qty",
+  "reserved_qty",
   "suggested_batch",
   "batch_expiry",
+  "serial_no",
   "is_prescription_drug"
  ],
  "fields": [
+  {"fieldname": "page", "fieldtype": "Int", "label": "Source Page", "read_only": 1},
+  {"fieldname": "bbox", "fieldtype": "Data", "label": "Normalized BBox (JSON)", "read_only": 1},
+  {"fieldname": "field_confidence", "fieldtype": "Long Text", "label": "Field Confidence (JSON)", "read_only": 1},
+  {"fieldname": "needs_review", "fieldtype": "Check", "label": "Needs Human Review", "read_only": 1},
+  {"fieldname": "reviewed", "fieldtype": "Check", "label": "Human Reviewed", "read_only": 1},
+  {"fieldname": "unreadable", "fieldtype": "Check", "label": "Unreadable"},
+  {"fieldname": "review_reason", "fieldtype": "Small Text", "label": "Correction / Unreadable Reason"},
+  {"fieldname": "review_selected_item", "fieldtype": "Link", "label": "Selected Item During OCR Review", "options": "Item", "read_only": 1},
   {
    "fieldname": "extracted_drug_name",
    "fieldtype": "Data",
    "label": "Extracted Drug Name",
-   "reqd": 1,
    "in_list_view": 1
   },
   {
    "fieldname": "dosage_instruction",
-   "fieldtype": "Data",
+   "fieldtype": "Small Text",
    "label": "Dosage Instruction",
    "in_list_view": 1
   },
@@ -32,8 +64,6 @@
    "fieldname": "qty",
    "fieldtype": "Float",
    "label": "Quantity",
-   "default": "1",
-   "reqd": 1,
    "in_list_view": 1
   },
   {
@@ -42,6 +72,74 @@
    "label": "Matched Item",
    "options": "Item",
    "in_list_view": 1
+  },
+  {
+   "fieldname": "resolution_status",
+   "fieldtype": "Select",
+   "label": "Resolution Status",
+   "options": "Unresolved\nMatched\nSkipped",
+   "default": "Unresolved",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "resolution_reason",
+   "fieldtype": "Small Text",
+   "label": "Skip / Resolution Reason",
+   "description": "Bắt buộc ghi lý do khi đánh dấu Bỏ qua (Skipped) dòng thuốc không bán."
+  },
+  {
+   "fieldname": "substitution_reason",
+    "fieldtype": "Small Text",
+    "label": "Substitution Reason",
+    "description": "Bắt buộc khi dược sĩ chọn mặt hàng cấp phát khác kết quả khớp tự động (Manual) (#107)."
+   },
+   {
+    "fieldname": "candidate_items",
+   "fieldtype": "Long Text",
+   "label": "Match Candidates (JSON)",
+   "read_only": 1,
+   "description": "Danh sách mã thuốc ứng viên từ tìm kiếm gần đúng (chỉ gợi ý để Dược sĩ chọn tay, không tự động gán)."
+  },
+   {"fieldname": "match_status", "fieldtype": "Select", "label": "Match Status", "options": "Exact\nMultiple\nNo Match\nManual", "default": "No Match", "read_only": 1, "description": "Kết quả deterministic matching (#61) tại thời điểm quét/chọn thuốc."},
+   {"fieldname": "match_score", "fieldtype": "Int", "label": "Match Score", "read_only": 1},
+   {"fieldname": "match_reason", "fieldtype": "Small Text", "label": "Match Reason", "read_only": 1},
+  {
+   "fieldname": "pharma_active_ingredient",
+   "fieldtype": "Data",
+   "label": "Active Ingredient (Item)",
+   "read_only": 1,
+   "description": "Snapshot từ Item tại thời điểm quét (dữ liệu của site)."
+  },
+  {
+   "fieldname": "pharma_strength",
+   "fieldtype": "Data",
+   "label": "Strength (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pharma_dosage_form",
+   "fieldtype": "Data",
+   "label": "Dosage Form (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pharma_manufacturer_name",
+   "fieldtype": "Data",
+   "label": "Manufacturer (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pharma_registration_number",
+   "fieldtype": "Data",
+   "label": "Registration No. (Item)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "normalized_ingredients",
+   "fieldtype": "Small Text",
+   "label": "Approved Normalized Ingredients",
+   "read_only": 1,
+   "description": "Thành phần chuẩn hóa đã duyệt (#55) tại thời điểm quét; trống nếu chưa có mapping đã duyệt đầy đủ."
   },
   {
    "fieldname": "uom",
@@ -57,6 +155,30 @@
    "in_list_view": 1
   },
   {
+    "fieldname": "stock_status",
+    "fieldtype": "Select",
+    "label": "Stock Status",
+    "options": "\nIn Stock\nOut of Stock\nInsufficient Qty\nBlocked\nNo Match\nUnknown",
+    "default": "Unknown",
+    "read_only": 1,
+    "in_list_view": 1,
+    "description": "Trạng thái tồn khả dụng của thuốc khớp tại kho bán hàng khi đối chiếu (#104); hóa đơn luôn kiểm lại tồn tại thời điểm ghi sổ."
+   },
+   {
+    "fieldname": "shortage_qty",
+    "fieldtype": "Float",
+    "label": "Shortage Qty",
+    "read_only": 1,
+    "description": "Số lượng thiếu so với số lượng kê khi tồn khả dụng không đủ (#104)."
+   },
+   {
+    "fieldname": "reserved_qty",
+   "fieldtype": "Float",
+   "label": "Reserved Qty",
+   "read_only": 1,
+   "description": "Quantity already reserved for other documents in the sales warehouse (AI-06)."
+  },
+  {
    "fieldname": "suggested_batch",
    "fieldtype": "Link",
    "label": "Suggested FEFO Batch",
@@ -69,6 +191,12 @@
    "fieldtype": "Date",
    "label": "Batch Expiry",
    "read_only": 1
+  },
+  {
+   "fieldname": "serial_no",
+   "fieldtype": "Small Text",
+   "label": "Serial No",
+   "description": "Danh sách serial được gợi ý (mỗi dòng 1 serial)."
   },
   {
    "fieldname": "is_prescription_drug",

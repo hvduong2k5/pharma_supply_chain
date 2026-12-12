@@ -1,0 +1,50 @@
+{
+ "doctype": "DocType",
+ "name": "Pharma Knowledge Document",
+ "module": "Pharma Supply Chain",
+ "field_order": [
+  "title",
+  "source_type",
+  "item_code",
+  "attached_file",
+  "mime_type",
+  "source_checksum",
+  "source_modified",
+  "sync_status",
+  "access_level",
+  "publisher",
+  "license",
+  "status",
+  "version",
+  "review_notes",
+  "reviewed_by",
+  "reviewed_on"
+ ],
+ "fields": [
+  {"fieldname": "title", "fieldtype": "Data", "label": "Title", "reqd": 1},
+  {"fieldname": "source_type", "fieldtype": "Select", "label": "Source Type", "options": "Site Item\nUploaded Document", "default": "Site Item", "reqd": 1},
+  {"fieldname": "item_code", "fieldtype": "Link", "label": "Source Item", "options": "Item", "description": "Item của site khi Source Type = Site Item."},
+  {"fieldname": "attached_file", "fieldtype": "Link", "label": "Attached Private File", "options": "File", "read_only": 1, "description": "Tệp riêng tư của tài liệu tải lên (PDF/TXT/MD), không dùng cho Site Item."},
+  {"fieldname": "mime_type", "fieldtype": "Data", "label": "MIME Type", "read_only": 1},
+  {"fieldname": "source_checksum", "fieldtype": "Data", "label": "Source SHA-256", "read_only": 1, "description": "Checksum nội dung nguồn (Item snapshot hoặc tệp tải lên). Sync idempotent theo checksum này."},
+  {"fieldname": "source_modified", "fieldtype": "Datetime", "label": "Source Modified", "read_only": 1},
+  {"fieldname": "sync_status", "fieldtype": "Select", "label": "Sync Status", "options": "Pending Sync\nSynced\nStale\nError", "default": "Pending Sync", "read_only": 1},
+  {"fieldname": "access_level", "fieldtype": "Select", "label": "Access Level", "options": "Internal\nRestricted", "default": "Internal", "reqd": 1, "description": "Restricted chỉ Dược sĩ/System Manager truy vấn được."},
+  {"fieldname": "publisher", "fieldtype": "Data", "label": "Publisher", "description": "Bắt buộc khi duyệt tài liệu tải lên."},
+  {"fieldname": "license", "fieldtype": "Data", "label": "License", "description": "Bắt buộc khi duyệt tài liệu tải lên."},
+  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Draft\nChunked\nEmbedded\nUnder Review\nApproved\nRejected\nRetired", "default": "Draft", "read_only": 0, "in_list_view": 1},
+  {"fieldname": "version", "fieldtype": "Int", "label": "Version", "default": "1", "read_only": 1},
+  {"fieldname": "review_notes", "fieldtype": "Small Text", "label": "Review Notes"},
+  {"fieldname": "reviewed_by", "fieldtype": "Link", "label": "Reviewed By", "options": "User", "read_only": 1},
+  {"fieldname": "reviewed_on", "fieldtype": "Datetime", "label": "Reviewed On", "read_only": 1}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1, "report": 1, "export": 1},
+  {"role": "Pharma Pharmacist", "read": 1, "write": 1, "create": 1, "report": 1, "export": 1},
+  {"role": "Sales Manager", "read": 1, "report": 1},
+  {"role": "Sales User", "read": 1, "report": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

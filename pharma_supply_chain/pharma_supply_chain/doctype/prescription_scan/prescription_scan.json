@@ -5,13 +5,45 @@
  "autoname": "format:RXSCAN-{#####}",
  "field_order": [
   "patient_name",
+  "patient_name_confidence",
+  "patient_name_page",
+  "patient_name_bbox",
+  "patient_name_needs_review",
   "customer",
   "prescription_image",
+  "consent_given",
+  "consent_note",
+  "consent_by",
+  "consent_on",
+  "source_file",
+  "source_file_mime",
+  "source_file_size",
+  "source_file_sha256",
+  "source_file_owner",
+  "retention_until",
   "scan_status",
+  "workflow_state",
+  "ocr_job_token",
+  "ocr_attempt",
+  "ocr_model_version",
+  "ocr_prompt_version",
+  "ocr_data_version",
+  "ocr_result_json",
+  "review_audit",
+  "ocr_review_panel",
   "ai_mode",
+  "ai_scan_error",
+  "ai_latency_ms",
   "raw_ocr_text",
+  "interaction_check_status",
   "ai_interaction_warning",
+  "ai_summary",
+  "ai_summary_citations",
+  "ai_summary_status",
+  "ai_summary_model",
+  "ai_summary_trace",
   "items",
+  "partial_sale_reason",
   "verified_by_pharmacist",
   "verified_by",
   "verified_on",
@@ -19,12 +51,48 @@
   "sales_invoice"
  ],
  "fields": [
+  {"fieldname": "workflow_state", "fieldtype": "Select", "label": "Review Workflow", "options": "Pending\nQueued\nOCR Running\nOCR Review\nMatching\nSafety Review\nReady\nVerified\nPrescribed\nInvoice Draft\nInvoiced\nFailed\nRejected\nCancelled", "default": "Pending", "read_only": 1, "in_list_view": 1},
+  {"fieldname": "ocr_job_token", "fieldtype": "Data", "label": "OCR Job Token", "read_only": 1, "hidden": 1},
+  {"fieldname": "ocr_attempt", "fieldtype": "Int", "label": "OCR Attempt", "read_only": 1},
+  {"fieldname": "ocr_model_version", "fieldtype": "Data", "label": "OCR Model Version", "read_only": 1},
+  {"fieldname": "ocr_prompt_version", "fieldtype": "Data", "label": "OCR Prompt Version", "read_only": 1},
+  {"fieldname": "ocr_data_version", "fieldtype": "Data", "label": "OCR Data Version", "read_only": 1},
+  {"fieldname": "ocr_result_json", "fieldtype": "Long Text", "label": "Immutable OCR Result (JSON)", "read_only": 1},
+  {"fieldname": "review_audit", "fieldtype": "Long Text", "label": "Immutable Review Audit (JSON)", "read_only": 1},
+  {"fieldname": "ocr_review_panel", "fieldtype": "HTML", "label": "OCR Review"},
   {
    "fieldname": "patient_name",
    "fieldtype": "Data",
    "label": "Patient Name",
-   "reqd": 1,
-   "in_list_view": 1
+   "reqd": 0,
+   "in_list_view": 1,
+   "description": "Để trống khi tạo phiên; OCR tự điền từ đơn (#109), dược sĩ sửa/xác nhận sau quét nếu thiếu hoặc sai."
+  },
+  {
+   "fieldname": "patient_name_confidence",
+   "fieldtype": "Float",
+   "label": "Patient Name OCR Confidence",
+   "read_only": 1
+  },
+  {
+   "fieldname": "patient_name_page",
+   "fieldtype": "Int",
+   "label": "Patient Name OCR Page",
+   "read_only": 1
+  },
+  {
+   "fieldname": "patient_name_bbox",
+   "fieldtype": "Data",
+   "label": "Patient Name OCR BBox (JSON)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "patient_name_needs_review",
+   "fieldtype": "Check",
+   "label": "Patient Name Needs Review",
+   "default": "0",
+   "read_only": 1,
+   "description": "Độ tin cậy OCR thấp/thiếu: chặn tiếp tục và lập chứng từ cho tới khi dược sĩ xác nhận tên."
   },
   {
    "fieldname": "customer",
@@ -34,15 +102,81 @@
   },
   {
    "fieldname": "prescription_image",
-   "fieldtype": "Attach Image",
-   "label": "Prescription Image",
-   "make_attachment_public": 0
+   "fieldtype": "Attach",
+   "label": "Prescription File (Private JPG/PNG/PDF)",
+   "reqd": 1,
+   "make_attachment_public": 0,
+   "description": "Chỉ chấp nhận tệp riêng tư (/private/files/) định dạng JPG, PNG hoặc PDF."
+  },
+  {
+   "fieldname": "consent_given",
+   "fieldtype": "Check",
+   "label": "Patient Consent Given",
+   "default": "0",
+   "reqd": 1,
+   "description": "Xác nhận bệnh nhân/khách hàng đồng ý tiếp nhận và xử lý tệp đơn thuốc."
+  },
+  {
+   "fieldname": "consent_note",
+   "fieldtype": "Small Text",
+   "label": "Consent Note"
+  },
+  {
+   "fieldname": "consent_by",
+   "fieldtype": "Link",
+   "label": "Consent Recorded By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "consent_on",
+   "fieldtype": "Datetime",
+   "label": "Consent Recorded On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file",
+   "fieldtype": "Link",
+   "label": "Authorized Source File",
+   "options": "File",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_mime",
+   "fieldtype": "Data",
+   "label": "Detected MIME Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_size",
+   "fieldtype": "Int",
+   "label": "File Size (Bytes)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_sha256",
+   "fieldtype": "Data",
+   "label": "File SHA-256",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_file_owner",
+   "fieldtype": "Link",
+   "label": "File Owner",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retention_until",
+   "fieldtype": "Date",
+   "label": "Retention Until",
+   "read_only": 1
   },
   {
    "fieldname": "scan_status",
    "fieldtype": "Select",
    "label": "Scan Status",
-   "options": "Pending\nScanned\nInvoiced",
+   "options": "Pending\nProcessing\nScanned\nFailed\nInvoice Draft\nInvoiced\nCancelled",
    "default": "Pending",
    "read_only": 1,
    "in_list_view": 1
@@ -54,22 +188,83 @@
    "read_only": 1
   },
   {
+   "fieldname": "ai_scan_error",
+   "fieldtype": "Small Text",
+   "label": "AI Scan Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_latency_ms",
+   "fieldtype": "Int",
+   "label": "AI Latency (ms)",
+   "read_only": 1,
+   "description": "Thời gian chạy quét gần nhất (ms), phục vụ dashboard độ trễ AI-R7.2. Không chứa dữ liệu bệnh nhân."
+  },
+  {
    "fieldname": "raw_ocr_text",
    "fieldtype": "Long Text",
    "label": "Raw OCR Text",
    "read_only": 1
   },
   {
+   "fieldname": "interaction_check_status",
+   "fieldtype": "Select",
+   "label": "Interaction Check Status",
+   "options": "Not Assessed\nAssessed",
+   "default": "Not Assessed",
+   "read_only": 1,
+   "description": "Trạng thái kiểm tra tương tác thuốc tất định (Not Assessed cho đến khi bộ quy tắc tương tác lâm sàng tất định được kích hoạt)."
+  },
+  {
    "fieldname": "ai_interaction_warning",
    "fieldtype": "Text Editor",
-   "label": "AI Clinical & Interaction Warnings",
+   "label": "Operational & Dispensing Notices",
    "read_only": 1
+  },
+  {
+   "fieldname": "ai_summary",
+   "fieldtype": "Small Text",
+   "label": "AI Summary (grounded, cited)",
+   "read_only": 1,
+   "description": "Bản tóm tắt do LLM diễn giải từ dữ liệu OCR/matching/tồn kho/finding đã có (#65). Chỉ hiển thị là hợp lệ khi ai_summary_status = Valid."
+  },
+  {
+   "fieldname": "ai_summary_citations",
+   "fieldtype": "Long Text",
+   "label": "AI Summary Citations (JSON)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_summary_status",
+   "fieldtype": "Data",
+   "label": "AI Summary Status",
+   "read_only": 1,
+   "description": "Valid / Rejected - invalid citation / Unavailable. Summary bị Rejected không được dùng làm căn cứ quyết định."
+  },
+  {
+   "fieldname": "ai_summary_model",
+   "fieldtype": "Data",
+   "label": "AI Summary Model",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_summary_trace",
+   "fieldtype": "Long Text",
+   "label": "AI Summary Trace (JSON)",
+   "read_only": 1,
+   "description": "Model/prompt version + rule source versions tại thời điểm tạo tóm tắt (#65 trace)."
   },
   {
    "fieldname": "items",
    "fieldtype": "Table",
    "label": "Scanned Items",
    "options": "Prescription Scan Item"
+  },
+  {
+   "fieldname": "partial_sale_reason",
+   "fieldtype": "Small Text",
+   "label": "Partial Sale / Omission Reason",
+   "description": "Lý do bán một phần hoặc bỏ qua dòng thuốc trên đơn (bắt buộc khi hóa đơn/đơn thuốc không bao gồm đủ toàn bộ dòng quét)."
   },
   {
    "fieldname": "verified_by_pharmacist",
@@ -135,9 +330,15 @@
   {
    "role": "Sales Manager",
    "read": 1,
-   "write": 1,
-   "create": 1,
    "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Sales Master Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
    "print": 1
   }
  ],

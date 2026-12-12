@@ -1,0 +1,23 @@
+{
+ "doctype":"DocType","name":"Pharma Mapping Review","module":"Pharma Supply Chain","autoname":"hash","track_changes":1,
+ "field_order":["import_batch","source_row","catalog_code","registration_number","raw_composition","source_checksum","source_version","parse_error","candidates","item","components","composition_confirmed","status","review_notes","reviewed_by","reviewed_on"],
+ "fields":[
+  {"fieldname":"import_batch","label":"Import Batch","fieldtype":"Link","options":"Pharma Catalog Import","reqd":1,"read_only":1},
+  {"fieldname":"source_row","label":"Source Row","fieldtype":"Int","reqd":1,"read_only":1},
+  {"fieldname":"catalog_code","label":"Catalog Code","fieldtype":"Data","read_only":1},
+  {"fieldname":"registration_number","label":"Registration Number","fieldtype":"Data","read_only":1,"in_list_view":1},
+  {"fieldname":"raw_composition","label":"Raw Source Composition","fieldtype":"Small Text","read_only":1},
+  {"fieldname":"source_checksum","label":"Source SHA-256","fieldtype":"Data","read_only":1},
+  {"fieldname":"source_version","label":"Source Version","fieldtype":"Data","read_only":1},
+  {"fieldname":"parse_error","label":"Automatic Mapping Reject Reason","fieldtype":"Small Text","read_only":1},
+  {"fieldname":"candidates","label":"Registration Candidates (JSON)","fieldtype":"Code","options":"JSON","read_only":1},
+  {"fieldname":"item","label":"Reconciled Item","fieldtype":"Link","options":"Item","in_list_view":1},
+  {"fieldname":"components","label":"Complete Ingredient Mapping","fieldtype":"Table","options":"Pharma Item Ingredient"},
+  {"fieldname":"composition_confirmed","label":"I checked ALL components and registration against the source","fieldtype":"Check","default":"0"},
+  {"fieldname":"status","label":"Status","fieldtype":"Select","options":"Draft\nUnder Review\nApproved\nRejected\nRetired","default":"Draft","reqd":1,"in_list_view":1},
+  {"fieldname":"review_notes","label":"Review Notes / Reconciliation Rationale","fieldtype":"Small Text"},
+  {"fieldname":"reviewed_by","label":"Reviewed By","fieldtype":"Link","options":"User","read_only":1},
+  {"fieldname":"reviewed_on","label":"Reviewed On","fieldtype":"Datetime","read_only":1}
+ ],
+ "permissions":[{"role":"System Manager","read":1,"create":1,"write":1,"report":1,"export":1},{"role":"Pharma Pharmacist","read":1,"create":1,"write":1,"report":1,"export":1}]
+}

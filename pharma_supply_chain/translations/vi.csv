@@ -4,7 +4,7 @@ Prescription,Đơn thuốc
 Prescription Item,Dòng thuốc kê đơn
 Drug Recall,Thu hồi lô thuốc
 Drug Recall Batch,Lô thuốc thu hồi
-Pharma Batch Release,Duyệt nhả lô
+Pharma Batch Release,Duyệt lưu hành
 Pharmacy Settings,Cấu hình dược phẩm
 Pharma Batch Balance,Tồn kho theo lô dược
 Reason and Source,Lý do và nguồn thông tin
@@ -56,7 +56,7 @@ Verified,Đã xác minh
 Rejected,Đã từ chối
 Dispensed,Đã cấp thuốc
 Quarantine,Cách ly
-Released,Đã duyệt nhả
+Released,Được phép lưu hành
 Hold,Tạm giữ
 Recalled,Đã thu hồi
 Tablet,Viên nén
@@ -90,8 +90,8 @@ Select an available verified prescription.,Chọn đơn thuốc đã xác minh v
 Configure Pharmacy Settings first.,Hãy cấu hình dược phẩm trước.
 This batch or quantity is not eligible for release.,Lô hoặc số lượng này không đủ điều kiện nhả.
 Expired batch.,Lô đã hết hạn.
-Submit a Batch Release or Drug Recall to change this status.,Xác nhận chứng từ duyệt nhả hoặc thu hồi để thay đổi trạng thái.
-Use Pharma Batch Release to move stock out of quarantine.,Dùng chứng từ duyệt nhả để chuyển hàng ra khỏi kho cách ly.
+Submit a Batch Release or Drug Recall to change this status.,Xác nhận chứng từ duyệt lưu hành hoặc thu hồi để thay đổi trạng thái.
+Use Pharma Batch Release to move stock out of quarantine.,Dùng chứng từ duyệt lưu hành để chuyển hàng ra khỏi kho cách ly.
 Batch must belong to the selected item.,Lô phải thuộc mặt hàng đã chọn.
 Review near-expiry stock,Rà soát tồn kho cận hạn
 Batch {0} does not exist,Không tìm thấy lô {0}
@@ -118,7 +118,8 @@ Scanned,Đã quét
 Invoiced,Đã lập hóa đơn
 AI Mode,Chế độ AI
 Raw OCR Text,Văn bản OCR gốc
-AI Clinical & Interaction Warnings,Cảnh báo lâm sàng & tương tác thuốc (AI)
+Interaction Check Status,Trạng thái kiểm tra tương tác
+Operational & Dispensing Notices,Thông báo vận hành & cấp phát
 Scanned Items,Danh sách thuốc đọc được
 Extracted Drug Name,Tên thuốc đọc từ đơn
 Dosage Instruction,Liều dùng
@@ -131,7 +132,7 @@ Item Name,Tên mặt hàng
 Days Remaining,Số ngày còn lại
 Days Threshold,Ngưỡng ngày cận hạn
 Include Expired,Bao gồm lô đã hết hạn
-Duyệt nhả lô (Release),Duyệt nhả lô (Release)
+Duyệt nhả lô (Release),Duyệt lưu hành
 Giữ lô (Hold),Giữ lô (Hold)
 Quét đơn AI,Quét đơn AI
 Tạo Đơn thuốc (Prescription),Tạo Đơn thuốc (Prescription)

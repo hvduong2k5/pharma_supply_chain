@@ -35,7 +35,7 @@
   },
   {
    "fieldname": "return_warehouse",
-   "label": "Return / Recall Warehouse",
+   "label": "Recall / Disposal Warehouse",
    "fieldtype": "Link",
    "options": "Warehouse",
    "in_list_view": 1
@@ -47,13 +47,61 @@
    "reqd": 1,
    "in_list_view": 1,
    "default": "90"
+  },
+  {
+   "fieldname": "enforce_verifier_segregation",
+   "label": "Enforce Verifier Segregation (ETC)",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "Bắt buộc người xác minh đơn thuốc ETC khác người tạo đơn."
+  },
+  {
+   "fieldname": "allow_pharmacist_sales_return",
+   "label": "Allow Pharmacist Sales Return",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "Cho phép Dược sĩ (Pharma Pharmacist) lập hóa đơn trả hàng (Sales Return) về kho cách ly/thu hồi."
+  },
+  {
+   "fieldname": "auto_submit_scan_invoice",
+   "label": "Auto-Submit Invoice from AI Scan",
+   "fieldtype": "Check",
+   "default": "0",
+   "description": "Tự động Submit hóa đơn bán ngay khi tạo từ Phiên quét AI (mặc định tắt — tạo Hóa đơn nháp để Dược sĩ kiểm tra)."
+  },
+  {
+   "fieldname": "enable_ai_scan",
+   "label": "Enable AI Prescription Scan",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Công tắc dừng khẩn cấp tính năng quét đơn AI (AI-R7.3). Tắt (0) sẽ chặn mọi lần quét mới; luồng nhập tay của dược sĩ không bị ảnh hưởng."
+  },
+  {
+   "fieldname": "block_contraindicated_sales",
+   "label": "Block Contraindicated Sales (Approved Interaction Rules)",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Chặn bán khi tổ hợp thuốc trong hóa đơn có tương tác Chống chỉ định theo rule đã duyệt còn hiệu lực (#63). Tắt (0) để chỉ cảnh báo; thuốc chưa có mapping đã duyệt không bị chặn bởi cổng này."
+  },
+  {
+   "fieldname": "prescription_retention_days",
+   "label": "Prescription File Retention (Days)",
+   "fieldtype": "Int",
+   "default": "365",
+   "description": "Số ngày lưu trữ tệp đơn thuốc riêng tư phục vụ kiểm toán và truy xuất nguồn gốc."
   }
  ],
  "field_order": [
   "quarantine_warehouse",
   "sales_warehouse",
   "return_warehouse",
-  "expiry_alert_days"
+  "expiry_alert_days",
+  "enforce_verifier_segregation",
+  "allow_pharmacist_sales_return",
+  "auto_submit_scan_invoice",
+  "enable_ai_scan",
+  "block_contraindicated_sales",
+  "prescription_retention_days"
  ],
  "track_changes": 1,
  "issingle": 1

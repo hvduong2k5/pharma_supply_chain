@@ -26,7 +26,9 @@ def protect_batch(doc, method=None):
 	if old and old.pharma_quality_status == "Recalled":
 		frappe.throw(_("Submit a Batch Release or Drug Recall to change this status."))
 	if doc.flags.pharma_hold_action and status == "Hold":
-		frappe.only_for(["Stock Manager", "System Manager"])
+		# INV-07: stock keepers may hold via the hold_batch API (flagged path
+		# only); direct status edits below stay manager-only.
+		frappe.only_for(["Stock Manager", "System Manager", "Stock User"])
 		return
 	if status in ("Released", "Recalled"):
 		frappe.throw(_("Submit a Batch Release or Drug Recall to change this status."))
@@ -40,14 +42,50 @@ def protect_transfer(doc, method=None):
 	if not restricted_sources:
 		return
 	if any(row.s_warehouse in restricted_sources for row in doc.items):
-		if not doc.flags.pharma_release:
-			frappe.throw(_("Use Pharma Batch Release to move stock out of quarantine."))
+		if doc.flags.pharma_release:
+			return
+		if (
+			doc.flags.pharma_disposal
+			and doc.get("stock_entry_type") == "Material Issue"
+			and all(not row.get("t_warehouse") for row in doc.items)
+			and {"Stock Manager", "System Manager"}.intersection(frappe.get_roles())
+		):
+			return
+		frappe.throw(_("Use Pharma Batch Release to move stock out of quarantine."))
+
+
+def validate_purchase_receipt(doc, method=None):
+	if doc.get("is_return"):
+		return
+	quarantine, _return_wh = _get_restricted_warehouses()
+	if not quarantine:
+		return
+	q_company = frappe.db.get_value("Warehouse", quarantine, "company")
+	if q_company and doc.get("company") and q_company != doc.get("company"):
+		return
+	for row in doc.get("items") or []:
+		wh = row.get("warehouse")
+		if wh and wh != quarantine:
+			frappe.throw(
+				_(
+					"Nhập kho mới bắt buộc đưa vào Kho Cách Ly '{0}' để chờ kiểm định QC (không được nhập trực tiếp vào '{1}')."
+				).format(quarantine, wh),
+				title=_("Quarantine Receipt Violation"),
+			)
 
 
 def invoice(doc, method=None):
+	from pharma_supply_chain.api.selling_guard import assert_prescription_allowed
 	from pharma_supply_chain.batch_controls import validate_invoice
 
+	is_sales_doc = doc.doctype in ("Sales Invoice", "POS Invoice")
 	if doc.doctype == "Sales Invoice" and not doc.get("update_stock"):
+		if not doc.get("is_return"):
+			assert_prescription_allowed(
+				doc.get("items") or [],
+				doc.get("pharma_prescription"),
+				invoice_name=doc.name,
+			)
 		return
 
 	quarantine, return_wh = _get_restricted_warehouses()
@@ -69,24 +107,14 @@ def invoice(doc, method=None):
 					title=_("Return Warehouse Violation"),
 				)
 
-	if not doc.get("is_return") and doc.doctype in ("Sales Invoice", "POS Invoice"):
-		if not doc.get("pharma_prescription") and method == "validate":
-			etc_items = [
-				row.item_code
-				for row in (doc.get("items") or [])
-				if row.get("item_code")
-				and frappe.db.get_value("Item", row.item_code, "pharma_is_prescription_drug")
-			]
-			if etc_items:
-				frappe.msgprint(
-					_("Prescription Drug (ETC) detected ({0}) without a linked Verified Prescription.").format(
-						", ".join(sorted(set(etc_items)))
-					),
-					indicator="orange",
-					alert=True,
-				)
-
 	validate_invoice(doc, method)
+
+	if is_sales_doc and not doc.get("is_return"):
+		assert_prescription_allowed(
+			doc.get("items") or [],
+			doc.get("pharma_prescription"),
+			invoice_name=doc.name,
+		)
 
 
 validate_outward_document = invoice
