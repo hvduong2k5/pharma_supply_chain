@@ -573,6 +573,56 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 			self.assertEqual(pe.owner, user)
 		self.assertFalse(get_invoice_payment_options(inv.name)["can_pay"])
 
+	def test_pos_profile_read_granted_to_pos_roles(self):
+		# Regression: ERPNext get_pos_profile() checks POS Profile read
+		# during checkout, but the standard DocPerms omit Sales User /
+		# Pharma Pharmacist, so a fresh seeded pharmacist got a 403.
+		# install_custom_fields() (after_install/after_migrate) must grant
+		# read to every POS-facing role without dropping the standard
+		# Accounts grants that Custom DocPerms replace.
+		frappe.set_user("Administrator")
+		install_custom_fields()
+		for role in (
+			"Pharma Pharmacist",
+			"Sales User",
+			"Sales Manager",
+			"Accounts User",
+			"Accounts Manager",
+		):
+			self.assertEqual(
+				frappe.db.get_value(
+					"Custom DocPerm",
+					{"parent": "POS Profile", "role": role, "permlevel": 0},
+					"read",
+				),
+				1,
+				f"POS Profile read missing for {role}",
+			)
+		# Standard Accounts Manager write access survives the custom perms.
+		self.assertEqual(
+			frappe.db.get_value(
+				"Custom DocPerm",
+				{"parent": "POS Profile", "role": "Accounts Manager", "permlevel": 0},
+				"write",
+			),
+			1,
+		)
+		# A pharmacist-only user passes the exact check get_pos_profile makes.
+		user = "zz95_pos_profile_pharmacist@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": user,
+					"first_name": "ZZ95 POS Pharmacist",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Pharma Pharmacist"}, {"role": "Sales User"}],
+				}
+			).insert(ignore_permissions=True)
+		frappe.set_user(user)
+		self.assertTrue(frappe.has_permission("POS Profile", "read"))
+		self.assertFalse(frappe.has_permission("POS Profile", "write"))
+
 	def test_create_without_submit_permission_cannot_start_a_payment(self):
 		inv = self._make_invoice()
 		account = self._cash_account()

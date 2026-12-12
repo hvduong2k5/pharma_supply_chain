@@ -445,6 +445,26 @@ def setup_pharma_defaults():
 				("Sales User", ("select", "read")),
 			),
 		),
+		# ERPNext get_pos_profile() requires read on POS Profile during POS
+		# checkout / sales return, but its standard DocPerms only grant read
+		# to Accounts Manager/Accounts User (Sales Manager is select-only),
+		# so pharmacists (Pharma Pharmacist + Sales User) hit a 403 on a
+		# fresh site. Grant read to every POS-facing role and restate the
+		# standard Accounts grants, because Custom DocPerms replace the
+		# standard DocPerms for the whole DocType once any exist.
+		(
+			"POS Profile",
+			(
+				(
+					"Accounts Manager",
+					("select", "read", "create", "write", "delete", "report", "print", "email", "share"),
+				),
+				("Accounts User", ("select", "read", "report", "print", "email")),
+				("Sales Manager", ("select", "read")),
+				("Sales User", ("select", "read")),
+				("Pharma Pharmacist", ("select", "read")),
+			),
+		),
 	):
 		if frappe.db.exists("DocType", target_dt):
 			from frappe.permissions import add_permission, update_permission_property
