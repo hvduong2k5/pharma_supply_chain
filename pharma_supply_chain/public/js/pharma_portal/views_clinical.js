@@ -1565,6 +1565,51 @@
 					continueSafetyWrapper.style.justifyContent = "flex-start";
 					stagePanels.matching.prepend(continueSafetyWrapper);
 				}
+				if (workflowState === "Safety Review" && caps.can_verify_rx) {
+					const continueVerification = document.createElement("div");
+					continueVerification.style.cssText = "display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px;border:1px solid var(--pp-border);border-radius:8px;background:var(--pp-bg);";
+					const reasonField = document.createElement("label");
+					reasonField.className = "pp-field";
+					reasonField.style.cssText = "flex:1;min-width:260px;margin:0;";
+					const reasonLabel = document.createElement("span");
+					reasonLabel.className = "pp-label";
+					reasonLabel.textContent = "Ghi chú rà soát lâm sàng (bắt buộc)";
+					const reasonInput = document.createElement("input");
+					reasonInput.type = "text";
+					reasonInput.id = "scan-safety-ready-reason";
+					reasonInput.className = "pp-input";
+					reasonInput.placeholder = "Ghi nhận kết luận rà soát trước khi xác minh...";
+					reasonField.append(reasonLabel, reasonInput);
+					const continueButton = document.createElement("button");
+					continueButton.type = "button";
+					continueButton.className = "pp-btn pp-btn-primary";
+					continueButton.id = "scan-continue-verification-btn";
+					continueButton.textContent = "Tiếp tục: Xác minh & chứng từ";
+					continueButton.onclick = async () => {
+						const reason = reasonInput.value.trim();
+						if (!reason) {
+							msgBox.innerHTML = '<div class="pp-alert pp-alert-error">Nhập ghi chú rà soát lâm sàng trước khi tiếp tục.</div>';
+							reasonInput.focus();
+							return;
+						}
+						continueButton.disabled = true;
+						msgBox.innerHTML = "";
+						try {
+							activeDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
+								name: activeDoc.name, expected_modified: activeDoc.modified, target: "Ready", reason
+							});
+							scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+							preferredScanStage = "verification";
+							PP.toast("Đã hoàn tất rà soát an toàn. Có thể xác minh và lập chứng từ.");
+							render();
+						} catch (err) {
+							continueButton.disabled = false;
+							msgBox.innerHTML = `<div class="pp-alert pp-alert-error">${PP.escape(err.message || "Không thể chuyển sang bước xác minh.")}</div>`;
+						}
+					};
+					continueVerification.append(reasonField, continueButton);
+					stagePanels.safety.prepend(continueVerification);
+				}
 				const scanRunButton = container.querySelector("#scan-run-ai");
 				if (scanRunButton) {
 					const slot = document.createElement("div");
