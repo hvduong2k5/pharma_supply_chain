@@ -1638,6 +1638,36 @@
 				stageNav.querySelectorAll(".scan-workflow-tab:not(:disabled)").forEach((button) => {
 					button.onclick = async () => {
 						const targetStage = button.dataset.scanTab;
+						if (
+							caps.can_verify_rx &&
+							["Safety Review", "Ready"].includes(workflowState) &&
+							["ocr", "matching"].includes(targetStage)
+						) {
+							button.disabled = true;
+							try {
+								let reopenedDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
+									name: activeDoc.name, expected_modified: activeDoc.modified, target: "OCR Review", reason: ""
+								});
+								if (targetStage === "matching") {
+									reopenedDoc = await PP.call("pharma_supply_chain.scan_review.advance_review", {
+										name: reopenedDoc.name, expected_modified: reopenedDoc.modified, target: "Matching", reason: ""
+									});
+								}
+								activeDoc = reopenedDoc;
+								scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+								preferredScanStage = targetStage;
+								render();
+							} catch (err) {
+								try {
+									activeDoc = await PP.call("pharma_supply_chain.api.portal.get_prescription_scan", { name: activeName });
+									scans = await PP.list("pharma_supply_chain.api.portal.list_prescription_scans");
+									preferredScanStage = null;
+									render();
+								} catch (_refreshErr) {}
+								PP.toast(err.message || "Không thể quay lại bước chỉnh sửa.", "error");
+							}
+							return;
+						}
 						if (targetStage === "matching" && canAdvanceToMatching) {
 						button.disabled = true;
 						try {
