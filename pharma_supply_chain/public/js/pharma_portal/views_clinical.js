@@ -9,7 +9,7 @@
 	// Shared searchable drug picker (#91). The hidden input keeps the legacy
 	// classes (.rx-ln-item / .scan-in-match) so existing collect/sync logic
 	// reads the selected code unchanged; only the visible select is replaced.
-	PP.bindDrugPickers = function (container) {
+	PP.bindDrugPickers = function (container, initialItems = []) {
 		container.querySelectorAll(".drug-picker").forEach((picker) => {
 			const searchEl = picker.querySelector(".drug-search");
 			const codeEl = picker.querySelector(".drug-code");
@@ -20,7 +20,7 @@
 			let timer = null;
 			let seq = 0;
 			let lastQuery = "";
-			let shownItems = [];
+			let shownItems = Array.isArray(initialItems) ? initialItems.slice(0, 100) : [];
 			const labelFor = (it) =>
 				`${it.item_code} — ${it.item_name}${
 					it.pharma_strength ? ` (${it.pharma_strength})` : ""
@@ -434,7 +434,7 @@
 					});
 				};
 
-				PP.bindDrugPickers(container);
+				PP.bindDrugPickers(container, catalogItems);
 
 				const fileInput = document.getElementById("rx-file-input");
 				fileInput.onchange = async () => {
