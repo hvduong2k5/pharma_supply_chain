@@ -1200,7 +1200,7 @@
 								<div id="scan-ocr-review"></div>
 								${
 									activeDoc.ai_mode && String(activeDoc.ai_mode).includes("Mock")
-										? `<div class="pp-alert pp-alert-warning" style="margin-bottom:14px;">
+										? `<div class="pp-alert pp-alert-warning" data-scan-stage="ocr" style="margin-bottom:14px;">
 											<strong>⚠️ Chế độ giả lập:</strong> Kết quả trích xuất là dữ liệu mẫu (chưa gọi Gemini AI thực). Dược sĩ vui lòng đối chiếu ảnh đơn thuốc gốc trước khi xác minh.
 										</div>`
 										: ""
@@ -1288,8 +1288,8 @@
 
 								${
 									activeDoc.ai_interaction_warning
-										? `<div style="margin-bottom:16px;border-radius:6px;overflow:hidden;">${activeDoc.ai_interaction_warning}</div>`
-										: `<div style="margin-bottom:16px;padding:10px 12px;border-left:4px solid #64748b;background:#f8fafc;color:#334155;border-radius:6px;">
+										? `<div data-scan-stage="safety" style="margin-bottom:16px;border-radius:6px;overflow:hidden;">${activeDoc.ai_interaction_warning}</div>`
+										: `<div data-scan-stage="safety" style="margin-bottom:16px;padding:10px 12px;border-left:4px solid #64748b;background:#f8fafc;color:#334155;border-radius:6px;">
 											<strong>Kiểm tra tương tác thuốc: Chưa khả dụng / chưa được đánh giá (${PP.escape(
 												PP.statusLabel(
 													activeDoc.interaction_check_status ||
@@ -1406,7 +1406,7 @@
 								${
 									activeDoc.scan_status === "Invoice Draft" &&
 									activeDoc.sales_invoice
-										? `<div class="pp-alert pp-alert-warning" style="margin-bottom:14px;">
+										? `<div class="pp-alert pp-alert-warning" data-scan-stage="verification" style="margin-bottom:14px;">
 											Hóa đơn <strong>${PP.escape(
 												activeDoc.sales_invoice
 											)}</strong> đang ở trạng thái <strong>nháp</strong> — chưa trừ tồn kho và chưa ghi doanh thu. Vui lòng mở hóa đơn để ghi sổ hoặc hủy liên kết nháp.
@@ -1426,7 +1426,7 @@
 										: ""
 								}
 
-										<div style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
+										<div data-scan-stage="matching" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
 									<label class="pp-label">Đối chiếu thuốc đã chọn</label>
 									<span class="pp-help">Chọn thuốc ở phần 2. Nếu bỏ qua dòng, có thể nhập một lý do chung cạnh nút tiếp tục.</span>
 								</div>
@@ -1675,29 +1675,19 @@
 					(node) => node !== stageNav && node !== stageMessage
 				);
 				const stageForNode = (node) => {
+					const declaredStage = node.dataset.scanStage;
+					if (stagePanels[declaredStage]) return declaredStage;
 					const has = (selector) =>
 						node.matches(selector) || Boolean(node.querySelector(selector));
-					const text = node.textContent || "";
-					if (
-						node.id === "scan-ocr-review" ||
-						has("textarea[readonly]") ||
-						text.includes("Mock Fallback")
-					)
-						return "ocr";
+					if (node.id === "scan-ocr-review" || has("textarea[readonly]")) return "ocr";
 					if (node.matches(".pp-form-grid")) return "intake";
-					if (has("#scan-summary-btn") || text.includes("Kiểm tra tương tác thuốc"))
-						return "safety";
-					if (
-						has(".scan-item-row") ||
-						has("#scan-continue-safety-btn") ||
-						text.includes("Đối chiếu thuốc đã chọn")
-					)
+					if (has("#scan-summary-btn")) return "safety";
+					if (has(".scan-item-row") || has("#scan-continue-safety-btn"))
 						return "matching";
 					if (
 						has(
 							"#scan-verify-btn, #scan-unverify-btn, #scan-create-rx, #scan-create-sinv, #scan-unlink-draft, a[href^='#prescriptions'], a[href^='#sales-invoices']"
-						) ||
-						text.includes("NHÁP (Draft)")
+						)
 					)
 						return "verification";
 					return "intake";

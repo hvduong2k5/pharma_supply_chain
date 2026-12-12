@@ -407,8 +407,60 @@ test("consolidated AI view retains all five tabs and the OCR autosave and skip-r
 	assert.match(clinical, /PharmaScanReview\.rowAppearance/);
 	assert.match(clinical, /canCreateDocuments/);
 	const html = fs.readFileSync(path.join(root, "www/pharma.html"), "utf8");
-	assert.match(html, /ocr_review\.js\?v=2026\.22/);
-	assert.match(html, /views_clinical\.js\?v=2026\.22/);
+	assert.match(html, /ocr_review\.js\?v=2026\.23/);
+	assert.match(html, /views_clinical\.js\?v=2026\.23/);
+});
+
+test("AI panels use stable markup rather than translated warning text", () => {
+	const clinical = source("views_clinical.js");
+	const classifier =
+		/const stageForNode = (\(node\) => \{[\s\S]*?\n\t{4}\});\n\t{4}existingNodes/.exec(
+			clinical
+		);
+	assert.ok(classifier, "stage classifier is present");
+	const stageForNode = vm.runInNewContext(`(${classifier[1]})`, {
+		stagePanels: Object.fromEntries(
+			["intake", "ocr", "matching", "safety", "verification"].map((id) => [id, {}])
+		),
+	});
+	for (const [stage, text] of [
+		["ocr", "⚠️ Chế độ giả lập: Kết quả trích xuất là dữ liệu mẫu."],
+		["verification", "Hóa đơn đang ở trạng thái nháp — chưa trừ tồn kho."],
+		["safety", "Nội dung rà soát tương tác đã được đổi nhãn."],
+		["matching", "Đối chiếu thuốc đã chọn"],
+	]) {
+		assert.ok(clinical.includes(`data-scan-stage="${stage}"`), stage);
+		for (const textContent of [text, "Nhãn mới không ảnh hưởng đến tab"]) {
+			assert.equal(
+				stageForNode({
+					dataset: { scanStage: stage },
+					textContent,
+					matches: () => false,
+					querySelector: () => null,
+				}),
+				stage
+			);
+		}
+	}
+	for (const [selector, stage] of [
+		["textarea[readonly]", "ocr"],
+		[".pp-form-grid", "intake"],
+		["#scan-summary-btn", "safety"],
+		[".scan-item-row", "matching"],
+		["#scan-continue-safety-btn", "matching"],
+		["#scan-verify-btn", "verification"],
+	]) {
+		assert.equal(
+			stageForNode({
+				dataset: {},
+				textContent: "Nhãn tiếng Việt",
+				matches: (s) => s === selector,
+				querySelector: (s) => (s.split(", ").includes(selector) ? {} : null),
+			}),
+			stage
+		);
+	}
+	assert.doesNotMatch(classifier[1], /textContent|text\.includes/);
 });
 
 async function retailView(call) {
