@@ -325,6 +325,15 @@ def start_ocr(name: str, expected_modified: str):
 	from pharma_supply_chain.api import prescription_ai as ai
 
 	doc = locked_doc(name, expected_modified)
+	if frappe.session.user != "Administrator" and not {
+		"Pharma Pharmacist",
+		"Sales User",
+		"System Manager",
+	}.intersection(frappe.get_roles()):
+		frappe.throw(
+			_("Quản lý chỉ được xem phiên quét đơn thuốc, không chạy quét AI."),
+			frappe.PermissionError,
+		)
 	if not ai._ai_scan_enabled():
 		frappe.throw(_("Quét AI đang tắt."))
 	if doc.prescription or doc.sales_invoice or doc.verified_by_pharmacist or doc.get("ocr_result_json"):

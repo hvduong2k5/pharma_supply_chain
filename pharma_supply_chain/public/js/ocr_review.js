@@ -305,6 +305,7 @@
 		if (!canEdit) add(wrap, "div", "Chỉ Dược sĩ hoặc Quản trị hệ thống có thể sửa dòng OCR ở bước Kiểm tra OCR.", "rxr-muted");
 	}
 	window.PharmaOCRReview = function (root, doc, call, updated, canReview, options) {
+		const canCreateScan = !options || options.canCreateScan !== false;
 		if (options && options.ocrOnly) {
 			if (root && doc) { installStyles(); renderOcrOnly(root, doc, call, updated, canReview); }
 			return;
@@ -527,7 +528,7 @@
 		const reasonLabel = add(actions, "label", undefined, "rxr-field"); add(reasonLabel, "span", "Ghi chú quyết định / lý do");
 		const reason = add(reasonLabel, "textarea", undefined, "rxr-textarea"); reason.placeholder = "Bắt buộc khi xác nhận an toàn, hủy hoặc từ chối.";
 		const buttons = add(actions, "div", undefined, "rxr-row");
-		if ((state === "Pending" || (state === "Failed" && !doc.ocr_result_json)) && !busy) {
+		if ((state === "Pending" || (state === "Failed" && !doc.ocr_result_json)) && !busy && canCreateScan) {
 			buttons.append(button(state === "Failed" ? "Quét lại đơn" : "Bắt đầu OCR", async () => {
 				const result = await invoke("pharma_supply_chain.scan_review.start_ocr", {name:doc.name,expected_modified:doc.modified});
 				if (result) await updated(result);

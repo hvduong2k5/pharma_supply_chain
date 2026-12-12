@@ -648,6 +648,19 @@ class TestPortalAPI(IntegrationTestCase):
 		)
 		verify_prescription_scan(name=scan_doc["name"], verified=1)
 
+		# R8 (#109): OCR-filled patient name must be pharmacist-confirmed
+		# before invoicing (decision gate in finding_workflow).
+		from pharma_supply_chain.scan_review import update_patient_name
+
+		current = frappe.get_doc("Prescription Scan", scan_doc["name"])
+		confirmed = update_patient_name(
+			scan_doc["name"],
+			str(current.modified),
+			patient,
+			"Xác nhận tên bệnh nhân từ đơn gốc",
+		)
+		self.assertFalse(confirmed.get("patient_name_needs_review"))
+
 		inv_res = create_sales_invoice_from_scan(scan_doc["name"])
 		self.assertTrue(inv_res.get("sales_invoice"))
 		self.assertEqual(

@@ -284,6 +284,7 @@ def _compute_capabilities(roles):
 		"can_record_payment": bool(frappe.has_permission("Payment Entry", "create")),
 		"can_return": bool(set(_get_sales_return_roles()).intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
+		"can_create_ai_scan": bool(set(AI_SCAN_CREATE_ROLES).intersection(role_set)),
 		"can_run_alerts": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
 		"can_view_report": bool(
 			{"Stock User", "Stock Manager", "Pharma Pharmacist", "System Manager"}.intersection(role_set)
@@ -1548,6 +1549,21 @@ def get_prescription_scan(name: str):
 	return data
 
 
+# Roles allowed to create AI scan sessions / start OCR. Manager-only
+# users (Sales Manager, Sales Master Manager) are view-only for scans.
+AI_SCAN_CREATE_ROLES = ("Pharma Pharmacist", "Sales User", "System Manager")
+
+
+def _assert_can_create_ai_scan():
+	if frappe.session.user == "Administrator":
+		return
+	if not set(AI_SCAN_CREATE_ROLES).intersection(frappe.get_roles()):
+		frappe.throw(
+			_("Quản lý chỉ được xem phiên quét đơn thuốc, không tạo phiên quét AI mới."),
+			frappe.PermissionError,
+		)
+
+
 @frappe.whitelist()
 def create_prescription_scan(
 	patient_name: str = "",
@@ -1557,6 +1573,7 @@ def create_prescription_scan(
 	consent_note: str = "",
 ):
 	_require_authenticated()
+	_assert_can_create_ai_scan()
 	frappe.has_permission("Prescription Scan", "create", throw=True)
 	# #109: patient name is extracted by OCR after the scan starts; creating
 	# the session without a typed name is allowed (confirmation is gated later).

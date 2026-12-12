@@ -1308,6 +1308,15 @@ def _legacy_scan_prescription(docname: str):
 	doc.check_permission("write")
 	if doc.get("ocr_attempt"):
 		frappe.throw(_("Legacy scanner không được xử lý phiên R3."))
+	if frappe.session.user != "Administrator" and not {
+		"Pharma Pharmacist",
+		"Sales User",
+		"System Manager",
+	}.intersection(frappe.get_roles()):
+		frappe.throw(
+			_("Quản lý chỉ được xem phiên quét đơn thuốc, không chạy quét AI."),
+			frappe.PermissionError,
+		)
 
 	if cint(doc.verified_by_pharmacist) and not {"System Manager", "Pharma Pharmacist"}.intersection(
 		frappe.get_roles()

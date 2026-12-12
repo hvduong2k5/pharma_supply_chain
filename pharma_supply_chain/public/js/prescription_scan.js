@@ -16,7 +16,12 @@ frappe.ui.form.on("Prescription Scan", {
 					return response.message;
 				},
 				() => frm.reload_doc(),
-				canVerify
+				canVerify,
+				{
+					canCreateScan: ["Pharma Pharmacist", "Sales User", "System Manager"].some(
+						(r) => frappe.user.has_role(r)
+					),
+				}
 			);
 		});
 		if (frm.doc.ocr_attempt) {

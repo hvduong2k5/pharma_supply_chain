@@ -1043,7 +1043,7 @@
 						<div class="pp-page-subtitle">OCR trích xuất đơn thuốc; AI đối chiếu danh mục và RAG tìm gợi ý có nguồn. Cảnh báo tương tác chính thức đến từ quy tắc đã duyệt; Dược sĩ xác nhận trước khi lập đơn hoặc hóa đơn.</div>
 					</div>
 					<div class="pp-toolbar">
-						<button class="pp-btn pp-btn-primary" id="scan-btn-new">+ Tạo phiên quét đơn mới</button>
+						<button class="pp-btn pp-btn-primary" id="scan-btn-new" ${caps.can_create_ai_scan ? "" : 'style="display:none;"'}>+ Tạo phiên quét đơn mới</button>
 					</div>
 				</div>
 
@@ -1106,7 +1106,7 @@
 									)}</span>
 								</div>
 								<div class="pp-toolbar">
-									<button type="button" class="pp-btn pp-btn-primary" id="scan-run-ai">⌖ Quét đơn AI ngay</button>
+									<button type="button" class="pp-btn pp-btn-primary" id="scan-run-ai" ${caps.can_create_ai_scan ? "" : 'style="display:none;"'}>⌖ Quét đơn AI ngay</button>
 								</div>
 							</div>
 							<div class="pp-panel-body">
@@ -1818,7 +1818,7 @@
 					PP.call,
 					(doc) => { activeDoc = doc; render(); },
 					caps.can_verify_rx,
-					{ ocrOnly: true }
+					{ ocrOnly: true, canCreateScan: Boolean(caps.can_create_ai_scan) }
 				);
 			} else {
 				document.getElementById("scan-ocr-review").replaceChildren();
