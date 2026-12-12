@@ -92,13 +92,14 @@ cd apps/pharma_supply_chain
 
 ### Bước 4: Dữ liệu mẫu tự động khi cài đặt (khuyến nghị)
 
-Khi cài app, `after_install` tự nạp **61 mặt hàng thật** từ bảng giá Bệnh viện Đa khoa Văn Bàn (Sở Y tế Lào Cai) thay vì import toàn bộ 54.000 dòng danh mục quốc gia. Dữ liệu gồm:
+Khi cài app, `after_install` tự nạp **2.280 mặt hàng thật** từ bảng giá Bệnh viện Đa khoa Văn Bàn (Sở Y tế Lào Cai) — toàn bộ dòng có đơn giá trong bảng giá gốc — thay vì import toàn bộ 54.000 dòng danh mục quốc gia (không giá/tồn). Dữ liệu gồm:
 
 - **Đơn vị tính thật:** Viên, Vỉ, Hộp, Cái, Ống, Lọ, Gói, Chai, Bộ, Đôi, Test, Lít, Gam…
-- **Nhóm hàng:** 13 Thuốc không kê đơn (OTC), 15 Thuốc kê đơn (ETC), 18 Vật tư y tế, 7 Thiết bị y tế, 8 Hóa chất xét nghiệm.
+- **Nhóm hàng:** 995 Thuốc không kê đơn (OTC), 406 Thuốc kê đơn (ETC), 652 Vật tư y tế, 39 Thiết bị y tế, 188 Hóa chất xét nghiệm.
 - **Nhà cung cấp thật:** Dược Hậu Giang (DHG Pharma), Imexpharm, Danameco, Omron Healthcare Việt Nam, B. Braun Việt Nam, Roche Diagnostics Việt Nam.
 - **Giá bán theo bảng giá gốc**, giá mua mẫu bằng 72% giá bán (làm tròn) để có biên lợi nhuận thực tế.
-- **Tồn kho thật:** phiếu nhập kho vào Kho Cách Ly → duyệt lô (`Pharma Batch Release`) → chuyển kho bán hàng; 44 lô có hạn dùng và 21 số sê-ri thiết bị.
+- **Tồn kho thật:** phiếu nhập kho (theo mẻ ≤300 dòng) vào Kho Cách Ly → duyệt lô (`Pharma Batch Release`) → chuyển kho bán hàng; 1.597 lô có hạn dùng và 21 số sê-ri thiết bị.
+- **Phủ thuốc trong ảnh đơn mẫu OCR:** mọi dòng thuốc đã phiên âm tại `docs/samples/ocr_prescriptions.json` đều có mặt hàng khớp trong danh mục (kiểm chứng bằng test `test_sample_prescription_drugs_are_in_catalog`), sẵn sàng để chạy thử Quét đơn AI bằng ảnh gốc upload qua portal.
 
 Seeder **idempotent** (chạy lại không nhân đôi dữ liệu). Chạy lại thủ công khi cần:
 
@@ -232,7 +233,7 @@ pharma_supply_chain/
 │   ├── dispensing.py                   # Kiểm soát xuất bán thuốc kê đơn (ETC)
 │   ├── quality.py                      # Chốt chặn Kho Cách Ly & Kho Trả Hàng
 │   ├── setup.py                        # Custom Fields, Role Profiles, Custom DocPerms, Stock Settings FEFO
-│   ├── demo_catalog.py                 # Curated 61-item Vietnamese catalog + stock/serial seeder (after_install)
+│   ├── demo_catalog.py                 # Vietnamese catalog (2,280 items) + stock/serial seeder (after_install)
 │   ├── demo_full.py                    # Idempotent advanced demo seeder for pharma.localhost
 │   └── tests/                          # Automated unit/integration tests
 └── .github/workflows/ci.yml            # GitHub Actions CI (Frappe + ERPNext v16)
