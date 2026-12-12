@@ -55,6 +55,12 @@ jobs:
           node-version: 24
           check-latest: true
 
+      - name: OCR review UI regressions
+        run: node --test pharma_supply_chain/tests/test_ocr_review_ui.js
+
+      - name: Portal sales UI regressions
+        run: node --test pharma_supply_chain/tests/test_portal_sales_ui.js
+
       - name: Cache pip
         uses: actions/cache@v5
         with:

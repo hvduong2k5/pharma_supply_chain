@@ -89,7 +89,7 @@ ABBR = "PAI"
 S_WH = f"Sales - {ABBR}"
 Q_WH = f"Quarantine - {ABBR}"
 R_WH = f"Return - {ABBR}"
-CUSTOMER = "PAI Walk-in Customer"
+CUSTOMER = "ZZ91 Prescription AI Customer"
 
 
 def _default_item_group():
@@ -252,7 +252,11 @@ class TestMatchUnique(TestCase):
 
 	def test_matches_by_exact_code(self):
 		row = _row("PARA-500", "Paracetamol 500mg", "paracetamol")
-		with patch.object(pai.frappe.db, "get_value", return_value=row):
+		with (
+			patch.object(pai.frappe.db, "get_value", return_value=row),
+			patch.object(pai.frappe, "get_all", return_value=[]),
+			patch.object(pai, "_search_items", return_value=[]),
+		):
 			self.assertEqual(_match_unique("PARA-500").item_code, "PARA-500")
 
 	def test_matches_by_exact_item_name(self):
@@ -608,7 +612,9 @@ class TestCallGeminiVision(TestCase):
 	def test_format_warning_html_always_shows_not_assessed_never_claims_safety(self):
 		"""AI-R1.4 (#72): empty operational notices still display Not Assessed, never claim safety."""
 		html = _format_warning_html([], [])
-		self.assertIn("Not Assessed", html)
+		self.assertNotIn("Not Assessed", html)
+		self.assertNotIn("AI/mock", html)
+		self.assertIn("Không có cảnh báo không đồng nghĩa với an toàn", html)
 		self.assertIn("Chưa được đánh giá", html)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", html)
 		self.assertNotIn("Đánh giá lâm sàng AI", html)
@@ -1239,6 +1245,16 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True)
 
+	def test_portal_explicit_draft_overrides_auto_submit_setting(self):
+		frappe.db.set_single_value("Pharmacy Settings", "auto_submit_scan_invoice", 1)
+		scan = self._make_verified_scan(qty=1)
+		result = create_sales_invoice_from_scan(scan.name, submit=0)
+		self.assertEqual(result["docstatus"], 0)
+		inv = frappe.get_doc("Sales Invoice", result["sales_invoice"])
+		self.assertEqual(inv.docstatus, 0)
+		scan.reload()
+		self.assertEqual(scan.scan_status, "Invoice Draft")
+
 	def test_update_scan_items_blocked_after_prescription_created(self):
 		scan = self._make_verified_scan(qty=10)
 		rx_res = create_prescription_from_scan(scan.name)
@@ -1369,6 +1385,17 @@ class TestAIScanSyncAndDraftLifecycle(IntegrationTestCase):
 		frappe.delete_doc("Sales Invoice", inv_name, ignore_permissions=True)
 
 	def test_auto_submit_scan_invoice_setting(self):
+		# Auto-submit must have a real sales price; zero-price drafts are reviewed in Portal.
+		frappe.db.set_single_value("Selling Settings", "selling_price_list", "Standard Selling")
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"item_code": SYNC_PAI_ITEM,
+				"price_list": "Standard Selling",
+				"currency": "VND",
+				"price_list_rate": 2000,
+			}
+		).insert(ignore_permissions=True)
 		settings = frappe.get_single("Pharmacy Settings")
 		settings.auto_submit_scan_invoice = 1
 		settings.save(ignore_permissions=True)
@@ -2442,26 +2469,29 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertTrue(any(reason in (c or "") for c in scan_comments))
 
 	def test_explicit_skipped_row_requires_reason_and_audits_partial_sale(self):
-		# Skipped without reason -> blocked on save
-		with self.assertRaises(frappe.ValidationError):
-			self._make_scan(
-				[
-					{
-						"extracted_drug_name": "Amoxicillin 500mg",
-						"matched_item": GATE_ETC_ITEM,
-						"qty": 4,
-						"uom": "Viên",
-					},
-					{
-						"extracted_drug_name": "Imported Vitamin Z",
-						"matched_item": None,
-						"resolution_status": "Skipped",
-						"resolution_reason": "   ",
-						"qty": 1,
-					},
-				],
-				verified=1,
-			)
+		# Skipped without reason saves as-is but is blocked at dispensing
+		# conversion (selling_guard.assert_scan_ready_for_dispense).
+		skip_scan = self._make_scan(
+			[
+				{
+					"extracted_drug_name": "Amoxicillin 500mg",
+					"matched_item": GATE_ETC_ITEM,
+					"qty": 4,
+					"uom": "Viên",
+				},
+				{
+					"extracted_drug_name": "Imported Vitamin Z",
+					"matched_item": None,
+					"resolution_status": "Skipped",
+					"resolution_reason": "   ",
+					"qty": 1,
+				},
+			],
+			verified=1,
+		)
+		with self.assertRaises(frappe.ValidationError) as error:
+			create_prescription_from_scan(skip_scan.name)
+		self.assertIn("bắt buộc có lý do", str(error.exception))
 
 		# Skipped WITH explicit reason -> succeeds for both Rx and Invoice creation, with audit trail
 		skip_reason = "Thuốc không kinh doanh tại quầy, khách tự mua ngoài"
@@ -2587,7 +2617,8 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertEqual(res1["interaction_check_status"], "Not Assessed")
 		scan1.reload()
 		self.assertEqual(scan1.interaction_check_status, "Not Assessed")
-		self.assertIn("Not Assessed", scan1.ai_interaction_warning)
+		self.assertIn("Chưa được đánh giá", scan1.ai_interaction_warning)
+		self.assertNotIn("Not Assessed", scan1.ai_interaction_warning)
 		self.assertNotIn("CRITICAL FAKE INTERACTION", scan1.ai_interaction_warning)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan1.ai_interaction_warning)
 
@@ -2621,7 +2652,7 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 
 		scan2.reload()
 		self.assertEqual(scan2.interaction_check_status, "Not Assessed")
-		self.assertIn("Not Assessed", scan2.ai_interaction_warning)
+		self.assertIn("Chưa được đánh giá", scan2.ai_interaction_warning)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan2.ai_interaction_warning)
 
 		# Deterministic verification and invoice flow still works cleanly
@@ -2672,7 +2703,7 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 		self.assertEqual(res["interaction_check_status"], "Not Assessed")
 		scan.reload()
 		self.assertEqual(scan.interaction_check_status, "Not Assessed")
-		self.assertIn("Not Assessed", scan.ai_interaction_warning)
+		self.assertIn("Chưa được đánh giá", scan.ai_interaction_warning)
 		self.assertNotIn("FATAL MOCK INTERACTION", scan.ai_interaction_warning)
 		self.assertNotIn("Không ghi nhận cảnh báo tương tác nghiêm trọng", scan.ai_interaction_warning)
 
@@ -2802,6 +2833,7 @@ class TestETCAndUnresolvedRowGates(IntegrationTestCase):
 					"matched_item": mislead_code,
 					"qty": 5,
 					"dosage_instruction": "Sáng 1 viên",
+					"substitution_reason": "Dược sĩ chọn ứng viên sau khi đối chiếu đơn gốc",
 				},
 				{
 					"extracted_drug_name": "ZZNoStrengthOnlyDrug",

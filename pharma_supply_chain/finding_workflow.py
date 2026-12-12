@@ -18,7 +18,7 @@ import frappe
 import requests
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
 
 CONTENT_FIELDS = (
 	"prescription_scan",
@@ -188,6 +188,9 @@ def get_scan_findings(scan: str):
 
 def validate_scan_decision_gate(scan_name: str):
 	"""Block scan-originated invoicing while Major+ findings are unacknowledged."""
+	scan_doc = frappe.get_doc("Prescription Scan", scan_name)
+	if cint(scan_doc.get("patient_name_needs_review")):
+		frappe.throw(_("Tên bệnh nhân OCR cần dược sĩ xác nhận/sửa trước khi tạo hóa đơn."))
 	blocking = frappe.get_all(
 		"Pharma Interaction Finding",
 		filters={

@@ -12,14 +12,14 @@ frappe.ui.form.on("Batch", {
 			if (status === "Quarantine") {
 				frm.set_intro(
 					__(
-						"Trạng thái Cách ly (Quarantine): Lô chưa được phép xuất bán. Quản lý cần duyệt nhả lô để chuyển sang kho bán hàng."
+						"Trạng thái cách ly: Lô chưa được phép xuất bán. Quản lý cần duyệt lưu hành để chuyển sang kho bán hàng."
 					),
 					"orange"
 				);
 			} else if (status === "Released") {
 				frm.set_intro(
 					__(
-						"Trạng thái Đã duyệt nhả (Released){0}: Được phép xuất bán theo FEFO khi còn hạn sử dụng.",
+						"Trạng thái được phép lưu hành{0}: Được phép xuất bán theo hạn dùng gần nhất khi còn hạn sử dụng.",
 						[approver]
 					),
 					"green"
@@ -29,7 +29,7 @@ frappe.ui.form.on("Batch", {
 					? ` — ${__("Lý do")}: ${frappe.utils.escape_html(frm.doc.pharma_hold_reason)}`
 					: "";
 				frm.set_intro(
-					__("Trạng thái Tạm giữ (Hold){0}{1}: Đang khóa xuất bán trên mọi kênh.", [
+					__("Trạng thái tạm giữ{0}{1}: Đang khóa xuất bán trên mọi kênh.", [
 						approver,
 						reason,
 					]),
@@ -37,9 +37,7 @@ frappe.ui.form.on("Batch", {
 				);
 			} else if (status === "Recalled") {
 				frm.set_intro(
-					__(
-						"Trạng thái Đã thu hồi (Recalled): Lô bị khóa bán vĩnh viễn và không thể mở bán lại."
-					),
+					__("Trạng thái đã thu hồi: Lô bị khóa bán vĩnh viễn và không thể mở bán lại."),
 					"red"
 				);
 			}
@@ -52,31 +50,31 @@ frappe.ui.form.on("Batch", {
 		if (status === "Recalled") return;
 
 		if (can_manage && ["Quarantine", "Hold"].includes(status)) {
-			const release_btn = frm.add_custom_button(__("Duyệt nhả lô (Release)"), () => {
+			const release_btn = frm.add_custom_button(__("Duyệt lưu hành"), () => {
 				frappe.call({
 					method: "pharma_supply_chain.batch_actions.get_quarantine_batch_qty",
 					args: { batch_no: frm.doc.name },
 					callback(res) {
 						const default_qty = flt(res.message) || 1;
 						const d = new frappe.ui.Dialog({
-							title: __("Duyệt nhả lô (Release)"),
+							title: __("Duyệt lưu hành"),
 							fields: [
 								{
 									fieldname: "qty",
-									label: __("Release Quantity in Stock UOM"),
+									label: __("Số lượng duyệt lưu hành theo đơn vị tính tồn kho"),
 									fieldtype: "Float",
 									reqd: 1,
 									default: default_qty,
 								},
 								{
 									fieldname: "inspection_notes",
-									label: __("Inspection Result"),
+									label: __("Kết quả kiểm nhận"),
 									fieldtype: "Small Text",
 									reqd: 1,
 									default: __("Đạt kiểm định cảm quan, nhãn và hạn dùng."),
 								},
 							],
-							primary_action_label: __("Duyệt nhả lô"),
+							primary_action_label: __("Duyệt lưu hành"),
 							primary_action(values) {
 								frappe.call({
 									method: "pharma_supply_chain.batch_actions.release_batch_from_form",
@@ -91,7 +89,7 @@ frappe.ui.form.on("Batch", {
 										if (r.message) {
 											frappe.show_alert({
 												message: __(
-													"Đã duyệt nhả lô ({0}) và chuyển kho ({1})",
+													"Đã duyệt lưu hành ({0}) và chuyển kho ({1})",
 													[r.message.release, r.message.transfer]
 												),
 												indicator: "green",
@@ -110,13 +108,13 @@ frappe.ui.form.on("Batch", {
 		}
 
 		if (can_hold && ["Quarantine", "Released"].includes(status)) {
-			const hold_btn = frm.add_custom_button(__("Giữ lô (Hold)"), () => {
+			const hold_btn = frm.add_custom_button(__("Giữ lô"), () => {
 				const d = new frappe.ui.Dialog({
-					title: __("Giữ lô (Hold)"),
+					title: __("Giữ lô"),
 					fields: [
 						{
 							fieldname: "reason",
-							label: __("Hold Reason"),
+							label: __("Lý do tạm giữ"),
 							fieldtype: "Small Text",
 							reqd: 1,
 						},
@@ -135,10 +133,10 @@ frappe.ui.form.on("Batch", {
 								const msg =
 									r.message && r.message.transfer
 										? __(
-												"Lô đã chuyển sang Tạm giữ (Hold) và chuyển tồn về Kho Cách Ly ({0}).",
+												"Lô đã chuyển sang tạm giữ và chuyển tồn về kho cách ly ({0}).",
 												[r.message.transfer]
 										  )
-										: __("Lô đã chuyển sang trạng thái Tạm giữ (Hold).");
+										: __("Lô đã chuyển sang trạng thái tạm giữ.");
 								frappe.show_alert({
 									message: msg,
 									indicator: "orange",

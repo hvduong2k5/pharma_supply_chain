@@ -2,22 +2,27 @@
 Payment Entry) regression tests. Fixtures reuse test_prescription_ai helpers.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, today
 
 from pharma_supply_chain.api.portal import (
+	_compute_capabilities,
+	_resolve_receipt_account,
 	cancel_sales_invoice,
 	create_sales_invoice,
 	get_invoice_payment_options,
 	get_pos_catalog,
+	get_sales_invoice,
 	pos_checkout,
 	record_sales_invoice_payment,
+	save_sales_invoice,
 )
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.test_prescription_ai import (
 	COMPANY,
-	CUSTOMER,
 	Q_WH,
 	R_WH,
 	S_WH,
@@ -27,6 +32,7 @@ from pharma_supply_chain.tests.test_prescription_ai import (
 )
 
 AVAIL_ITEM = "ZZ95-AVAIL"
+CUSTOMER = "ZZ95 Payment Customer"
 SERIAL_ITEM = "ZZ95-SERIAL"
 CHECK_ITEM = "ZZ95-CHECK"
 
@@ -191,6 +197,7 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 		super().setUp()
 		frappe.set_user("Administrator")
 		_force_pharmacy_settings()
+		frappe.db.set_value("Company", COMPANY, "default_cash_account", self._cash_account())
 		rows = []
 		if _bin_qty(AVAIL_ITEM) < 50:
 			rows.append(
@@ -300,6 +307,38 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 
 	# --- #95 Payment Entry recording ---
 
+	def test_create_review_save_then_payment_is_the_only_paid_transition(self):
+		before = _bin_qty(AVAIL_ITEM)
+		inv = self._make_invoice(submit=0)
+		self.assertEqual(_bin_qty(AVAIL_ITEM), before)
+		self.assertEqual(inv.docstatus, 0)
+		draft = get_sales_invoice(inv.name)
+		save_sales_invoice(inv.name, [{"name": row.name, "rate": 2500} for row in draft["items"]])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 1)
+		self.assertEqual(_bin_qty(AVAIL_ITEM), before - 2)
+		self.assertNotEqual(inv.status, "Paid")
+		self.assertEqual(flt(inv.outstanding_amount), 5000)
+		record_sales_invoice_payment(invoice=inv.name, amount=5000, paid_to=self._cash_account())
+		inv.reload()
+		self.assertEqual(inv.status, "Paid")
+
+	def test_save_rejects_missing_price_and_unknown_rows(self):
+		inv = self._make_invoice(submit=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "chưa có giá bán"):
+			save_sales_invoice(inv.name, [{"name": row.name, "rate": 0} for row in inv.items])
+		with self.assertRaises(frappe.ValidationError):
+			save_sales_invoice(inv.name, [{"name": "other-row", "rate": 2000}])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 0)
+
+	def test_save_rechecks_aggregate_stock_with_clear_error(self):
+		inv = self._make_invoice(qty=_bin_qty(AVAIL_ITEM) + 1, submit=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "Không đủ tồn bán được"):
+			save_sales_invoice(inv.name, [{"name": row.name, "rate": 2000} for row in inv.items])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 0)
+
 	def test_full_payment_clears_outstanding(self):
 		inv = self._make_invoice()
 		self.assertEqual(flt(inv.outstanding_amount), 4000.0)
@@ -387,6 +426,7 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 		self.assertEqual(flt(options["outstanding_amount"]), 4000.0)
 		self.assertTrue(options["accounts"])
 		self.assertIn("Cash", options["modes_of_payment"])
+		self.assertLessEqual(len(options["payment_methods"]), 2)
 
 		if not frappe.db.exists("Role", "ZZ95 NoPay Role"):
 			frappe.get_doc({"doctype": "Role", "role_name": "ZZ95 NoPay Role", "desk_access": 1}).insert(
@@ -409,3 +449,146 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 				record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to=self._cash_account())
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_bank_mapping_is_used_by_invoice_and_counter_and_full_receipt_is_standard(self):
+		bank = frappe.db.get_value(
+			"Account",
+			{
+				"company": COMPANY,
+				"account_type": "Bank",
+				"is_group": 0,
+				"disabled": 0,
+				"account_currency": "VND",
+			},
+			"name",
+		)
+		if not bank:
+			root = frappe.db.get_value(
+				"Account", {"company": COMPANY, "account_type": "Bank", "is_group": 1}, "name"
+			)
+			bank = (
+				frappe.get_doc(
+					{
+						"doctype": "Account",
+						"account_name": "ZZ95 Bank Test",
+						"parent_account": root,
+						"company": COMPANY,
+						"account_type": "Bank",
+						"account_currency": "VND",
+					}
+				)
+				.insert(ignore_permissions=True)
+				.name
+			)
+		if not frappe.db.exists("Mode of Payment", "Bank Draft"):
+			frappe.get_doc(
+				{"doctype": "Mode of Payment", "mode_of_payment": "Bank Draft", "type": "Bank", "enabled": 1}
+			).insert(ignore_permissions=True)
+		mode = frappe.get_doc("Mode of Payment", "Bank Draft")
+		mode.type = "Bank"
+		mode.enabled = 1
+		mode.set("accounts", [row for row in mode.accounts if row.company != COMPANY])
+		mode.append("accounts", {"company": COMPANY, "default_account": bank})
+		mode.save(ignore_permissions=True)
+		frappe.db.set_value("Company", COMPANY, "default_bank_account", None)
+		self.assertEqual(_resolve_receipt_account(COMPANY, "VND", "Bank Draft"), bank)
+		inv = self._make_invoice()
+		methods = get_invoice_payment_options(inv.name)["payment_methods"]
+		self.assertEqual(methods, get_pos_catalog()["payment_methods"])
+		self.assertEqual(next(m for m in methods if m["account_type"] == "Bank")["account"], bank)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(
+				inv.name, amount=4000, mode_of_payment="Bank Draft", paid_to=self._cash_account()
+			)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(inv.name, amount=4000, mode_of_payment="Bank Draft")
+		result = record_sales_invoice_payment(
+			inv.name,
+			amount=4000,
+			mode_of_payment="Bank Draft",
+			reference_no="ZZ95-TRANSFER-REF",
+			reference_date=today(),
+		)
+		pe = frappe.get_doc("Payment Entry", result["payment_entry"])
+		self.assertEqual(pe.docstatus, 1)
+		self.assertEqual(pe.paid_to, bank)
+		self.assertEqual(pe.reference_no, "ZZ95-TRANSFER-REF")
+		self.assertEqual(result["status"], "Paid")
+
+	def test_missing_bank_configuration_cannot_fall_back_to_cash_and_disabled_mode_is_rejected(self):
+		name = "ZZ95 Unconfigured Transfer"
+		if not frappe.db.exists("Mode of Payment", name):
+			frappe.get_doc(
+				{"doctype": "Mode of Payment", "mode_of_payment": name, "type": "Bank", "enabled": 1}
+			).insert(ignore_permissions=True)
+		frappe.db.set_value("Company", COMPANY, "default_bank_account", None)
+		with self.assertRaisesRegex(frappe.ValidationError, "Chưa cấu hình tài khoản"):
+			_resolve_receipt_account(COMPANY, "VND", name)
+		frappe.db.set_value("Mode of Payment", name, "enabled", 0)
+		with self.assertRaisesRegex(frappe.ValidationError, "vô hiệu hóa"):
+			_resolve_receipt_account(COMPANY, "VND", name, self._cash_account())
+
+	def test_pharmacist_only_role_can_record_partial_and_full_receipts(self):
+		user = "zz95_pharmacist_only@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": user,
+					"first_name": "ZZ95 Pharmacist",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Pharma Pharmacist"}],
+				}
+			).insert(ignore_permissions=True)
+		inv = self._make_invoice(submit=0)
+		account = self._cash_account()
+		frappe.set_user(user)
+		self.assertEqual(get_sales_invoice(inv.name)["docstatus"], 0)
+		self.assertTrue(frappe.has_permission("Item", "read"))
+		self.assertFalse(frappe.has_permission("Item", "write"))
+		save_sales_invoice(inv.name, [{"name": row.name, "rate": 2000} for row in inv.items])
+		inv.reload()
+		self.assertEqual(inv.docstatus, 1)
+		self.assertNotEqual(inv.status, "Paid")
+		self.assertNotIn("Accounts User", frappe.get_roles())
+		self.assertTrue(_compute_capabilities(frappe.get_roles())["can_record_payment"])
+		self.assertTrue(get_invoice_payment_options(inv.name)["can_pay"])
+		self.assertFalse(frappe.has_permission("Payment Entry", "cancel"))
+		self.assertFalse(frappe.has_permission("Payment Entry", "delete"))
+		partial = record_sales_invoice_payment(
+			invoice=inv.name, amount=1500, paid_to=account, request_id="zz95-pharmacist-partial"
+		)
+		self.assertEqual(flt(partial["outstanding_amount"]), 2500)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(
+				invoice=inv.name, amount=1500, paid_to=account, request_id="zz95-pharmacist-partial"
+			)
+		full = record_sales_invoice_payment(invoice=inv.name, amount=2500, paid_to=account)
+		self.assertEqual(flt(full["outstanding_amount"]), 0)
+		self.assertEqual(full["status"], "Paid")
+		for result in (partial, full):
+			pe = frappe.get_doc("Payment Entry", result["payment_entry"])
+			self.assertEqual(pe.docstatus, 1)
+			self.assertEqual(pe.payment_type, "Receive")
+			self.assertEqual(pe.owner, user)
+		self.assertFalse(get_invoice_payment_options(inv.name)["can_pay"])
+
+	def test_create_without_submit_permission_cannot_start_a_payment(self):
+		inv = self._make_invoice()
+		account = self._cash_account()
+		original_permission = frappe.has_permission
+
+		def permission(doctype, ptype="read", *args, **kwargs):
+			if doctype == "Payment Entry" and ptype == "submit":
+				if kwargs.get("throw"):
+					raise frappe.PermissionError
+				return False
+			return original_permission(doctype, ptype, *args, **kwargs)
+
+		before = frappe.db.count("Payment Entry")
+		with patch("pharma_supply_chain.api.portal.frappe.has_permission", side_effect=permission):
+			self.assertFalse(_compute_capabilities(frappe.get_roles())["can_record_payment"])
+			self.assertFalse(get_invoice_payment_options(inv.name)["can_pay"])
+			with self.assertRaises(frappe.PermissionError):
+				record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to=account)
+		self.assertEqual(frappe.db.count("Payment Entry"), before)

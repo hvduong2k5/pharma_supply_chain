@@ -5,6 +5,10 @@
  "autoname": "format:RXSCAN-{#####}",
  "field_order": [
   "patient_name",
+  "patient_name_confidence",
+  "patient_name_page",
+  "patient_name_bbox",
+  "patient_name_needs_review",
   "customer",
   "prescription_image",
   "consent_given",
@@ -61,7 +65,34 @@
    "fieldtype": "Data",
    "label": "Patient Name",
    "reqd": 0,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "description": "Để trống khi tạo phiên; OCR tự điền từ đơn (#109), dược sĩ sửa/xác nhận sau quét nếu thiếu hoặc sai."
+  },
+  {
+   "fieldname": "patient_name_confidence",
+   "fieldtype": "Float",
+   "label": "Patient Name OCR Confidence",
+   "read_only": 1
+  },
+  {
+   "fieldname": "patient_name_page",
+   "fieldtype": "Int",
+   "label": "Patient Name OCR Page",
+   "read_only": 1
+  },
+  {
+   "fieldname": "patient_name_bbox",
+   "fieldtype": "Data",
+   "label": "Patient Name OCR BBox (JSON)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "patient_name_needs_review",
+   "fieldtype": "Check",
+   "label": "Patient Name Needs Review",
+   "default": "0",
+   "read_only": 1,
+   "description": "Độ tin cậy OCR thấp/thiếu: chặn tiếp tục và lập chứng từ cho tới khi dược sĩ xác nhận tên."
   },
   {
    "fieldname": "customer",
@@ -299,9 +330,15 @@
   {
    "role": "Sales Manager",
    "read": 1,
-   "write": 1,
-   "create": 1,
    "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Sales Master Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
    "print": 1
   }
  ],

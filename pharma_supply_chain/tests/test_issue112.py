@@ -8,11 +8,14 @@ from frappe.utils import flt
 from pharma_supply_chain.api.portal import (
 	_compute_capabilities,
 	create_prescription,
+	create_prescription_scan,
 	delete_catalog_item,
 	get_prescription_detail,
+	get_prescription_scan,
 	list_prescriptions,
 )
 from pharma_supply_chain.api.suppliers import create_supplier
+from pharma_supply_chain.scan_review import start_ocr
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.intake_helpers import create_test_file
 from pharma_supply_chain.tests.test_prescription_ai import (
@@ -153,6 +156,30 @@ class TestIssue112(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			delete_catalog_item("ZZ112-DELME2")
 		self.assertTrue(frappe.db.exists("Item", "ZZ112-DELME2"))
+
+	def test_manager_only_user_cannot_create_or_start_ai_scan(self):
+		fdoc = create_test_file(owner="Administrator")
+		scan = create_prescription_scan(
+			patient_name="ZZ112 Mgr View",
+			prescription_image=fdoc.file_url,
+			consent_given=1,
+		)
+		frappe.set_user(SALESMGR_USER)
+		# View-only: detail read works; create/start OCR are blocked.
+		self.assertEqual(get_prescription_scan(scan["name"])["name"], scan["name"])
+		self.assertFalse(frappe.has_permission("Prescription Scan", "create", user=SALESMGR_USER))
+		caps = _compute_capabilities(frappe.get_roles(SALESMGR_USER))
+		self.assertFalse(caps["can_create_ai_scan"])
+		with self.assertRaises(frappe.PermissionError):
+			create_prescription_scan(
+				patient_name="ZZ112 Mgr Create",
+				prescription_image=fdoc.file_url,
+				consent_given=1,
+			)
+		with self.assertRaises(frappe.PermissionError):
+			start_ocr(scan["name"], str(scan["modified"]))
+		# Intake staff (Sales User) keep the create capability.
+		self.assertTrue(_compute_capabilities(frappe.get_roles(SALES_USER))["can_create_ai_scan"])
 
 	def test_stock_user_can_create_supplier_and_sees_capability(self):
 		frappe.set_user(STOCK_USER)

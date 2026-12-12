@@ -16,10 +16,12 @@ level (Restricted requires Pharma Pharmacist / System Manager).
 """
 
 import hashlib
+import inspect
 import json
 import math
 import re
 import unicodedata
+import uuid
 
 import frappe
 from frappe.utils import cint
@@ -27,7 +29,27 @@ from frappe.utils import cint
 EMBEDDING_DIM = 256
 EMBEDDING_MODEL = "pharma-hashing-256-v1"
 _CANDIDATE_SCAN_LIMIT = 1000
+_MAX_QUERY_CHARS = 2000
+_MAX_LIMIT = 20
 RESTRICTED_ROLES = {"Pharma Pharmacist", "System Manager"}
+
+
+def effective_access_level(chunk_access_level, document_access_level):
+	"""Restricted wins: either level restricted means restricted (#113)."""
+	if "Restricted" in {(chunk_access_level or ""), (document_access_level or "")}:
+		return "Restricted"
+	return "Internal"
+
+
+def _bound_limit(limit):
+	return min(max(cint(limit) or 5, 1), _MAX_LIMIT)
+
+
+def _bound_query(query):
+	text = str(query or "").strip()
+	if not text:
+		return ""
+	return text[:_MAX_QUERY_CHARS]
 
 
 def tokenize(text):
@@ -109,6 +131,10 @@ class MariaDBVectorAdapter:
 		return {row.name: row for row in rows if (row.status or "") == "Approved"}
 
 	def search(self, query, limit=5, roles=None):
+		query = _bound_query(query)
+		if not query:
+			return []
+		limit = _bound_limit(limit)
 		roles = roles if roles is not None else frappe.get_roles()
 		query_vector = self.embed(query)
 		chunks = (
@@ -136,11 +162,7 @@ class MariaDBVectorAdapter:
 			document = documents.get(chunk.document)
 			if not document:
 				continue
-			effective_access = (
-				"Restricted"
-				if "Restricted" in {(chunk.access_level or ""), (document.access_level or "")}
-				else "Internal"
-			)
+			effective_access = effective_access_level(chunk.access_level, document.access_level)
 			if not role_can_access(effective_access, roles):
 				continue
 			try:
@@ -170,7 +192,7 @@ class MariaDBVectorAdapter:
 				}
 			)
 		results.sort(key=_result_sort_key)
-		return results[: max(cint(limit) or 5, 1)]
+		return results[:limit]
 
 
 class QdrantVectorAdapter:
@@ -193,35 +215,124 @@ class QdrantVectorAdapter:
 			) from exc
 		if not self.url:
 			raise RuntimeError("kb_qdrant_url is not configured for the Qdrant adapter.")
-		return QdrantClient(url=self.url)
+		timeout = min(max(cint(frappe.conf.get("kb_qdrant_timeout")) or 5, 1), 30)
+		try:
+			return QdrantClient(url=self.url, timeout=timeout)
+		except TypeError:
+			return QdrantClient(url=self.url)
 
 	def embed(self, text):
 		return self.embedder.embed(text)
 
+	@staticmethod
+	def point_id(chunk_name):
+		return str(uuid.uuid5(uuid.NAMESPACE_URL, f"pharma-kb-chunk:{chunk_name}"))
+
+	def _payload_filter(self, roles):
+		"""Defense-in-depth Qdrant filter; MariaDB re-check stays authoritative."""
+		try:
+			from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
+		except Exception:
+			return None
+		conditions = [FieldCondition(key="status", match=MatchValue(value="Embedded"))]
+		if not RESTRICTED_ROLES.intersection(roles or []):
+			conditions.append(FieldCondition(key="access_level", match=MatchAny(any=["Internal"])))
+		return Filter(must=conditions)
+
+	def _query_points(self, client, query_vector, limit, qfilter):
+		if hasattr(client, "query_points"):
+			method = client.query_points
+			params = inspect.signature(method).parameters
+			kwargs = {"collection_name": self.collection, "query": query_vector, "limit": limit}
+			if qfilter is not None and "query_filter" in params:
+				kwargs["query_filter"] = qfilter
+			response = method(**kwargs)
+			return list(getattr(response, "points", []) or [])
+		if hasattr(client, "search"):
+			method = client.search
+			params = inspect.signature(method).parameters
+			kwargs = {
+				"collection_name": self.collection,
+				"query_vector": query_vector,
+				"limit": limit,
+			}
+			if qfilter is not None:
+				if "query_filter" in params:
+					kwargs["query_filter"] = qfilter
+				elif "filter" in params:
+					kwargs["filter"] = qfilter
+			return list(method(**kwargs) or [])
+		return []
+
+	def upsert_chunks(self, rows):
+		"""Upsert Embedded chunks with effective-access payload (#113)."""
+		rows = [row for row in rows or [] if row.get("name") and row.get("vector")]
+		if not rows:
+			return 0
+		try:
+			from qdrant_client.models import Distance, PointStruct, VectorParams
+		except ImportError as exc:
+			raise RuntimeError("qdrant-client is not installed.") from exc
+		client = self._client()
+		try:
+			client.get_collection(self.collection)
+		except Exception:
+			client.create_collection(
+				collection_name=self.collection,
+				vectors_config=VectorParams(size=EMBEDDING_DIM, distance=Distance.COSINE),
+			)
+		points = [
+			PointStruct(
+				id=self.point_id(row["name"]),
+				vector=row["vector"],
+				payload={
+					"chunk": row["name"],
+					"document": row.get("document"),
+					"item_code": row.get("item_code"),
+					"chunk_index": cint(row.get("chunk_index")),
+					"source_type": row.get("source_type"),
+					"document_status": row.get("document_status"),
+					"status": "Embedded",
+					"access_level": effective_access_level(
+						row.get("chunk_access_level"), row.get("document_access_level")
+					),
+					"chunk_access_level": row.get("chunk_access_level") or "Internal",
+					"document_access_level": row.get("document_access_level") or "Internal",
+					"version": cint(row.get("version")),
+				},
+			)
+			for row in rows
+		]
+		client.upsert(collection_name=self.collection, points=points)
+		return len(points)
+
+	def delete_chunks(self, chunk_names):
+		names = [name for name in chunk_names or [] if name]
+		if not names:
+			return 0
+		client = self._client()
+		ids = [self.point_id(name) for name in names]
+		try:
+			from qdrant_client.models import PointIdsList
+
+			selector = PointIdsList(points=ids)
+		except Exception:
+			selector = ids
+		client.delete(collection_name=self.collection, points_selector=selector)
+		return len(ids)
+
 	def search(self, query, limit=5, roles=None):
-		# Point shape is validated by the qdrant-client library at runtime;
-		# payload access/status filters are re-checked in MariaDB below by
-		# re-resolving document approval (defense in depth).
+		# Payload filters are defense-in-depth only; approval and effective
+		# access (document + chunk) are re-checked authoritatively in
+		# MariaDB below, identical to the MariaDB adapter (#113).
+		query = _bound_query(query)
+		if not query:
+			return []
+		limit = _bound_limit(limit)
+		roles = roles if roles is not None else frappe.get_roles()
 		client = self._client()
 		query_vector = self.embed(query)
-		points = []
-		if hasattr(client, "query_points"):
-			response = client.query_points(
-				collection_name=self.collection,
-				query=query_vector,
-				limit=max(cint(limit) or 5, 1) * 4,
-			)
-			points = list(getattr(response, "points", []) or [])
-		elif hasattr(client, "search"):
-			points = list(
-				client.search(
-					collection_name=self.collection,
-					query_vector=query_vector,
-					limit=max(cint(limit) or 5, 1) * 4,
-				)
-				or []
-			)
-		roles = roles if roles is not None else frappe.get_roles()
+		points = self._query_points(client, query_vector, limit * 4, self._payload_filter(roles))
 		chunk_ids = []
 		for point in points:
 			payload = getattr(point, "payload", None) or {}
@@ -230,68 +341,60 @@ class QdrantVectorAdapter:
 				chunk_ids.append((chunk_id, float(getattr(point, "score", 0.0) or 0.0)))
 		if not chunk_ids:
 			return []
-		documents = self._approved_documents(
-			{
-				row.name
-				for row in (
-					frappe.get_all(
-						"Pharma Knowledge Chunk",
-						filters={"name": ["in", [item[0] for item in chunk_ids]]},
-						fields=["document"],
-						limit=0,
-					)
-					or []
-				)
-			}
+		chunk_rows = (
+			frappe.get_all(
+				"Pharma Knowledge Chunk",
+				filters={
+					"name": ["in", [item[0] for item in chunk_ids]],
+					"status": "Embedded",
+				},
+				fields=[
+					"name",
+					"document",
+					"item_code",
+					"chunk_index",
+					"heading",
+					"content",
+					"access_level",
+				],
+				limit=0,
+			)
+			or []
 		)
-		allowed = self._approved_documents(set(documents))
+		chunks_by_id = {row.name: row for row in chunk_rows}
+		allowed = self._approved_documents({row.document for row in chunk_rows})
 		results = []
 		for chunk_id, score in chunk_ids:
-			rows = (
-				frappe.get_all(
-					"Pharma Knowledge Chunk",
-					filters={"name": chunk_id, "status": "Embedded"},
-					fields=[
-						"name",
-						"document",
-						"item_code",
-						"chunk_index",
-						"heading",
-						"content",
-						"access_level",
-					],
-					limit=1,
-				)
-				or []
-			)
-			if not rows or rows[0].document not in allowed:
+			row = chunks_by_id.get(chunk_id)
+			if not row or row.document not in allowed:
 				continue
-			if not role_can_access(rows[0].access_level, roles):
+			document = allowed[row.document]
+			effective_access = effective_access_level(row.access_level, document.access_level)
+			if not role_can_access(effective_access, roles):
 				continue
-			document = allowed[rows[0].document]
 			results.append(
 				{
 					"score": round(score, 4),
 					"chunk_id": chunk_id,
-					"document": rows[0].document,
+					"document": row.document,
 					"document_title": document.title,
-					"item_code": rows[0].item_code or document.item_code,
-					"chunk_index": cint(rows[0].chunk_index),
-					"heading": rows[0].heading,
-					"snippet": (rows[0].content or "")[:500],
+					"item_code": row.item_code or document.item_code,
+					"chunk_index": cint(row.chunk_index),
+					"heading": row.heading,
+					"snippet": (row.content or "")[:500],
 					"citation": {
-						"document": rows[0].document,
+						"document": row.document,
 						"title": document.title,
 						"chunk": chunk_id,
-						"chunk_index": cint(rows[0].chunk_index),
-						"item_code": rows[0].item_code or document.item_code,
+						"chunk_index": cint(row.chunk_index),
+						"item_code": row.item_code or document.item_code,
 						"version": cint(document.version),
 						"sha256": document.source_checksum,
 					},
 				}
 			)
 		results.sort(key=_result_sort_key)
-		return results[: max(cint(limit) or 5, 1)]
+		return results[:limit]
 
 	# Reuse the MariaDB approval lookup for defense-in-depth filtering.
 	_approved_documents = MariaDBVectorAdapter._approved_documents
@@ -303,14 +406,30 @@ def get_vector_adapter():
 		try:
 			import qdrant_client
 
+			if not frappe.conf.get("kb_qdrant_url"):
+				raise RuntimeError("kb_qdrant_url is not configured")
 			return QdrantVectorAdapter()
 		except Exception:
 			frappe.logger("pharma_kb").warning(
-				"Qdrant backend requested but qdrant-client unavailable; falling back to MariaDB adapter."
+				"Qdrant backend requested but unavailable; falling back to MariaDB adapter."
 			)
 	return MariaDBVectorAdapter()
 
 
 def search_knowledge(query, limit=5, roles=None):
-	"""Search Approved, Embedded, access-permitted chunks (never stale/retired)."""
-	return get_vector_adapter().search(query, limit=limit, roles=roles)
+	"""Search Approved, Embedded, access-permitted chunks (never stale/retired).
+
+	Bounded and fail-safe (#113): empty/over-long queries and backend
+	outages return no results instead of breaking deterministic flows.
+	The query text itself is never logged.
+	"""
+	query = _bound_query(query)
+	if not query:
+		return []
+	try:
+		return get_vector_adapter().search(query, limit=_bound_limit(limit), roles=roles)
+	except Exception as exc:
+		frappe.logger("pharma_kb").warning(
+			"Knowledge retrieval unavailable (error_type=%s)", type(exc).__name__
+		)
+		return []

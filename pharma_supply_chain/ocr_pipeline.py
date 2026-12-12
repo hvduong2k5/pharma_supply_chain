@@ -2,6 +2,7 @@
 
 import io
 import math
+import re
 
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
@@ -43,6 +44,46 @@ def preprocess(data: bytes, mime: str) -> list[dict]:
 	return [{"page": 1, "bytes": buf.getvalue(), "mime": "image/png", "text_layer": ""}]
 
 
+def _validate_bbox(bbox):
+	if bbox is None:
+		return None
+	if (
+		not isinstance(bbox, list)
+		or len(bbox) != 4
+		or any(
+			isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 1
+			for v in bbox
+		)
+		or bbox[0] >= bbox[2]
+		or bbox[1] >= bbox[3]
+	):
+		raise ValueError("Invalid normalized bbox")
+	return bbox
+
+
+def _normalize_qty(value):
+	"""Best-effort numeric quantity from OCR output.
+
+	Gemini frequently returns quantities as strings ("20", "20 viên").
+	Parseable positive numbers become floats; anything else stays None
+	so the row is routed to human review instead of failing the scan.
+	"""
+	if isinstance(value, bool):
+		return None
+	if isinstance(value, (int, float)):
+		return float(value) if math.isfinite(value) and value > 0 else None
+	if isinstance(value, str):
+		match = re.search(r"\d+(?:[.,]\d+)?", value)
+		if not match:
+			return None
+		try:
+			parsed = float(match.group(0).replace(",", "."))
+		except ValueError:
+			return None
+		return parsed if parsed > 0 else None
+	return None
+
+
 def validate_result(result: dict, page: int) -> dict:
 	"""Unknown/missing values stay null. Missing confidence never means certainty."""
 	if not isinstance(result, dict) or not isinstance(result.get("items"), list):
@@ -62,6 +103,7 @@ def validate_result(result: dict, page: int) -> dict:
 		or not 0 <= patient_confidence <= 1
 	):
 		raise ValueError("Invalid patient name confidence")
+	patient_bbox = _validate_bbox(result.get("patient_name_bbox"))
 	if len(result["items"]) > MAX_ROWS:
 		raise ValueError("OCR row limit exceeded")
 
@@ -76,12 +118,7 @@ def validate_result(result: dict, page: int) -> dict:
 			if value is not None and (not isinstance(value, str) or len(value) > limit):
 				raise ValueError("Invalid OCR string")
 			row[key] = value.strip() or None if value is not None else None
-		qty = entry.get("qty")
-		if qty is not None and (
-			isinstance(qty, bool) or not isinstance(qty, (int, float)) or not math.isfinite(qty) or qty <= 0
-		):
-			raise ValueError("Invalid OCR quantity")
-		row["qty"] = qty
+		row["qty"] = _normalize_qty(entry.get("qty"))
 		confidence = entry.get("field_confidence") or {}
 		if not isinstance(confidence, dict):
 			raise ValueError("Invalid field confidence")
@@ -96,22 +133,7 @@ def validate_result(result: dict, page: int) -> dict:
 			):
 				raise ValueError("Invalid confidence range")
 			row["field_confidence"][key] = value
-		bbox = entry.get("bbox")
-		if bbox is not None and (
-			not isinstance(bbox, list)
-			or len(bbox) != 4
-			or any(
-				isinstance(v, bool)
-				or not isinstance(v, (int, float))
-				or not math.isfinite(v)
-				or not 0 <= v <= 1
-				for v in bbox
-			)
-			or bbox[0] >= bbox[2]
-			or bbox[1] >= bbox[3]
-		):
-			raise ValueError("Invalid normalized bbox")
-		row["bbox"] = bbox
+		row["bbox"] = _validate_bbox(entry.get("bbox"))
 		row["needs_review"] = bool(entry.get("needs_review")) or any(
 			row[key] is None or row["field_confidence"][key] is None or row["field_confidence"][key] < 0.7
 			for key in ("extracted_drug_name", "qty", "dosage_instruction")
@@ -122,6 +144,7 @@ def validate_result(result: dict, page: int) -> dict:
 		"raw_text": result.get("raw_text", ""),
 		"patient_name": patient_name,
 		"patient_name_confidence": patient_confidence,
+		"patient_name_bbox": patient_bbox,
 		"items": rows,
 	}
 
@@ -145,4 +168,6 @@ def extract_document(data: bytes, mime: str, adapter) -> dict:
 		"raw_text": "\n\n".join(page["raw_text"] for page in pages),
 		"patient_name": patient_page.get("patient_name"),
 		"patient_name_confidence": patient_page.get("patient_name_confidence"),
+		"patient_name_page": patient_page.get("page") if patient_pages else None,
+		"patient_name_bbox": patient_page.get("patient_name_bbox"),
 	}

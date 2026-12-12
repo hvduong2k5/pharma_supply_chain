@@ -47,8 +47,8 @@ Q_WH = f"Quarantine - {ABBR}"
 S_WH = f"Sales - {ABBR}"
 R_WH = f"Return - {ABBR}"
 ITEM = "TPA-PARA-500"
-SUPPLIER = "TPA Pharma Supplier"
-CUSTOMER = "TPA Walk-in Customer"
+SUPPLIER = "ZZ Portal API Supplier"
+CUSTOMER = "ZZ Portal API Walk-in Customer"
 STOREKEEPER = "tpa_storekeeper@example.com"
 PHARMACIST = "tpa_pharmacist@example.com"
 MANAGER = "tpa_manager@example.com"
@@ -637,9 +637,29 @@ class TestPortalAPI(IntegrationTestCase):
 		update_prescription_scan(
 			name=scan_doc["name"],
 			customer=cust["name"],
-			items=[{"extracted_drug_name": "Paracetamol 500mg", "matched_item": ITEM, "qty": 4}],
+			items=[
+				{
+					"extracted_drug_name": "Paracetamol 500mg",
+					"matched_item": ITEM,
+					"qty": 4,
+					"substitution_reason": "Dược sĩ chọn mặt hàng cấp phát tại Matching",
+				}
+			],
 		)
 		verify_prescription_scan(name=scan_doc["name"], verified=1)
+
+		# R8 (#109): OCR-filled patient name must be pharmacist-confirmed
+		# before invoicing (decision gate in finding_workflow).
+		from pharma_supply_chain.scan_review import update_patient_name
+
+		current = frappe.get_doc("Prescription Scan", scan_doc["name"])
+		confirmed = update_patient_name(
+			scan_doc["name"],
+			str(current.modified),
+			patient,
+			"Xác nhận tên bệnh nhân từ đơn gốc",
+		)
+		self.assertFalse(confirmed.get("patient_name_needs_review"))
 
 		inv_res = create_sales_invoice_from_scan(scan_doc["name"])
 		self.assertTrue(inv_res.get("sales_invoice"))
@@ -648,11 +668,15 @@ class TestPortalAPI(IntegrationTestCase):
 			cust["name"],
 		)
 
-	def test_create_prescription_scan_requires_patient_name(self):
+	def test_create_prescription_scan_allows_empty_patient_name(self):
+		# #109: sessions are created without a typed patient name; OCR
+		# fills it after the scan and the pharmacist confirms it then.
 		frappe.set_user("Administrator")
-		with self.assertRaises(frappe.ValidationError) as ctx:
-			create_prescription_scan(patient_name="  ", prescription_image="", consent_given=1)
-		self.assertIn("Họ tên bệnh nhân", str(ctx.exception))
+		fdoc = create_test_file(owner="Administrator")
+		created = create_prescription_scan(
+			patient_name="  ", prescription_image=fdoc.file_url, consent_given=1
+		)
+		self.assertFalse(created.get("patient_name"))
 
 	def test_release_non_batch_and_serial_items_from_quarantine(self):
 		mask_code = "TPA-MASK-MED"

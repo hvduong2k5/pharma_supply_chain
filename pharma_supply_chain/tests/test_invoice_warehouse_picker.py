@@ -5,6 +5,8 @@ Fixtures reuse the shared helpers from test_prescription_ai (#52) so item
 and settings state is forced back to known values regardless of site data.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, now_datetime, today
@@ -12,12 +14,12 @@ from frappe.utils import add_days, flt, now_datetime, today
 from pharma_supply_chain.api.portal import (
 	create_sales_invoice,
 	get_sales_warehouse_config,
+	list_serial_numbers,
 	search_invoice_items,
 )
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.test_prescription_ai import (
 	COMPANY,
-	CUSTOMER,
 	Q_WH,
 	R_WH,
 	S_WH,
@@ -27,6 +29,7 @@ from pharma_supply_chain.tests.test_prescription_ai import (
 )
 
 OTHER_COMPANY = "ZZ92 Other Company"
+CUSTOMER = "ZZ92 Invoice Picker Customer"
 AVAIL_ITEM = "ZZ92-AVAIL"
 SERIAL_ITEM = "ZZ92-SERIAL"
 
@@ -362,6 +365,47 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 
 	# --- #93 invoice item search with available stock ---
 
+	def test_ordinary_picker_excludes_prescription_drugs_before_paging_but_shared_search_keeps_them(self):
+		original = frappe.db.get_value("Item", AVAIL_ITEM, "pharma_is_prescription_drug")
+		frappe.db.set_value("Item", AVAIL_ITEM, "pharma_is_prescription_drug", 1)
+		self.assertEqual(search_invoice_items(search="ZZ92 Avail", non_prescription_only=1)["items"], [])
+		self.assertEqual(search_invoice_items(search="ZZ92 Avail")["items"][0]["item_code"], AVAIL_ITEM)
+		frappe.db.set_value("Item", AVAIL_ITEM, "pharma_is_prescription_drug", original)
+		frappe.db.set_value("Item", "ZZ92-PG-001", "pharma_is_prescription_drug", 1)
+		page = search_invoice_items(search="ZZ92 PG", non_prescription_only=1, limit=20)
+		self.assertEqual(len(page["items"]), 20)
+		self.assertTrue(page["has_next"])
+		self.assertTrue(all(not row["pharma_is_prescription_drug"] for row in page["items"]))
+		frappe.db.set_value("Item", "ZZ92-PG-001", "pharma_is_prescription_drug", 0)
+		for term in ("ZZ92 Nostock", "ZZ92 Qonly", "ZZ92 Hold", "ZZ92 Expired"):
+			self.assertEqual(search_invoice_items(search=term, non_prescription_only=1)["items"], [])
+
+	def test_serial_list_uses_real_stock_records_and_permission_aware_pagination(self):
+		before = frappe.db.count("Serial No")
+		page = list_serial_numbers(search=SERIAL_ITEM, warehouse=S_WH, status="Active", limit=1)
+		self.assertEqual(len(page["items"]), 1)
+		self.assertGreaterEqual(page["total"], 3)
+		self.assertTrue(page["has_next"])
+		row = page["items"][0]
+		self.assertEqual(row["item_code"], SERIAL_ITEM)
+		self.assertEqual(row["warehouse"], S_WH)
+		self.assertEqual(row["status"], "Active")
+		self.assertEqual(
+			frappe.db.get_value("Serial No", row["name"], "reference_name"), row["reference_name"]
+		)
+		self.assertNotEqual(
+			row["name"],
+			list_serial_numbers(search=SERIAL_ITEM, warehouse=S_WH, status="Active", limit=1, start=1)[
+				"items"
+			][0]["name"],
+		)
+		self.assertEqual(frappe.db.count("Serial No"), before)
+		with patch(
+			"pharma_supply_chain.api.portal.frappe.has_permission", side_effect=frappe.PermissionError
+		):
+			with self.assertRaises(frappe.PermissionError):
+				list_serial_numbers()
+
 	def test_search_only_returns_available_stock(self):
 		avail = search_invoice_items(search="ZZ92 Avail", limit=5)
 		self.assertEqual(avail["warehouse"], S_WH)
@@ -396,12 +440,36 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 	def test_search_pagination_beyond_first_100_items(self):
 		page0 = search_invoice_items(search="ZZ92 PG", limit=20, start=0)
 		self.assertEqual(len(page0["items"]), 20)
+		self.assertTrue(page0["has_next"])
 		page5 = search_invoice_items(search="ZZ92 PG", limit=20, start=100)
 		self.assertEqual(len(page5["items"]), 5)
 		self.assertFalse(page5["has_next"])
 		self.assertFalse(
 			{row["item_code"] for row in page0["items"]} & {row["item_code"] for row in page5["items"]}
 		)
+
+	def test_search_does_not_hide_stock_after_500_unavailable_candidates(self):
+		def candidate_page(*, start, **kwargs):
+			rows = []
+			for index in range(start, min(start + 100, 502)):
+				rows.append(
+					{
+						"item_code": f"ZZ92-MOCK-{index}",
+						"item_name": "Search candidate",
+						"stock_uom": "Viên",
+						"available_qty": 5 if index >= 500 else 0,
+					}
+				)
+			return {"items": rows, "has_next": start + 100 < 502}
+
+		with patch("pharma_supply_chain.api.portal.list_items", side_effect=candidate_page) as listing:
+			first = search_invoice_items(limit=1)
+			self.assertEqual(first["items"][0]["item_code"], "ZZ92-MOCK-500")
+			self.assertTrue(first["has_next"])
+			last = search_invoice_items(limit=1, start=1)
+			self.assertEqual(last["items"][0]["item_code"], "ZZ92-MOCK-501")
+			self.assertFalse(last["has_next"])
+			self.assertTrue(all(call.kwargs["active_only"] == 1 for call in listing.call_args_list))
 
 	def test_disabled_item_with_stock_is_excluded_from_search(self):
 		_ensure_item_forced("ZZ92-DISABLED", item_name="ZZ92 Disabled Drug", ingredient="zz92-disabled")
@@ -438,6 +506,97 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 		payload = self._payload(items=[{"item_code": AVAIL_ITEM, "qty": 60, "uom": "Viên", "rate": 2000}])
 		with self.assertRaises(frappe.ValidationError):
 			create_sales_invoice(payload)
+
+	def test_summarize_availability_classifications(self):
+		# #104: in-stock / insufficient / out-of-stock / blocked snapshots.
+		from pharma_supply_chain.inventory_availability import summarize_availability
+
+		in_stock = summarize_availability(AVAIL_ITEM, S_WH, 10)
+		self.assertEqual(in_stock["stock_status"], "In Stock")
+		self.assertTrue(in_stock["sellable"])
+		self.assertGreaterEqual(in_stock["available_qty"], 10)
+
+		insufficient = summarize_availability(AVAIL_ITEM, S_WH, 99999)
+		self.assertEqual(insufficient["stock_status"], "Insufficient Qty")
+		self.assertEqual(insufficient["shortage_qty"], 99999 - insufficient["available_qty"])
+
+		out = summarize_availability("ZZ92-NOSTOCK", S_WH, 5)
+		self.assertEqual(out["stock_status"], "Out of Stock")
+		self.assertFalse(out["sellable"])
+
+		hold = summarize_availability("ZZ92-HOLD", S_WH, 5)
+		self.assertEqual(hold["stock_status"], "Blocked")
+		self.assertFalse(hold["sellable"])
+
+		expired = summarize_availability("ZZ92-EXPIRED", S_WH, 5)
+		self.assertEqual(expired["stock_status"], "Blocked")
+
+		restricted = summarize_availability("ZZ92-QONLY", Q_WH, 5)
+		self.assertEqual(restricted["stock_status"], "Blocked")
+
+		serial = summarize_availability(SERIAL_ITEM, S_WH, 99999)
+		self.assertEqual(serial["stock_status"], "Insufficient Qty")
+		self.assertGreater(serial["shortage_qty"], 0)
+
+	def test_rag_suggestions_only_add_sellable_items(self):
+		# #113/#104: RAG-only additions must be currently sellable; catalog
+		# candidates stay visible carrying their stock status.
+		from unittest.mock import patch
+
+		from pharma_supply_chain.knowledge_base import (
+			process_document,
+			review_document,
+			sync_item_document,
+		)
+		from pharma_supply_chain.prescription_rag import get_drug_suggestions
+
+		def _approved_site_doc(code):
+			docname = sync_item_document(code)
+			process_document(docname)
+			if frappe.db.get_value("Pharma Knowledge Document", docname, "status") != "Approved":
+				review_document(docname, "Approved", "ZZ92 availability fixture.")
+			return docname
+
+		avail_doc = _approved_site_doc(AVAIL_ITEM)
+		nostock_doc = _approved_site_doc("ZZ92-NOSTOCK")
+		hits = [
+			{
+				"item_code": AVAIL_ITEM,
+				"document": avail_doc,
+				"score": 0.9,
+				"snippet": "ZZ92 avail snapshot",
+				"citation": {"document": avail_doc, "chunk": "c1"},
+			},
+			{
+				"item_code": "ZZ92-NOSTOCK",
+				"document": nostock_doc,
+				"score": 0.95,
+				"snippet": "ZZ92 nostock snapshot",
+				"citation": {"document": nostock_doc, "chunk": "c2"},
+			},
+		]
+		with patch("pharma_supply_chain.prescription_rag._search", return_value=hits):
+			rag_only = get_drug_suggestions("ZZ92", [], limit=5, warehouse=S_WH, required_qty=1)
+			self.assertEqual([row["item_code"] for row in rag_only], [AVAIL_ITEM])
+			self.assertEqual(rag_only[0]["source"], "RAG")
+			self.assertTrue(rag_only[0]["sellable"])
+
+			catalog_candidate = {
+				"item_code": "ZZ92-NOSTOCK",
+				"item_name": "ZZ92 Nostock Drug 10mg",
+				"score": 90,
+			}
+			merged = get_drug_suggestions(
+				"ZZ92",
+				[catalog_candidate],
+				limit=5,
+				warehouse=S_WH,
+				required_qty=1,
+			)
+			by_code = {row["item_code"]: row for row in merged}
+			self.assertEqual(by_code["ZZ92-NOSTOCK"]["stock_status"], "Out of Stock")
+			self.assertIn(by_code["ZZ92-NOSTOCK"]["source"], ("AI", "AI+RAG"))
+			self.assertEqual(by_code[AVAIL_ITEM]["stock_status"], "In Stock")
 
 	def test_serial_item_search_and_invoice(self):
 		result = search_invoice_items(search="ZZ92 Serial", limit=5)

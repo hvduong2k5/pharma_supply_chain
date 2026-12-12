@@ -18,27 +18,27 @@
 		const defaultQty = availQty > 0 ? availQty : 1;
 
 		PP.openModal({
-			title: `Duyệt nhả lô (Release) — ${batchNo}`,
+			title: `Duyệt lưu hành — ${batchNo}`,
 			bodyHtml: `
 				<div id="pp-rel-err"></div>
 				<div class="pp-alert pp-alert-info">
-					Tồn khả dụng hiện tại ở <strong>Kho Cách Ly</strong>: <strong>${PP.fmtNum(availQty)}</strong>.
-					Khi xác nhận sẽ tự động tạo &amp; Submit chứng từ <strong>Pharma Batch Release</strong> + <strong>Stock Entry</strong> chuyển sang Kho Bán Hàng.
+					Tồn khả dụng hiện tại ở <strong>kho cách ly</strong>: <strong>${PP.fmtNum(availQty)}</strong>.
+					Khi xác nhận sẽ tự động tạo và ghi sổ <strong>phiếu duyệt lưu hành</strong> cùng <strong>phiếu chuyển kho</strong> sang kho bán hàng.
 				</div>
 				<div style="display:flex;flex-direction:column;gap:12px;">
 					<div class="pp-field">
-						<label class="pp-label">Số lượng nhả (theo ĐVT tồn kho) <span class="pp-req">*</span></label>
+						<label class="pp-label">Số lượng duyệt lưu hành (theo ĐVT tồn kho) <span class="pp-req">*</span></label>
 						<input type="number" step="any" min="0.01" id="dlg-rel-qty" class="pp-input" value="${defaultQty}" />
 					</div>
 					<div class="pp-field">
-						<label class="pp-label">Kết quả kiểm nhận QC <span class="pp-req">*</span></label>
+						<label class="pp-label">Kết quả kiểm nhận chất lượng <span class="pp-req">*</span></label>
 						<textarea id="dlg-rel-notes" class="pp-textarea">Đạt kiểm định cảm quan, bao bì nguyên vẹn và hạn dùng hợp lệ.</textarea>
 					</div>
 				</div>
 			`,
 			footerHtml: `
 				<button class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
-				<button class="pp-btn pp-btn-primary" id="dlg-rel-confirm">Xác nhận nhả lô</button>
+				<button class="pp-btn pp-btn-primary" id="dlg-rel-confirm">Xác nhận duyệt lưu hành</button>
 			`,
 			onMount() {
 				document.getElementById("dlg-rel-confirm").onclick = async () => {
@@ -58,7 +58,7 @@
 						);
 						PP.closeModal();
 						PP.toast(
-							`Đã duyệt nhả lô (${res.release}) và chuyển kho (${res.transfer}).`
+							`Đã duyệt lưu hành (${res.release}) và chuyển kho (${res.transfer}).`
 						);
 						await PP.refreshBootstrap();
 						if (typeof onDone === "function") onDone(res);
@@ -77,11 +77,11 @@
 
 	PP.openHoldDialog = function (batchNo, onDone) {
 		PP.openModal({
-			title: `Tạm giữ lô thuốc (Hold) — ${batchNo}`,
+			title: `Tạm giữ lô thuốc — ${batchNo}`,
 			bodyHtml: `
 				<div id="pp-hold-err"></div>
 				<div class="pp-alert pp-alert-warning">
-					Lô chuyển sang <strong>Hold</strong> sẽ bị chặn xuất bán ngay lập tức trên mọi kênh; nếu lô đang có tồn ở <strong>Kho Bán Hàng</strong>, hệ thống tự động tạo phiếu chuyển kho đưa tồn về <strong>Kho Cách Ly</strong> (chuẩn GSP).
+					Lô chuyển sang <strong>tạm giữ</strong> sẽ bị chặn xuất bán ngay lập tức trên mọi kênh; nếu lô đang có tồn ở <strong>kho bán hàng</strong>, hệ thống tự động tạo phiếu chuyển kho đưa tồn về <strong>kho cách ly</strong> (chuẩn GSP).
 				</div>
 				<div class="pp-field">
 					<label class="pp-label">Lý do tạm giữ <span class="pp-req">*</span></label>
@@ -107,10 +107,10 @@
 							res && res.transfer
 								? ` và đã tự động chuyển ${PP.fmtNum(
 										res.transferred_qty
-								  )} về Kho Cách Ly (${res.transfer})`
+								  )} về kho cách ly (${res.transfer})`
 								: "";
 						PP.toast(
-							`Lô ${batchNo} đã chuyển sang Tạm giữ (Hold)${transferNote}.`,
+							`Lô ${batchNo} đã chuyển sang tạm giữ${transferNote}.`,
 							"warning"
 						);
 						await PP.refreshBootstrap();
@@ -135,21 +135,21 @@
 		const validBalances = (restrictedBalances || []).filter((w) => Number(w.qty || 0) > 0);
 		if (!validBalances.length) {
 			PP.toast(
-				"Không có tồn khả dụng tại Kho Cách Ly hoặc Kho Thu Hồi / Chờ Hủy để xuất hủy.",
+				"Không có tồn khả dụng tại kho cách ly hoặc kho thu hồi / chờ hủy để xuất hủy.",
 				"warning"
 			);
 			return;
 		}
 		const firstBal = validBalances[0];
 		PP.openModal({
-			title: `Xuất hủy hàng (Material Issue) — ${batchNo || itemCode}`,
+			title: `Xuất hủy hàng — ${batchNo || itemCode}`,
 			bodyHtml: `
 				<div id="pp-disp-err"></div>
 				<div class="pp-alert pp-alert-error">
-					<strong>Hành động xuất hủy kho không thể hoàn tác trên tồn khả dụng:</strong> Hệ thống sẽ lập &amp; Submit phiếu <strong>Stock Entry (Material Issue)</strong> trừ tồn vĩnh viễn tại kho hạn chế kèm biên bản lý do.
+					<strong>Hành động xuất hủy kho không thể hoàn tác trên tồn khả dụng:</strong> Hệ thống sẽ lập &amp; ghi sổ <strong>phiếu xuất hủy</strong> trừ tồn vĩnh viễn tại kho hạn chế kèm biên bản lý do.
 				</div>
 				<div style="display:flex;flex-direction:column;gap:12px;">
-					<div style="font-size:13px;">
+					<div style="font-size:var(--pp-text-sm);">
 						Mặt hàng: <strong>${PP.escape(itemName || itemCode)}</strong> (<span class="pp-mono">${PP.escape(
 				itemCode
 			)}</span>)${
@@ -157,7 +157,7 @@
 			}
 					</div>
 					<div class="pp-field">
-						<label class="pp-label">Kho xuất hủy (Chỉ Kho Cách Ly / Kho Thu Hồi) <span class="pp-req">*</span></label>
+						<label class="pp-label">Kho xuất hủy (chỉ kho cách ly / kho thu hồi) <span class="pp-req">*</span></label>
 						<select id="dlg-disp-wh" class="pp-select">
 							${validBalances
 								.map(
@@ -184,7 +184,7 @@
 			)}" />
 					</div>
 					<div class="pp-field">
-						<label class="pp-label">Lý do / Số biên bản xuất hủy <span class="pp-req">*</span></label>
+						<label class="pp-label">Lý do / số biên bản xuất hủy <span class="pp-req">*</span></label>
 						<textarea id="dlg-disp-reason" class="pp-textarea" placeholder="VD: Biên bản hủy số BBH-2026-01 — Lô quá hạn sử dụng / bị thu hồi theo công văn..."></textarea>
 					</div>
 				</div>
@@ -275,23 +275,23 @@
 			const statuses = ["", "Quarantine", "Released", "Hold", "Recalled"];
 			const statusLabels = {
 				"": "Tất cả",
-				Quarantine: "Quarantine",
-				Released: "Released",
-				Hold: "Hold",
-				Recalled: "Recalled",
+				Quarantine: "Cách ly",
+				Released: "Được phép lưu hành",
+				Hold: "Tạm giữ",
+				Recalled: "Đã thu hồi",
 			};
 
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Danh mục &amp; Kho › Lô thuốc (Batch)</div>
-						<h1 class="pp-page-title">Quản lý Lô thuốc (Batch)</h1>
-						<div class="pp-page-subtitle">Kiểm soát hạn dùng, trạng thái chất lượng QC và truy vết tồn kho theo từng lô</div>
+						<div class="pp-page-crumb">Danh mục &amp; kho › Lô thuốc</div>
+						<h1 class="pp-page-title">Quản lý lô thuốc</h1>
+						<div class="pp-page-subtitle">Kiểm soát hạn dùng, trạng thái chất lượng và truy vết tồn kho theo từng lô</div>
 					</div>
 					<div class="pp-toolbar">
 						${
 							caps.can_manage_qc
-								? `<button class="pp-btn" onclick="PharmaPortal.navigate('batch-releases')">Phiếu duyệt nhả lô →</button>`
+								? `<button class="pp-btn" onclick="PharmaPortal.navigate('batch-releases')">Phiếu duyệt lưu hành →</button>`
 								: ""
 						}
 						${
@@ -325,14 +325,14 @@
 						<table class="pp-table">
 							<thead>
 								<tr>
-									<th>Mã lô (Batch ID)</th>
+									<th>Mã lô</th>
 									<th>Thuốc</th>
 									<th>Hạn dùng</th>
 									<th>Thời hạn còn lại</th>
-									<th>Trạng thái QC</th>
-									<th class="pp-num">Tồn Cách Ly</th>
-									<th class="pp-num">Tồn Kho Bán</th>
-									<th>Người duyệt / Cập nhật</th>
+									<th>Trạng thái chất lượng</th>
+									<th class="pp-num">Tồn cách ly</th>
+									<th class="pp-num">Tồn kho bán</th>
+									<th>Người duyệt / cập nhật</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -409,15 +409,15 @@
 
 			let bannerHtml = "";
 			if (st === "Quarantine") {
-				bannerHtml = `<div class="pp-alert pp-alert-warning"><strong>Cách ly (Quarantine):</strong> Lô đang chờ kiểm định chất lượng và bị khóa xuất bán. Chỉ Quản lý (Stock Manager) mới có quyền Duyệt nhả lô.</div>`;
+				bannerHtml = `<div class="pp-alert pp-alert-warning"><strong>Cách ly:</strong> Lô đang chờ kiểm định chất lượng và bị khóa xuất bán. Chỉ quản lý kho mới có quyền duyệt lưu hành.</div>`;
 			} else if (st === "Released") {
-				bannerHtml = `<div class="pp-alert pp-alert-success"><strong>Đã duyệt nhả (Released):</strong> Lô đủ điều kiện xuất bán theo nguyên tắc FEFO khi còn hạn sử dụng.</div>`;
+				bannerHtml = `<div class="pp-alert pp-alert-success"><strong>Được phép lưu hành:</strong> Lô đủ điều kiện xuất bán theo hạn dùng gần nhất khi còn hạn sử dụng.</div>`;
 			} else if (st === "Hold") {
-				bannerHtml = `<div class="pp-alert pp-alert-error"><strong>Đang tạm giữ (Hold):</strong> Đang khóa xuất bán trên toàn hệ thống. Lý do: <em>${PP.escape(
+				bannerHtml = `<div class="pp-alert pp-alert-error"><strong>Đang tạm giữ:</strong> Đang khóa xuất bán trên toàn hệ thống. Lý do: <em>${PP.escape(
 					b.pharma_hold_reason || "Không ghi chú"
 				)}</em></div>`;
 			} else if (st === "Recalled") {
-				bannerHtml = `<div class="pp-alert pp-alert-error"><strong>Đã thu hồi (Recalled — Trạng thái cuối):</strong> Lô bị khóa bán vĩnh viễn và không thể mở bán hay chuyển trạng thái lại.</div>`;
+				bannerHtml = `<div class="pp-alert pp-alert-error"><strong>Đã thu hồi:</strong> Lô bị khóa bán vĩnh viễn và không thể mở bán hay chuyển trạng thái lại.</div>`;
 			}
 
 			container.innerHTML = `
@@ -436,14 +436,10 @@
 						<button class="pp-btn" onclick="PharmaPortal.navigate('batches')">← Danh sách lô</button>
 						${
 							canRelease
-								? `<button class="pp-btn pp-btn-primary" id="bat-btn-release">✓ Duyệt nhả lô (Release)</button>`
+								? `<button class="pp-btn pp-btn-primary" id="bat-btn-release">✓ Duyệt lưu hành</button>`
 								: ""
 						}
-						${
-							canHold
-								? `<button class="pp-btn pp-btn-warning" id="bat-btn-hold">⏸ Giữ lô (Hold)</button>`
-								: ""
-						}
+						${canHold ? `<button class="pp-btn pp-btn-warning" id="bat-btn-hold">⏸ Giữ lô</button>` : ""}
 						${
 							canDispose
 								? `<button class="pp-btn pp-btn-danger" id="bat-btn-dispose">🗑 Xuất hủy hàng</button>`
@@ -456,15 +452,15 @@
 
 				<div class="pp-form-grid">
 					<div class="pp-panel">
-						<div class="pp-panel-header"><h2 class="pp-panel-title">Thông tin Lô &amp; Trạng thái Chất lượng</h2></div>
+						<div class="pp-panel-header"><h2 class="pp-panel-title">Thông tin lô &amp; trạng thái chất lượng</h2></div>
 						<div class="pp-panel-body">
 							<div class="pp-form-grid">
 								<div class="pp-field">
-									<label class="pp-label">Mã lô (Batch ID)</label>
+									<label class="pp-label">Mã lô</label>
 									<input class="pp-input pp-mono" value="${PP.escape(b.name)}" readonly />
 								</div>
 								<div class="pp-field">
-									<label class="pp-label">Trạng thái QC (Chỉ đọc — bảo vệ bởi Server Hook)</label>
+									<label class="pp-label">Trạng thái chất lượng (chỉ đọc — bảo vệ bởi máy chủ)</label>
 									<input class="pp-input" value="${PP.escape(st)}" readonly />
 								</div>
 								<div class="pp-field">
@@ -486,7 +482,7 @@
 								${
 									b.pharma_hold_reason
 										? `<div class="pp-field pp-col-span-2">
-											<label class="pp-label">Lý do tạm giữ (Hold Reason)</label>
+											<label class="pp-label">Lý do tạm giữ</label>
 											<input class="pp-input" value="${PP.escape(b.pharma_hold_reason)}" readonly />
 										</div>`
 										: ""
@@ -496,7 +492,7 @@
 					</div>
 
 					<div class="pp-panel">
-						<div class="pp-panel-header"><h2 class="pp-panel-title">Số dư Tồn kho theo Kho (Stock Ledger)</h2></div>
+						<div class="pp-panel-header"><h2 class="pp-panel-title">Số dư tồn kho theo kho</h2></div>
 						<div class="pp-table-wrap">
 							<table class="pp-table">
 								<thead>
@@ -528,14 +524,14 @@
 				</div>
 
 				<div class="pp-panel">
-					<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử Chứng từ Duyệt nhả &amp; Thu hồi liên quan</h2></div>
+					<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử chứng từ duyệt lưu hành &amp; thu hồi liên quan</h2></div>
 					<div class="pp-table-wrap">
 						<table class="pp-table">
 							<thead>
 								<tr>
 									<th>Loại chứng từ</th>
 									<th>Mã chứng từ</th>
-									<th>Chi tiết / Kết quả kiểm nhận</th>
+									<th>Chi tiết / kết quả kiểm nhận</th>
 									<th>Chứng từ kho sinh tự động</th>
 									<th>Thời gian</th>
 								</tr>
@@ -545,7 +541,7 @@
 									.map(
 										(r) => `
 									<tr>
-										<td><span class="pp-pill pp-pill-released">Duyệt nhả lô</span></td>
+										<td><span class="pp-pill pp-pill-released">Duyệt lưu hành</span></td>
 										<td class="pp-mono"><strong>${PP.escape(r.name)}</strong></td>
 										<td>Nhả <strong>${PP.fmtNum(r.qty)} ${PP.escape(b.stock_uom)}</strong> — ${PP.escape(
 											r.inspection_notes
@@ -569,7 +565,7 @@
 									.join("")}
 								${
 									!detail.releases.length && !detail.recalls.length
-										? `<tr><td colspan="5" class="pp-empty">Chưa phát sinh chứng từ duyệt nhả hoặc thu hồi cho lô này.</td></tr>`
+										? `<tr><td colspan="5" class="pp-empty">Chưa phát sinh chứng từ duyệt lưu hành hoặc thu hồi cho lô này.</td></tr>`
 										: ""
 								}
 							</tbody>
@@ -607,7 +603,7 @@
 		renderBatchList();
 	};
 
-	/* 5. SCR-PBR-001: Phiếu duyệt nhả lô (Pharma Batch Release) & Vật tư / Thiết bị Serial */
+	/* 5. SCR-PBR-001: Phiếu duyệt lưu hành (Pharma Batch Release) & Vật tư / Thiết bị Serial */
 	PP.views["batch-releases"] = async function (container, param = "") {
 		const [releases, batches, nonBatchData] = await Promise.all([
 			PP.list("pharma_supply_chain.api.portal.list_batch_releases", { limit: 100 }),
@@ -619,7 +615,7 @@
 				})
 			),
 		]);
-		const eligibleBatches = batches.filter((b) => b.pharma_quality_status !== "Recalled");
+		const eligibleBatches = batches.filter(PP.canReleaseBatch);
 		const nonBatchItems = (nonBatchData && nonBatchData.items) || [];
 		const nonBatchHistory = (nonBatchData && nonBatchData.history) || [];
 		let activeTab = param === "non-batch" ? "non-batch" : "batch";
@@ -628,21 +624,21 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Danh mục &amp; Kho › Duyệt nhả hàng từ Kho Cách Ly</div>
-						<h1 class="pp-page-title">Duyệt nhả lô &amp; Vật tư / Thiết bị</h1>
-						<div class="pp-page-subtitle">Phê duyệt QC và tự động điều chuyển hàng từ Kho Cách Ly sang Kho Bán Hàng</div>
+						<div class="pp-page-crumb">Danh mục &amp; kho › Duyệt lưu hành từ kho cách ly</div>
+						<h1 class="pp-page-title">Duyệt lưu hành lô &amp; vật tư / thiết bị</h1>
+						<div class="pp-page-subtitle">Phê duyệt chất lượng và tự động điều chuyển hàng từ kho cách ly sang kho bán hàng</div>
 					</div>
 				</div>
 
 				<div class="pp-tabs" style="margin-bottom:14px;">
 					<button type="button" class="pp-tab ${
 						activeTab === "batch" ? "active" : ""
-					}" data-pbr-tab="batch">Duyệt nhả theo Lô (Batch)</button>
+					}" data-pbr-tab="batch">Duyệt lưu hành theo lô</button>
 					<button type="button" class="pp-tab ${
 						activeTab === "non-batch" ? "active" : ""
-					}" data-pbr-tab="non-batch">Duyệt nhả Vật tư / Thiết bị Serial ${
+					}" data-pbr-tab="non-batch">Duyệt lưu hành vật tư / thiết bị ${
 				nonBatchItems.length
-					? `<span class="pp-pill pp-pill-quarantine" style="margin-left:6px;padding:0 6px;font-size:11px;">${nonBatchItems.length}</span>`
+					? `<span class="pp-pill pp-pill-quarantine" style="margin-left:6px;padding:0 6px;font-size:var(--pp-text-sm);">${nonBatchItems.length}</span>`
 					: ""
 			}</button>
 				</div>
@@ -665,33 +661,35 @@
 			return `
 				<div id="pbr-err"></div>
 				<div class="pp-panel">
-					<div class="pp-panel-header"><h2 class="pp-panel-title">Lập Phiếu duyệt nhả lô mới</h2></div>
+					<div class="pp-panel-header"><h2 class="pp-panel-title">Lập phiếu duyệt lưu hành mới</h2></div>
 					<div class="pp-panel-body">
-						<div id="pbr-stock-banner" class="pp-alert pp-alert-info">Chọn một lô để kiểm tra tồn khả dụng tại Kho Cách Ly.</div>
+						<div id="pbr-stock-banner" class="pp-alert pp-alert-info">Chọn một lô để kiểm tra tồn khả dụng tại kho cách ly.</div>
 						<div class="pp-form-grid-3">
 							<div class="pp-field">
-								<label class="pp-label">Mã lô (Batch) <span class="pp-req">*</span></label>
+								<label class="pp-label">Mã lô <span class="pp-req">*</span></label>
 								<select id="pbr-batch" class="pp-select">
-									<option value="">— Chọn lô cần duyệt nhả —</option>
+									<option value="">— Chọn lô cần duyệt lưu hành —</option>
 									${eligibleBatches
 										.map(
 											(b) =>
 												`<option value="${PP.escape(b.name)}">${PP.escape(
 													b.name
-												)} — ${PP.escape(b.item_name || b.item)} (${
+												)} — ${PP.escape(
+													b.item_name || b.item
+												)} (${PP.statusLabel(
 													b.pharma_quality_status
-												}, tồn cách ly: ${b.quarantine_qty})</option>`
+												)}, tồn cách ly: ${b.quarantine_qty})</option>`
 										)
 										.join("")}
 								</select>
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Số lượng nhả (Stock UOM) <span class="pp-req">*</span></label>
+								<label class="pp-label">Số lượng duyệt lưu hành <span class="pp-req">*</span></label>
 								<input type="number" step="any" min="0.01" id="pbr-qty" class="pp-input" value="" placeholder="Nhập số lượng > 0" />
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Phiếu điều chuyển (Stock Entry)</label>
-								<input class="pp-input" value="Tự động sinh MAT-STE khi Gửi (Submit)" readonly />
+								<label class="pp-label">Phiếu điều chuyển</label>
+								<input class="pp-input" value="Tự động sinh MAT-STE khi ghi sổ" readonly />
 							</div>
 							<div class="pp-field pp-col-span-2" style="grid-column:span 3;">
 								<label class="pp-label">Kết quả kiểm nhận <span class="pp-req">*</span></label>
@@ -699,13 +697,13 @@
 							</div>
 						</div>
 						<div style="margin-top:14px;display:flex;justify-content:flex-end;">
-							<button class="pp-btn pp-btn-primary" id="pbr-submit">Lưu &amp; Gửi (Submit) Duyệt nhả lô</button>
+							<button class="pp-btn pp-btn-primary" id="pbr-submit">Lưu &amp; duyệt lưu hành</button>
 						</div>
 					</div>
 				</div>
 
 				<div class="pp-panel">
-					<div class="pp-panel-header"><h2 class="pp-panel-title">Danh sách Phiếu duyệt nhả lô đã xác nhận (${
+					<div class="pp-panel-header"><h2 class="pp-panel-title">Danh sách phiếu duyệt lưu hành đã xác nhận (${
 						releases.length
 					})</h2></div>
 					<div class="pp-table-wrap">
@@ -715,9 +713,9 @@
 									<th>Mã phiếu</th>
 									<th>Mã lô</th>
 									<th>Thuốc</th>
-									<th class="pp-num">Số lượng nhả</th>
+									<th class="pp-num">Số lượng duyệt lưu hành</th>
 									<th>Kết quả kiểm nhận</th>
-									<th>Phiếu chuyển kho (Stock Entry)</th>
+									<th>Phiếu chuyển kho</th>
 									<th>Thời gian</th>
 								</tr>
 							</thead>
@@ -740,7 +738,7 @@
 											</tr>`
 												)
 												.join("")
-										: `<tr><td colspan="7" class="pp-empty">Chưa có phiếu duyệt nhả lô nào.</td></tr>`
+										: `<tr><td colspan="7" class="pp-empty">Chưa có phiếu duyệt lưu hành nào.</td></tr>`
 								}
 							</tbody>
 						</table>
@@ -754,24 +752,24 @@
 				<div id="nb-err"></div>
 				<div class="pp-panel">
 					<div class="pp-panel-header">
-						<h2 class="pp-panel-title">Duyệt nhả Vật tư &amp; Thiết bị Serial từ Kho Cách Ly</h2>
-						<span class="pp-pill pp-pill-info">Chỉ Quản lý kho / Admin</span>
+						<h2 class="pp-panel-title">Duyệt lưu hành vật tư &amp; thiết bị từ kho cách ly</h2>
+						<span class="pp-pill pp-pill-info">Chỉ quản lý kho / quản trị viên</span>
 					</div>
 					<div class="pp-panel-body">
 						<div class="pp-alert pp-alert-info">
-							Dành cho vật tư y tế và thiết bị theo số Serial (<code>has_batch_no = 0</code>) đang nằm tại <strong>${PP.escape(
+							Dành cho vật tư y tế và thiết bị theo số sê-ri, không quản lý theo lô, đang nằm tại <strong>${PP.escape(
 								(nonBatchData && nonBatchData.quarantine_warehouse) ||
-									"Kho Cách Ly"
-							)}</strong>. Hệ thống tự động tạo <strong>Stock Entry (Material Transfer)</strong> sang <strong>${PP.escape(
-				(nonBatchData && nonBatchData.sales_warehouse) || "Kho Bán Hàng"
-			)}</strong> kèm dấu vết kiểm nhận QC.
+									"kho cách ly"
+							)}</strong>. Hệ thống tự động tạo <strong>phiếu chuyển kho</strong> sang <strong>${PP.escape(
+				(nonBatchData && nonBatchData.sales_warehouse) || "kho bán hàng"
+			)}</strong> kèm dấu vết kiểm nhận chất lượng.
 						</div>
 						${
 							nonBatchItems.length
 								? `
 						<div class="pp-form-grid-3">
 							<div class="pp-field">
-								<label class="pp-label">Mặt hàng tại Kho Cách Ly <span class="pp-req">*</span></label>
+								<label class="pp-label">Mặt hàng tại kho cách ly <span class="pp-req">*</span></label>
 								<select id="nb-item" class="pp-select">
 									<option value="">— Chọn vật tư / thiết bị —</option>
 									${nonBatchItems
@@ -784,14 +782,14 @@
 												)} (Tồn: ${PP.fmtNum(
 													it.quarantine_qty
 												)} ${PP.escape(it.stock_uom)}${
-													it.has_serial_no ? " · Serial" : ""
+													it.has_serial_no ? " · Sê-ri" : ""
 												})</option>`
 										)
 										.join("")}
 								</select>
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Số lượng duyệt nhả <span class="pp-req">*</span></label>
+								<label class="pp-label">Số lượng duyệt lưu hành <span class="pp-req">*</span></label>
 								<input type="number" step="any" min="1" id="nb-qty" class="pp-input" value="" placeholder="Nhập số lượng > 0" />
 							</div>
 							<div class="pp-field">
@@ -800,29 +798,29 @@
 							</div>
 							<div id="nb-serial-box" class="pp-field" style="grid-column:span 3;display:none;"></div>
 							<div class="pp-field" style="grid-column:span 3;">
-								<label class="pp-label">Kết quả kiểm nhận QC <span class="pp-req">*</span></label>
+								<label class="pp-label">Kết quả kiểm nhận chất lượng <span class="pp-req">*</span></label>
 								<textarea id="nb-notes" class="pp-textarea">Đạt kiểm tra cảm quan, tem nhãn và tình trạng thiết bị/vật tư nguyên vẹn.</textarea>
 							</div>
 						</div>
 						<div style="margin-top:14px;display:flex;justify-content:flex-end;">
-							<button type="button" class="pp-btn pp-btn-primary" id="nb-submit">✓ Duyệt nhả sang Kho Bán Hàng</button>
+							<button type="button" class="pp-btn pp-btn-primary" id="nb-submit">✓ Duyệt lưu hành &amp; chuyển sang kho bán hàng</button>
 						</div>`
-								: `<div class="pp-empty">Hiện không có vật tư hoặc thiết bị Serial nào đang chờ duyệt nhả tại Kho Cách Ly.</div>`
+								: `<div class="pp-empty">Hiện không có vật tư hoặc thiết bị nào đang chờ duyệt lưu hành tại kho cách ly.</div>`
 						}
 					</div>
 				</div>
 
 				<div class="pp-panel">
-					<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử Duyệt nhả Vật tư / Thiết bị Serial (${
+					<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử duyệt lưu hành vật tư / thiết bị (${
 						nonBatchHistory.length
 					})</h2></div>
 					<div class="pp-table-wrap">
 						<table class="pp-table">
 							<thead>
 								<tr>
-									<th>Mã phiếu kho (Stock Entry)</th>
-									<th>Chi tiết mặt hàng &amp; Serial</th>
-									<th>Ghi chú kiểm nhận QC</th>
+									<th>Mã phiếu kho</th>
+									<th>Chi tiết mặt hàng &amp; sê-ri</th>
+									<th>Ghi chú kiểm nhận chất lượng</th>
 									<th>Người duyệt</th>
 									<th>Thời gian</th>
 								</tr>
@@ -859,7 +857,7 @@
 											</tr>`
 												)
 												.join("")
-										: `<tr><td colspan="5" class="pp-empty">Chưa có phiếu duyệt nhả vật tư / thiết bị nào.</td></tr>`
+										: `<tr><td colspan="5" class="pp-empty">Chưa có phiếu duyệt lưu hành vật tư / thiết bị nào.</td></tr>`
 								}
 							</tbody>
 						</table>
@@ -891,7 +889,7 @@
 					(found && found.item_name) || ""
 				)}) — Hạn dùng: <strong>${PP.fmtDate(
 					found && found.expiry_date
-				)}</strong> — Tồn khả dụng tại Kho Cách Ly: <strong>${PP.fmtNum(avail)}</strong>.`;
+				)}</strong> — Tồn khả dụng tại kho cách ly: <strong>${PP.fmtNum(avail)}</strong>.`;
 				if (avail > 0) qtyInput.value = avail;
 			};
 
@@ -909,7 +907,7 @@
 						}
 					);
 					PP.toast(
-						`Đã duyệt nhả lô (${res.release}) và tạo phiếu chuyển kho (${res.transfer}).`
+						`Đã duyệt lưu hành (${res.release}) và tạo phiếu chuyển kho (${res.transfer}).`
 					);
 					await PP.refreshBootstrap();
 					PP.views["batch-releases"](container, "batch");
@@ -917,7 +915,7 @@
 					btn.disabled = false;
 					document.getElementById(
 						"pbr-err"
-					).innerHTML = `<div class="pp-alert pp-alert-error"><strong>Không thể duyệt nhả lô:</strong> ${PP.escape(
+					).innerHTML = `<div class="pp-alert pp-alert-error"><strong>Không thể duyệt lưu hành:</strong> ${PP.escape(
 						err.message
 					)}</div>`;
 				}
@@ -944,12 +942,12 @@
 				}
 				if (found.has_serial_no) {
 					const serials = found.available_serials || [];
-					trackInput.value = `Quản lý theo Serial (${serials.length} mã khả dụng)`;
+					trackInput.value = `Quản lý theo sê-ri (${serials.length} mã khả dụng)`;
 					qtyInput.value = serials.length;
 					qtyInput.readOnly = true;
 					serialBox.style.display = "block";
 					serialBox.innerHTML = `
-						<label class="pp-label">Chọn mã Serial cần duyệt nhả <span class="pp-req">*</span></label>
+						<label class="pp-label">Chọn mã sê-ri cần duyệt lưu hành <span class="pp-req">*</span></label>
 						<div style="max-height:160px;overflow-y:auto;border:1px solid var(--pp-border);border-radius:6px;padding:10px;display:flex;flex-wrap:wrap;gap:8px;">
 							${serials
 								.map(
@@ -982,7 +980,7 @@
 				const errBox = document.getElementById("nb-err");
 				errBox.innerHTML = "";
 				if (!found) {
-					errBox.innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn mặt hàng cần duyệt nhả.</div>`;
+					errBox.innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn mặt hàng cần duyệt lưu hành.</div>`;
 					return;
 				}
 				const serials = found.has_serial_no
@@ -1002,15 +1000,15 @@
 						}
 					);
 					PP.toast(
-						`Đã duyệt nhả ${PP.fmtNum(res.qty)} ${res.uom} ${
+						`Đã duyệt lưu hành ${PP.fmtNum(res.qty)} ${res.uom} ${
 							res.item_code
-						} sang Kho Bán Hàng (${res.transfer}).`
+						} sang kho bán hàng (${res.transfer}).`
 					);
 					await PP.refreshBootstrap();
 					PP.views["batch-releases"](container, "non-batch");
 				} catch (err) {
 					submitBtn.disabled = false;
-					errBox.innerHTML = `<div class="pp-alert pp-alert-error"><strong>Không thể duyệt nhả:</strong> ${PP.escape(
+					errBox.innerHTML = `<div class="pp-alert pp-alert-error"><strong>Không thể duyệt lưu hành:</strong> ${PP.escape(
 						err.message
 					)}</div>`;
 				}
@@ -1043,19 +1041,19 @@
 		container.innerHTML = `
 			<div class="pp-page-header">
 				<div>
-					<div class="pp-page-crumb">Thu hồi &amp; Báo cáo › Thu hồi lô &amp; Xuất hủy hàng</div>
-					<h1 class="pp-page-title">Thu hồi lô thuốc &amp; Xuất hủy hàng</h1>
-					<div class="pp-page-subtitle">Phát lệnh thu hồi (tự động chuyển tồn về Kho Thu Hồi / Chờ Hủy) và lập phiếu xuất hủy (Material Issue) cho hàng thu hồi / hết hạn</div>
+					<div class="pp-page-crumb">Thu hồi &amp; báo cáo › Thu hồi lô &amp; xuất hủy hàng</div>
+					<h1 class="pp-page-title">Thu hồi lô thuốc &amp; xuất hủy hàng</h1>
+					<div class="pp-page-subtitle">Phát lệnh thu hồi (tự động chuyển tồn về kho thu hồi / chờ hủy) và lập phiếu xuất hủy cho hàng thu hồi / hết hạn</div>
 				</div>
 			</div>
 
 			<div id="rec-err"></div>
 			<div class="pp-panel">
-				<div class="pp-panel-header"><h2 class="pp-panel-title">Phát lệnh Thu hồi lô mới</h2></div>
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Phát lệnh thu hồi lô mới</h2></div>
 				<div class="pp-panel-body">
 					<div class="pp-alert pp-alert-warning">
-						Khi xác nhận thu hồi, các lô được chọn sẽ chuyển sang <strong>Recalled</strong> (khóa bán vĩnh viễn) và toàn bộ tồn kho dương tại <strong>Kho Bán Hàng / Kho Cách Ly</strong> sẽ tự động chuyển về <strong>${PP.escape(
-							settings.return_warehouse || "Kho Thu Hồi / Chờ Hủy"
+						Khi xác nhận thu hồi, các lô được chọn sẽ chuyển sang <strong>khóa bán vĩnh viễn</strong> và toàn bộ tồn kho còn lại tại <strong>kho bán hàng / kho cách ly</strong> sẽ tự động chuyển về kho: <strong>${PP.escape(
+							settings.return_warehouse || "kho thu hồi / chờ hủy"
 						)}</strong>.
 					</div>
 					<div class="pp-field" style="margin-bottom:14px;">
@@ -1063,7 +1061,7 @@
 						<textarea id="rec-reason" class="pp-textarea" placeholder="VD: Công văn thu hồi từ Cục Quản lý Dược / Nhà sản xuất do không đạt chỉ tiêu độ hòa tan..."></textarea>
 					</div>
 					<div class="pp-field">
-						<label class="pp-label">Chọn các lô bị ảnh hưởng (Giữ Ctrl để chọn nhiều lô hoặc tích chọn bên dưới) <span class="pp-req">*</span></label>
+						<label class="pp-label">Chọn các lô bị ảnh hưởng</label>
 						<div style="max-height:200px;overflow-y:auto;border:1px solid var(--pp-border);border-radius:6px;padding:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:8px;">
 							${
 								recallable.length
@@ -1076,26 +1074,28 @@
 												)}" />
 											<span><strong class="pp-mono">${PP.escape(b.name)}</strong> — ${PP.escape(
 													b.item_name || b.item
-												)} (${PP.escape(b.pharma_quality_status)})</span>
+												)} (${PP.escape(
+													PP.statusLabel(b.pharma_quality_status)
+												)})</span>
 										</label>`
 											)
 											.join("")
-									: `<div class="pp-help">Tất cả các lô hiện tại đã ở trạng thái Recalled.</div>`
+									: `<div class="pp-help">Tất cả các lô hiện tại đã được thu hồi.</div>`
 							}
 						</div>
 					</div>
 					<div style="margin-top:14px;display:flex;justify-content:flex-end;">
-						<button class="pp-btn pp-btn-danger" id="rec-open-confirm">⚠ Xác nhận &amp; Gửi lệnh Thu hồi</button>
+						<button class="pp-btn pp-btn-danger" id="rec-open-confirm">⚠ Xác nhận &amp; gửi lệnh thu hồi</button>
 					</div>
 				</div>
 			</div>
 
 			<div class="pp-panel">
 				<div class="pp-panel-header">
-					<h2 class="pp-panel-title">Lô chờ xử lý / Xuất hủy tại Kho Thu Hồi &amp; Kho Cách Ly (${
+					<h2 class="pp-panel-title">Lô chờ xử lý / xuất hủy tại kho thu hồi &amp; kho cách ly (${
 						disposableBatches.length
 					})</h2>
-					<span class="pp-pill pp-pill-recalled">Material Issue</span>
+					<span class="pp-pill pp-pill-recalled">Xuất hủy hàng</span>
 				</div>
 				<div class="pp-table-wrap">
 					<table class="pp-table">
@@ -1103,9 +1103,9 @@
 							<tr>
 								<th>Mã lô</th>
 								<th>Thuốc</th>
-								<th>Trạng thái QC / HSD</th>
-								<th class="pp-num">Tồn Kho Thu Hồi</th>
-								<th class="pp-num">Tồn Kho Cách Ly</th>
+								<th>Trạng thái chất lượng / hạn dùng</th>
+								<th class="pp-num">Tồn kho thu hồi</th>
+								<th class="pp-num">Tồn kho cách ly</th>
 								<th>Thao tác</th>
 							</tr>
 						</thead>
@@ -1139,7 +1139,7 @@
 			</div>
 
 			<div class="pp-panel">
-				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử Lệnh thu hồi lô (${
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử lệnh thu hồi lô (${
 					recalls.length
 				})</h2></div>
 				<div class="pp-table-wrap">
@@ -1185,7 +1185,7 @@
 			</div>
 
 			<div class="pp-panel">
-				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử Phiếu Xuất hủy hàng (${
+				<div class="pp-panel-header"><h2 class="pp-panel-title">Lịch sử phiếu xuất hủy hàng (${
 					disposals.length
 				})</h2></div>
 				<div class="pp-table-wrap">
@@ -1193,8 +1193,8 @@
 						<thead>
 							<tr>
 								<th>Mã phiếu kho</th>
-								<th>Chi tiết hàng &amp; Lô / Kho xuất hủy</th>
-								<th>Lý do / Biên bản hủy</th>
+								<th>Chi tiết hàng &amp; lô / kho xuất hủy</th>
+								<th>Lý do / biên bản hủy</th>
 								<th>Người duyệt</th>
 								<th>Thời gian</th>
 							</tr>
@@ -1293,8 +1293,8 @@
 					.map((s) => PP.escape(s.batch_no))
 					.join(
 						", "
-					)}) sẽ chuyển sang <strong>Recalled</strong>, khóa xuất bán vĩnh viễn và tự động chuyển tồn hiện có sang <strong>${PP.escape(
-					settings.return_warehouse || "Kho Thu Hồi / Chờ Hủy"
+					)}) sẽ bị <strong>khóa xuất bán vĩnh viễn</strong> và tự động chuyển tồn hiện có sang kho: <strong>${PP.escape(
+					settings.return_warehouse || "kho thu hồi / chờ hủy"
 				)}</strong>.
 					</div>
 					<div><strong>Lý do:</strong> ${PP.escape(reason)}</div>
@@ -1317,7 +1317,7 @@
 							);
 							PP.closeModal();
 							const trNote = res.transfer
-								? ` và tự động chuyển tồn về Kho Thu Hồi (${res.transfer})`
+								? ` và tự động chuyển tồn về kho thu hồi (${res.transfer})`
 								: "";
 							PP.toast(
 								`Đã ban hành lệnh thu hồi ${res.name} cho ${res.batches_count} lô${trNote}.`,

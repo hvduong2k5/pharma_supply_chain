@@ -26,7 +26,7 @@
 				"Tên thuốc",
 				"Hoạt chất",
 				"Số lô",
-				"Trạng thái QC",
+				"Trạng thái chất lượng",
 				"Kho",
 				"Hạn dùng",
 				"Số ngày còn lại",
@@ -85,9 +85,9 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Giám sát &amp; Cấu hình › Báo cáo tồn kho theo lô</div>
-						<h1 class="pp-page-title">Báo cáo Tồn kho theo Lô dược (Pharma Batch Balance)</h1>
-						<div class="pp-page-subtitle">Giám sát hạn dùng theo ngưỡng 30 / 60 / 90 / 180 ngày, trạng thái chất lượng QC và kích hoạt cảnh báo sớm</div>
+						<div class="pp-page-crumb">Giám sát &amp; cấu hình › Báo cáo tồn kho theo lô</div>
+						<h1 class="pp-page-title">Báo cáo tồn kho theo lô dược</h1>
+						<div class="pp-page-subtitle">Giám sát hạn dùng theo ngưỡng 30 / 60 / 90 / 180 ngày, trạng thái chất lượng và kích hoạt cảnh báo sớm</div>
 					</div>
 					<div class="pp-toolbar">
 						${
@@ -115,7 +115,7 @@
 					<div class="pp-kpi-card" style="cursor:default;">
 						<div class="pp-kpi-label">Khẩn cấp (1 – 30 ngày)</div>
 						<div class="pp-kpi-value" style="color:var(--pp-hold);">${urgentCount}</div>
-						<div class="pp-kpi-hint">Tự động giao việc (ToDo) cho Quản lý kho</div>
+						<div class="pp-kpi-hint">Tự động giao việc cho quản lý kho</div>
 					</div>
 				</div>
 
@@ -152,7 +152,7 @@
 							</select>
 						</div>
 						<div class="pp-field" style="min-width:175px;">
-							<label class="pp-label">Trạng thái QC</label>
+							<label class="pp-label">Trạng thái chất lượng</label>
 							<select id="rep-f-status" class="pp-select">
 								<option value="" ${filters.status === "" ? "selected" : ""}>Tất cả trạng thái</option>
 								<option value="Quarantine" ${
@@ -160,8 +160,8 @@
 								}>Quarantine (Cách ly)</option>
 								<option value="Released" ${
 									filters.status === "Released" ? "selected" : ""
-								}>Released (Đã nhả)</option>
-								<option value="Hold" ${filters.status === "Hold" ? "selected" : ""}>Hold (Tạm giữ)</option>
+								}>Được phép lưu hành</option>
+								<option value="Hold" ${filters.status === "Hold" ? "selected" : ""}>Tạm giữ</option>
 								<option value="Recalled" ${
 									filters.status === "Recalled" ? "selected" : ""
 								}>Recalled (Thu hồi)</option>
@@ -179,9 +179,9 @@
 							<thead>
 								<tr>
 									<th>Mã thuốc</th>
-									<th>Tên thuốc &amp; Hoạt chất</th>
-									<th>Số lô (Batch)</th>
-									<th>Trạng thái QC</th>
+									<th>Tên thuốc &amp; hoạt chất</th>
+									<th>Số lô</th>
+									<th>Trạng thái chất lượng</th>
 									<th>Kho lưu trữ</th>
 									<th>Hạn dùng</th>
 									<th>Thời hạn còn lại</th>
@@ -247,9 +247,9 @@
 						await PP.refreshBootstrap();
 						alertBannerHtml = `
 							<div class="pp-alert pp-alert-success">
-								<strong>Đã chạy bộ quét cảnh báo cận hạn (Idempotent):</strong>
+								<strong>Đã chạy bộ quét cảnh báo cận hạn:</strong>
 								Phát hiện <strong>${res.batches_alerted}</strong> lô trong ngưỡng ≤ 90 ngày / hết hạn •
-								Tạo mới <strong>${res.notifications_created}</strong> thông báo hệ thống (🔔) và <strong>${res.todos_created}</strong> công việc (ToDo) cho Quản lý kho.
+								Tạo mới <strong>${res.notifications_created}</strong> thông báo hệ thống (🔔) và <strong>${res.todos_created}</strong> công việc cho quản lý kho.
 							</div>
 						`;
 						PP.toast("Đã hoàn tất quét cảnh báo cận hạn.");
@@ -289,9 +289,9 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Giám sát &amp; Cấu hình › Cấu hình dược phẩm</div>
-						<h1 class="pp-page-title">Cấu hình Kho &amp; Cảnh báo Dược phẩm (Pharmacy Settings)</h1>
-						<div class="pp-page-subtitle">Thiết lập phân tách 3 phân vùng kho chuẩn GSP/GPP. Hệ thống tự động gắn cờ cấm xuất bán trực tiếp đối với Kho Cách Ly và Kho Thu Hồi.</div>
+						<div class="pp-page-crumb">Giám sát &amp; cấu hình › Cấu hình dược phẩm</div>
+						<h1 class="pp-page-title">Cấu hình kho &amp; cảnh báo dược phẩm</h1>
+						<div class="pp-page-subtitle">Thiết lập phân tách 3 phân vùng kho chuẩn GSP/GPP. Hệ thống tự động gắn cờ cấm xuất bán trực tiếp đối với kho cách ly và kho thu hồi.</div>
 					</div>
 				</div>
 
@@ -300,31 +300,31 @@
 				<div class="pp-panel">
 					<div class="pp-panel-header">
 						<h2 class="pp-panel-title">Tham số vận hành chuỗi cung ứng dược</h2>
-						<span class="pp-pill pp-pill-info">Chỉ Quản lý kho / Admin</span>
+						<span class="pp-pill pp-pill-info">Chỉ quản lý kho / quản trị viên</span>
 					</div>
 					<div class="pp-panel-body">
 						<div class="pp-form-grid" style="margin-bottom:16px;">
 							<div class="pp-field">
-								<label class="pp-label">Kho Cách Ly (Quarantine Warehouse) <span class="pp-req">*</span></label>
+								<label class="pp-label">Kho cách ly <span class="pp-req">*</span></label>
 								<select id="set-q-wh" class="pp-select">${whOptions(s.quarantine_warehouse)}</select>
-								<div class="pp-help">Kho mặc định khi nhập hàng mới chờ QC kiểm định; tự động khóa xuất bán trực tiếp.</div>
+								<div class="pp-help">Kho mặc định khi nhập hàng mới chờ kiểm định chất lượng; tự động khóa xuất bán trực tiếp.</div>
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Kho Bán Hàng (Sales Warehouse) <span class="pp-req">*</span></label>
+								<label class="pp-label">Kho bán hàng <span class="pp-req">*</span></label>
 								<select id="set-s-wh" class="pp-select">${whOptions(s.sales_warehouse)}</select>
-								<div class="pp-help">Kho thương mại chứa các lô đã duyệt nhả (Released) phục vụ POS &amp; Hóa đơn bán theo FEFO.</div>
+								<div class="pp-help">Kho chứa các lô đã duyệt, phục vụ bán lẻ và hóa đơn bán hàng theo hạn dùng gần nhất.</div>
 							</div>
 							<div class="pp-field">
-								<label class="pp-label">Kho Thu Hồi / Chờ Hủy (Recall / Disposal Warehouse)</label>
+								<label class="pp-label">Kho thu hồi / chờ hủy</label>
 								<select id="set-r-wh" class="pp-select">${whOptions(s.return_warehouse, true)}</select>
-								<div class="pp-help">Kho cách ly các lô bị thu hồi (Drug Recall) và hàng hết hạn chờ xuất hủy; tự động khóa xuất bán trực tiếp.</div>
+								<div class="pp-help">Kho cách ly các lô bị thu hồi và hàng hết hạn chờ xuất hủy; tự động khóa xuất bán trực tiếp.</div>
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Ngưỡng ngày cảnh báo cận hạn mặc định <span class="pp-req">*</span></label>
 								<input type="number" min="1" max="730" id="set-exp-days" class="pp-input" value="${PP.escape(
 									s.expiry_alert_days || 90
 								)}" />
-								<div class="pp-help">Số ngày trước hạn dùng để đưa vào KPI Lô cận hạn trên Tổng quan (mặc định: 90 ngày).</div>
+								<div class="pp-help">Số ngày trước hạn dùng để đưa vào chỉ số lô cận hạn trên tổng quan (mặc định: 90 ngày).</div>
 							</div>
 							<div class="pp-field">
 								<label class="pp-label">Thời hạn lưu tệp đơn thuốc riêng tư (ngày)</label>
@@ -340,11 +340,11 @@
 								<input type="checkbox" id="set-allow-pharm-return" ${
 									s.allow_pharmacist_sales_return ? "checked" : ""
 								} />
-								<span>Cho phép Dược sĩ (Pharma Pharmacist) lập Hóa đơn trả hàng (Sales Return) về Kho Thu Hồi / Cách Ly</span>
+								<span>Cho phép dược sĩ lập hóa đơn trả hàng về kho thu hồi / cách ly</span>
 							</label>
 							<label class="pp-check-row">
 								<input type="checkbox" id="set-auto-submit-scan" ${s.auto_submit_scan_invoice ? "checked" : ""} />
-								<span>Tự động Submit hóa đơn ngay khi tạo từ Phiên quét AI (mặc định tắt để giữ Hóa đơn nháp cho Dược sĩ rà soát)</span>
+								<span>Tự động ghi sổ hóa đơn ngay khi tạo từ phiên quét AI (mặc định tắt để giữ hóa đơn nháp cho dược sĩ rà soát)</span>
 							</label>
 						</div>
 
@@ -356,13 +356,13 @@
 
 				<div class="pp-panel">
 					<div class="pp-panel-header">
-						<h2 class="pp-panel-title"> Trạng thái kiểm soát các Kho trực thuộc Công ty</h2>
+						<h2 class="pp-panel-title">Trạng thái kiểm soát các kho trực thuộc công ty</h2>
 					</div>
 					<div class="pp-table-wrap">
 						<table class="pp-table">
 							<thead>
 								<tr>
-									<th>Mã Kho (Warehouse)</th>
+									<th>Mã kho</th>
 									<th>Vai trò trong chuỗi cung ứng</th>
 									<th>Quyền xuất bán thương mại</th>
 									<th class="pp-num">Tổng tồn kho hiện tại</th>
@@ -377,11 +377,11 @@
 										<td>
 											${
 												w.role_tag === "Quarantine"
-													? `<span class="pp-pill pp-pill-quarantine">Kho Cách Ly (Quarantine)</span>`
+													? `<span class="pp-pill pp-pill-quarantine">Kho cách ly</span>`
 													: w.role_tag === "Sales"
-													? `<span class="pp-pill pp-pill-released">Kho Bán Hàng (Sales)</span>`
+													? `<span class="pp-pill pp-pill-released">Kho bán hàng</span>`
 													: w.role_tag === "Return"
-													? `<span class="pp-pill pp-pill-hold">Kho Thu Hồi / Chờ Hủy</span>`
+													? `<span class="pp-pill pp-pill-hold">Kho thu hồi / chờ hủy</span>`
 													: `<span class="pp-pill pp-pill-neutral">Kho thông thường</span>`
 											}
 										</td>
@@ -430,7 +430,7 @@
 					await PP.ensureParties(true);
 					await PP.refreshBootstrap();
 					data = await PP.call("pharma_supply_chain.api.portal.get_pharmacy_settings");
-					msgHtml = `<div class="pp-alert pp-alert-success">Đã lưu cấu hình Pharmacy Settings và đồng bộ cờ hạn chế xuất bán trên các kho.</div>`;
+					msgHtml = `<div class="pp-alert pp-alert-success">Đã lưu cấu hình dược phẩm và đồng bộ cờ hạn chế xuất bán trên các kho.</div>`;
 					PP.toast("Đã lưu cấu hình dược phẩm.");
 					render();
 				} catch (err) {

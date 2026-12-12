@@ -108,15 +108,7 @@ class PrescriptionScan(Document):
 			else:
 				row.is_prescription_drug = 0
 				status = (row.get("resolution_status") or "").strip()
-				if status == "Skipped":
-					if not (row.get("resolution_reason") or "").strip():
-						frappe.throw(
-							_(
-								"Dòng thuốc '{0}' được đánh dấu Bỏ qua (Skipped) bắt buộc phải có lý do rõ ràng."
-							).format(row.get("extracted_drug_name") or _("Unknown Drug")),
-							title=_("Thiếu lý do bỏ qua dòng thuốc"),
-						)
-				else:
+				if status != "Skipped":
 					row.resolution_status = "Unresolved"
 
 	def _validate_interaction_protection(self):
@@ -131,6 +123,10 @@ class PrescriptionScan(Document):
 		if INTERNAL.get():
 			return
 		for field in (
+			"patient_name_confidence",
+			"patient_name_page",
+			"patient_name_bbox",
+			"patient_name_needs_review",
 			"interaction_check_status",
 			"ai_interaction_warning",
 			"ai_summary",
@@ -167,6 +163,17 @@ class PrescriptionScan(Document):
 		new_verified = cint(self.verified_by_pharmacist)
 		is_verifier = bool(VERIFIER_ROLES.intersection(frappe.get_roles()))
 		changed_fields = self._detect_material_changes(previous)
+
+		# Keep a linked Prescription in sync with its source scan. Otherwise an
+		# edit could revoke verification while leaving the created Prescription stale.
+		if previous and previous.get("prescription") and changed_fields:
+			frappe.throw(
+				_(
+					"Phiên quét đã gắn Đơn thuốc {0} — không thể chỉnh sửa nội dung ({1}). "
+					"Tạo phiên quét mới nếu cần cập nhật đơn."
+				).format(previous.prescription, ", ".join(changed_fields)),
+				title=_("Phiên quét đã khóa theo đơn thuốc"),
+			)
 
 		# AI-R1.6 (#74): Block material edits once a Sales Invoice is linked.
 		if (
@@ -230,8 +237,42 @@ class PrescriptionScan(Document):
 		if self.get("ocr_attempt") or self.get("review_audit"):
 			frappe.throw(_("Giữ metadata/audit phiên OCR; hủy phiên thay vì xóa."))
 
+	def _audit_patient_name_change(self):
+		# Standard Desk/REST edits of patient_name are audited best-effort
+		# (the sanctioned update_patient_name API records an explicit review
+		# reason or confirmation and already audits). Internal saves skip to avoid double entries.
+		if self.flags.get("_patient_name_audited"):
+			return
+		from pharma_supply_chain.scan_review import INTERNAL
+
+		if INTERNAL.get():
+			return
+		previous = self.get_doc_before_save()
+		if not previous or previous.get("patient_name") == self.patient_name:
+			return
+		from pharma_supply_chain.scan_review import audit, save_internal
+
+		self.flags._patient_name_audited = True
+		audit(
+			self,
+			"patient_name_correction",
+			{"patient_name": previous.get("patient_name") or ""},
+			{"patient_name": self.patient_name or "", "reason": "desk_edit"},
+		)
+		save_internal(self)
+		# A verifier editing the name on Desk confirms it (#109).
+		if VERIFIER_ROLES.intersection(frappe.get_roles()) and (self.patient_name or "").strip():
+			frappe.db.set_value(
+				"Prescription Scan",
+				self.name,
+				"patient_name_needs_review",
+				0,
+				update_modified=False,
+			)
+
 	def on_update(self):
 		bind_private_file_to_doc(self.source_file, "Prescription Scan", self.name, "prescription_image")
+		self._audit_patient_name_change()
 		revoked = self.flags.pop("_verification_revoked_audit", None)
 		if revoked:
 			actor = frappe.session.user or "Administrator"

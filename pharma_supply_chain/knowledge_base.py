@@ -9,6 +9,7 @@ until re-embedded and (re-)approved. Disabled Items retire their chunks.
 
 import hashlib
 import io
+import json
 import os
 
 import frappe
@@ -99,6 +100,15 @@ def _group_sections(sections):
 
 
 def _replace_chunks(document_name, sections, item_code, access_level):
+	_delete_qdrant_points(
+		frappe.get_all(
+			"Pharma Knowledge Chunk",
+			filters={"document": document_name},
+			pluck="name",
+			limit=0,
+		)
+		or []
+	)
 	frappe.db.delete("Pharma Knowledge Chunk", {"document": document_name})
 	chunk_texts = _group_sections(sections)
 	for index, content in enumerate(chunk_texts):
@@ -117,6 +127,23 @@ def _replace_chunks(document_name, sections, item_code, access_level):
 	return len(chunk_texts)
 
 
+def _qdrant_adapter():
+	adapter = get_vector_adapter()
+	return adapter if adapter.name == "qdrant" else None
+
+
+def _delete_qdrant_points(chunk_names):
+	"""Best-effort Qdrant cleanup; MariaDB re-checks drop orphan points."""
+	try:
+		adapter = _qdrant_adapter()
+		if adapter:
+			adapter.delete_chunks(chunk_names)
+	except Exception as exc:
+		frappe.logger("pharma_kb").warning(
+			"Qdrant point cleanup unavailable (error_type=%s)", type(exc).__name__
+		)
+
+
 def _set_chunks_status(document_name, status):
 	names = frappe.get_all(
 		"Pharma Knowledge Chunk", filters={"document": document_name}, pluck="name", limit=0
@@ -133,6 +160,15 @@ def retire_document(document_name, reason=""):
 		"Pharma Knowledge Document", document_name, {"status": "Retired", "sync_status": "Stale"}
 	)
 	_set_chunks_status(document_name, "Retired")
+	_delete_qdrant_points(
+		frappe.get_all(
+			"Pharma Knowledge Chunk",
+			filters={"document": document_name},
+			pluck="name",
+			limit=0,
+		)
+		or []
+	)
 	return True
 
 
@@ -291,7 +327,58 @@ def embed_document(document_name):
 				{"status": "Error", "error_log": str(exc)[:500]},
 			)
 			errors += 1
-	return {"embedded": embedded, "errors": errors, "adapter": adapter.name}
+	result = {"embedded": embedded, "errors": errors, "adapter": adapter.name}
+	if adapter.name == "qdrant" and embedded:
+		try:
+			document = frappe.db.get_value(
+				"Pharma Knowledge Document",
+				document_name,
+				["access_level", "status", "source_type", "version"],
+				as_dict=True,
+			)
+			rows = []
+			for chunk in (
+				frappe.get_all(
+					"Pharma Knowledge Chunk",
+					filters={"document": document_name, "status": "Embedded"},
+					fields=[
+						"name",
+						"document",
+						"item_code",
+						"chunk_index",
+						"access_level",
+						"embedding_json",
+					],
+					limit=0,
+					order_by="chunk_index asc",
+				)
+				or []
+			):
+				try:
+					vector = json.loads(chunk.embedding_json or "[]")
+				except (TypeError, ValueError):
+					continue
+				rows.append(
+					{
+						"name": chunk.name,
+						"document": chunk.document,
+						"item_code": chunk.item_code,
+						"chunk_index": chunk.chunk_index,
+						"chunk_access_level": chunk.access_level,
+						"document_access_level": document.access_level if document else None,
+						"document_status": document.status if document else None,
+						"source_type": document.source_type if document else None,
+						"version": cint(document.version) if document else 0,
+						"vector": vector,
+					}
+				)
+			result["qdrant_upserted"] = adapter.upsert_chunks(rows)
+		except Exception as exc:
+			frappe.logger("pharma_kb").warning(
+				"Qdrant upsert unavailable (error_type=%s)", type(exc).__name__
+			)
+			result["errors"] += 1
+	return result
 
 
 def process_document(document_name):

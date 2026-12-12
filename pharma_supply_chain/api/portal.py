@@ -7,6 +7,7 @@ so RBAC permissions, Stock Ledger, GL Entries, FEFO bundles, and pharma_supply_c
 
 import json
 import re
+from math import isfinite
 
 import frappe
 from erpnext.controllers.sales_and_purchase_return import make_return_doc
@@ -237,6 +238,12 @@ SELL_ROLES = (
 )
 
 
+def _can_record_invoice_payment():
+	return bool(
+		frappe.has_permission("Payment Entry", "create") and frappe.has_permission("Payment Entry", "submit")
+	)
+
+
 def _compute_capabilities(roles):
 	role_set = set(roles or [])
 	is_admin = "System Manager" in role_set
@@ -281,9 +288,10 @@ def _compute_capabilities(roles):
 				role_set
 			)
 		),
-		"can_record_payment": bool(frappe.has_permission("Payment Entry", "create")),
+		"can_record_payment": _can_record_invoice_payment(),
 		"can_return": bool(set(_get_sales_return_roles()).intersection(role_set)),
 		"can_verify_rx": bool({"Pharma Pharmacist", "System Manager"}.intersection(role_set)),
+		"can_create_ai_scan": bool(set(AI_SCAN_CREATE_ROLES).intersection(role_set)),
 		"can_run_alerts": bool({"Stock Manager", "Stock User", "System Manager"}.intersection(role_set)),
 		"can_view_report": bool(
 			{"Stock User", "Stock Manager", "Pharma Pharmacist", "System Manager"}.intersection(role_set)
@@ -470,10 +478,13 @@ def list_items(
 	active_only: int = 0,
 	limit: int = 20,
 	start: int = 0,
+	materials_only: int = 0,
 ):
 	_require_authenticated()
 	settings = _get_settings_dict()
 	filters = [["is_stock_item", "=", 1]]
+	if cint(materials_only):
+		filters.append(["item_group", "in", list(NON_DRUG_ITEM_GROUPS)])
 
 	if cint(active_only):
 		filters.append(["disabled", "=", 0])
@@ -512,6 +523,7 @@ def list_items(
 		"""select count(*) from `tabItem`
 		   where is_stock_item = 1
 		     and (%(active_only)s = 0 or IFNULL(disabled, 0) = 0)
+		     and (%(materials_only)s = 0 or item_group in %(non_drug_groups)s)
 		     and (%(item_group)s = '' or item_group = %(item_group)s)
 		     and (
 		          %(rx_flag)s = ''
@@ -529,6 +541,7 @@ def list_items(
 		     )""",
 		{
 			"active_only": 1 if cint(active_only) else 0,
+			"materials_only": 1 if cint(materials_only) else 0,
 			"item_group": item_group or "",
 			"rx_flag": rx_flag,
 			"non_drug_groups": NON_DRUG_ITEM_GROUPS,
@@ -558,7 +571,7 @@ def list_items(
 			"pharma_manufacturer_name",
 			"pharma_is_prescription_drug",
 		],
-		order_by="modified desc",
+		order_by="modified desc, name asc",
 		limit_start=start,
 		limit_page_length=limit,
 	)
@@ -632,26 +645,28 @@ def list_items(
 
 
 @frappe.whitelist()
-def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
+def search_invoice_items(search: str = "", limit: int = 20, start: int = 0, non_prescription_only: int = 0):
 	"""Search sellable items with available stock at the configured sales
-	warehouse for the invoice form (#93). Only items with available_qty > 0
-	are returned; paging scans candidates in list_items order (bounded)."""
+	warehouse for the invoice form. Disabled items are filtered before paging;
+	FEFO/serial availability is checked at this warehouse, not total stock."""
 	_require_authenticated()
 	sales_wh, _company = _require_valid_sales_warehouse()
 	bounded_limit = min(max(cint(limit) or 20, 1), 50)
 	bounded_start = max(cint(start), 0)
-	need = bounded_start + bounded_limit
+	need = bounded_start + bounded_limit + 1
 	collected = []
 	scanned = 0
 	offset = 0
-	while offset < 500 and len(collected) < need:
-		page = list_items(search=search, limit=100, start=offset)
+	while len(collected) < need:
+		page = list_items(search=search, active_only=1, limit=100, start=offset)
 		page_items = page.get("items") or []
 		if not page_items:
 			break
 		for it in page_items:
 			scanned += 1
 			if cint(it.get("disabled")):
+				continue
+			if cint(non_prescription_only) and cint(it.get("pharma_is_prescription_drug")):
 				continue
 			if flt(it.get("available_qty")) <= 0:
 				continue
@@ -678,10 +693,68 @@ def search_invoice_items(search: str = "", limit: int = 20, start: int = 0):
 		if not page.get("has_next"):
 			break
 	return {
-		"items": collected[bounded_start:need],
+		"items": collected[bounded_start : bounded_start + bounded_limit],
 		"scanned": scanned,
-		"has_next": len(collected) > need,
+		"has_next": len(collected) > bounded_start + bounded_limit,
 		"warehouse": sales_wh,
+		"limit": bounded_limit,
+		"start": bounded_start,
+	}
+
+
+@frappe.whitelist()
+def list_serial_numbers(
+	search: str = "", warehouse: str = "", status: str = "", limit: int = 20, start: int = 0
+):
+	"""Read stock-authoritative Serial No records with normal record permissions."""
+	_require_authenticated()
+	frappe.has_permission("Serial No", "read", throw=True)
+	filters = {}
+	if warehouse:
+		filters["warehouse"] = warehouse
+	if status:
+		filters["status"] = status
+	kw = (search or "").strip()
+	or_filters = (
+		{field: ["like", f"%{kw}%"] for field in ("name", "item_code", "item_name", "batch_no")}
+		if kw
+		else None
+	)
+	bounded_limit = min(max(cint(limit) or 20, 1), 100)
+	bounded_start = max(cint(start), 0)
+	rows = frappe.get_list(
+		"Serial No",
+		filters=filters,
+		or_filters=or_filters,
+		fields=[
+			"name",
+			"item_code",
+			"item_name",
+			"batch_no",
+			"warehouse",
+			"status",
+			"company",
+			"reference_doctype",
+			"reference_name",
+			"posting_date",
+		],
+		order_by="modified desc, name asc",
+		limit_start=bounded_start,
+		limit_page_length=bounded_limit,
+	)
+	count = frappe.get_list(
+		"Serial No",
+		filters=filters,
+		or_filters=or_filters,
+		fields=[{"COUNT": "name", "as": "total"}],
+		order_by="",
+		limit_page_length=1,
+	)
+	total = cint(count[0].total) if count else 0
+	return {
+		"items": rows,
+		"total": total,
+		"has_next": bounded_start + len(rows) < total,
 		"limit": bounded_limit,
 		"start": bounded_start,
 	}
@@ -704,6 +777,8 @@ def save_item(payload: str | dict):
 		doc.item_code = item_code
 		doc.is_stock_item = 1
 
+	old_tracking = (cint(doc.has_batch_no), cint(doc.has_serial_no))
+
 	for field in (
 		"item_name",
 		"item_group",
@@ -721,6 +796,26 @@ def save_item(payload: str | dict):
 	for flag_field in ("has_batch_no", "has_expiry_date", "has_serial_no", "pharma_is_prescription_drug"):
 		if flag_field in data:
 			doc.set(flag_field, cint(data.get(flag_field)))
+
+	# The portal UI always sends an explicit choice. Programmatic/legacy callers may
+	# omit it and keep ERPNext's own tracking flags untouched.
+	if "tracking_mode" in data:
+		tracking_mode = str(data.get("tracking_mode") or "").strip().lower()
+		if tracking_mode == "batch":
+			doc.has_batch_no, doc.has_serial_no = 1, 0
+		elif tracking_mode == "serial":
+			doc.has_batch_no, doc.has_serial_no = 0, 1
+		elif tracking_mode == "legacy" and old_tracking == (1, 1):
+			doc.has_batch_no, doc.has_serial_no = 1, 1
+		else:
+			frappe.throw(_("Vui lòng chọn đúng một cách theo dõi: Lô hoặc Số sê-ri."))
+
+	tracking = (cint(doc.has_batch_no), cint(doc.has_serial_no))
+	# Dual tracking is legacy data only; never create it silently from a form/API call.
+	if tracking == (1, 1) and not (is_existing and old_tracking == (1, 1)):
+		frappe.throw(_("Vui lòng chọn đúng một cách theo dõi: Lô hoặc Số sê-ri."))
+	if is_existing and any(old_tracking) and tracking != old_tracking:
+		frappe.throw(_("Không đổi cách theo dõi của mặt hàng đã quản lý lô/sê-ri. Hãy tạo mã hàng mới."))
 
 	if cint(doc.has_batch_no):
 		doc.create_new_batch = 1
@@ -1433,6 +1528,8 @@ def create_prescription(payload: str | dict):
 	frappe.has_permission("Prescription", "create", throw=True)
 	data = frappe._dict(_parse_json(payload, {}))
 	items = _parse_json(data.get("items"), [])
+	if not (data.get("patient_name") or "").strip():
+		frappe.throw(_("Vui lòng nhập họ tên bệnh nhân."))
 	if not items:
 		frappe.throw(_("Đơn thuốc cần ít nhất 1 dòng thuốc."))
 
@@ -1440,8 +1537,8 @@ def create_prescription(payload: str | dict):
 	for r in items:
 		code = (r.get("item_code") or "").strip()
 		qty = flt(r.get("prescribed_qty") or r.get("qty"))
-		if not code:
-			continue
+		if not code or not isfinite(qty) or qty <= 0:
+			frappe.throw(_("Mỗi dòng đơn thuốc phải có mã thuốc và số lượng lớn hơn 0."))
 		uom = r.get("uom") or frappe.db.get_value("Item", code, "stock_uom") or "Viên"
 		rx_rows.append(
 			{
@@ -1528,7 +1625,39 @@ def get_prescription_scan(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
 	doc.check_permission("read")
-	return doc.as_dict()
+	data = doc.as_dict()
+	# Refresh stock for display from the selected OCR-stage item; skipped rows remain unassigned.
+	if doc.get("workflow_state") == "Matching":
+		sales_wh = _get_settings_dict().get("sales_warehouse")
+		if sales_wh:
+			for row in data.get("items") or []:
+				item_code = row.get("matched_item") or row.get("review_selected_item")
+				if not item_code or not frappe.db.exists("Item", item_code):
+					continue
+				available, batch, expiry = _find_fefo_batch(item_code, sales_wh)
+				meta = frappe.db.get_value("Item", item_code, ["has_serial_no", "stock_uom"], as_dict=True)
+				if cint(meta.has_serial_no):
+					available = flt(_count_available_serials(item_code, sales_wh))
+				row["available_qty"] = flt(available)
+				row["suggested_batch"] = batch
+				row["batch_expiry"] = expiry
+				row["uom"] = row.get("uom") or meta.stock_uom
+	return data
+
+
+# Roles allowed to create AI scan sessions / start OCR. Manager-only
+# users (Sales Manager, Sales Master Manager) are view-only for scans.
+AI_SCAN_CREATE_ROLES = ("Pharma Pharmacist", "Sales User", "System Manager")
+
+
+def _assert_can_create_ai_scan():
+	if frappe.session.user == "Administrator":
+		return
+	if not set(AI_SCAN_CREATE_ROLES).intersection(frappe.get_roles()):
+		frappe.throw(
+			_("Quản lý chỉ được xem phiên quét đơn thuốc, không tạo phiên quét AI mới."),
+			frappe.PermissionError,
+		)
 
 
 @frappe.whitelist()
@@ -1540,9 +1669,10 @@ def create_prescription_scan(
 	consent_note: str = "",
 ):
 	_require_authenticated()
+	_assert_can_create_ai_scan()
 	frappe.has_permission("Prescription Scan", "create", throw=True)
-	if not (patient_name or "").strip():
-		frappe.throw(_("Vui lòng nhập Họ tên bệnh nhân."))
+	# #109: patient name is extracted by OCR after the scan starts; creating
+	# the session without a typed name is allowed (confirmation is gated later).
 	doc = frappe.get_doc(
 		{
 			"doctype": "Prescription Scan",
@@ -1580,6 +1710,8 @@ def update_prescription_scan(
 			frappe.throw(_("Sửa trích xuất qua OCR Review; chọn mã thuốc ở bước Matching."))
 	settings = _get_settings_dict()
 	sales_wh = settings.get("sales_warehouse")
+	before_patient_name = doc.get("patient_name") or ""
+	patient_name_confirmed = False
 
 	if prescription_image is not None:
 		doc.prescription_image = (prescription_image or "").strip() or None
@@ -1593,6 +1725,14 @@ def update_prescription_scan(
 		).strip():
 			frappe.throw(_("Không thể đổi bệnh nhân sau khi đã tạo đơn thuốc hoặc hóa đơn."))
 		doc.patient_name = (patient_name or "").strip()
+		# #109: a pharmacist/manager submitting a name through the portal
+		# form confirms it (flag cleared + audited at save time below).
+		if (
+			doc.get("ocr_attempt")
+			and doc.patient_name
+			and {"Pharma Pharmacist", "System Manager"}.intersection(frappe.get_roles())
+		):
+			patient_name_confirmed = True
 	if consent_given is not None:
 		doc.consent_given = 1 if cint(consent_given) else 0
 	if consent_note is not None:
@@ -1653,23 +1793,33 @@ def update_prescription_scan(
 			if doc.get("ocr_attempt") and not original:
 				frappe.throw(_("Thiếu định danh dòng OCR; tải lại phiên quét."))
 			matched = (r.get("matched_item") or "").strip() or None
+			res_status = (
+				"Skipped"
+				if (r.get("resolution_status") or "").strip() == "Skipped"
+				else ("Matched" if matched else "Unresolved")
+			)
+			# Keep the pharmacist's OCR-stage choice for display/stock context when
+			# the row is skipped; it must not become a dispensed matched item.
+			stock_item = matched
+			if res_status == "Skipped" and original:
+				stock_item = original.get("review_selected_item") or original.get("matched_item") or None
 			uom = r.get("uom")
 			qty = flt(r.get("qty")) if doc.get("ocr_attempt") else (flt(r.get("qty")) or 1)
 			avail, fefo_batch, fefo_exp = 0.0, None, None
 			is_etc = 0
 			serial_no_str = ""
-			if matched and frappe.db.exists("Item", matched):
+			if stock_item and frappe.db.exists("Item", stock_item):
 				meta = frappe.db.get_value(
 					"Item",
-					matched,
+					stock_item,
 					["stock_uom", "pharma_is_prescription_drug", "has_batch_no", "has_serial_no"],
 					as_dict=True,
 				)
 				uom = uom or meta.stock_uom
 				is_etc = cint(meta.pharma_is_prescription_drug)
 				if sales_wh:
-					avail, fefo_batch, fefo_exp = _find_fefo_batch(matched, sales_wh)
-				if cint(meta.has_serial_no):
+					avail, fefo_batch, fefo_exp = _find_fefo_batch(stock_item, sales_wh)
+				if matched and cint(meta.has_serial_no):
 					needed_serials = _validate_serial_qty(matched, qty)
 					manual_serials = _parse_serial_list(r.get("serial_no"))
 					if manual_serials:
@@ -1681,15 +1831,25 @@ def update_prescription_scan(
 						)
 					if not cint(meta.has_batch_no) and sales_wh:
 						avail = float(_count_available_serials(matched, sales_wh))
-			res_status = (
-				"Matched"
-				if matched
-				else ("Skipped" if (r.get("resolution_status") or "").strip() == "Skipped" else "Unresolved")
-			)
 			extracted_name = r.get("extracted_drug_name") or matched or _("Unknown Drug")
 			match_result = match_drug(extracted_name, limit=5)
 			match_candidates = match_result["candidates"]
-			cands = get_drug_suggestions(extracted_name, match_candidates, selected_code=matched, limit=5)
+			cands = get_drug_suggestions(
+				extracted_name,
+				match_candidates,
+				selected_code=matched,
+				limit=5,
+				warehouse=sales_wh,
+				required_qty=qty,
+			)
+			stock_status = "No Match" if not matched else "Unknown"
+			shortage_qty = 0.0
+			if matched and sales_wh:
+				from pharma_supply_chain.inventory_availability import summarize_availability
+
+				summary = summarize_availability(matched, sales_wh, qty)
+				stock_status = summary["stock_status"]
+				shortage_qty = summary["shortage_qty"]
 			cand_json = json.dumps(cands, ensure_ascii=False) if cands else ""
 			# AI-R4.1 (#61): keep the deterministic result for unchanged rows;
 			# a pharmacist pick at Matching is recorded as Manual.
@@ -1722,6 +1882,7 @@ def update_prescription_scan(
 								"reviewed",
 								"unreadable",
 								"review_reason",
+								"review_selected_item",
 								"match_status",
 								"match_score",
 								"match_reason",
@@ -1736,12 +1897,15 @@ def update_prescription_scan(
 					"matched_item": matched,
 					"resolution_status": res_status,
 					"resolution_reason": (r.get("resolution_reason") or "").strip(),
+					"substitution_reason": (r.get("substitution_reason") or "").strip(),
 					"candidate_items": cand_json,
 					"match_status": match_status,
 					"match_score": match_score,
 					"match_reason": match_reason,
 					"uom": uom,
 					"available_qty": avail,
+					"stock_status": stock_status,
+					"shortage_qty": shortage_qty,
 					"suggested_batch": fefo_batch,
 					"batch_expiry": fefo_exp,
 					"serial_no": serial_no_str,
@@ -1749,7 +1913,19 @@ def update_prescription_scan(
 				},
 			)
 
-	doc.save()
+	if patient_name_confirmed:
+		from pharma_supply_chain.scan_review import audit, save_internal
+
+		doc.patient_name_needs_review = 0
+		audit(
+			doc,
+			"patient_name_correction",
+			{"patient_name": before_patient_name},
+			{"patient_name": doc.patient_name, "reason": "portal_confirm"},
+		)
+		save_internal(doc)
+	else:
+		doc.save()
 	return doc.as_dict()
 
 
@@ -1948,30 +2124,126 @@ def create_sales_invoice(payload: str | dict):
 	assert_prescription_allowed(inv.items, data.get("pharma_prescription"))
 	inv.insert()
 	if cint(data.get("submit", 1)):
+		_validate_invoice_for_sale(inv)
 		inv.submit()
 
 	return {"name": inv.name, "docstatus": inv.docstatus, "grand_total": inv.grand_total}
 
 
+def _validate_invoice_for_sale(doc):
+	"""Friendly prechecks only; ERPNext submit remains authoritative for stock/valuation."""
+	if cint(doc.is_return):
+		return
+	sales_wh, company = _require_valid_sales_warehouse(_get_settings_dict())
+	if doc.company != company or not cint(doc.update_stock):
+		frappe.throw(_("Hóa đơn phải xuất kho bán hàng của đúng công ty đã cấu hình."))
+	totals = {}
+	batch_totals = {}
+	for row in doc.items:
+		if not isfinite(flt(row.rate)) or flt(row.rate) <= 0:
+			frappe.throw(
+				_(
+					"Mặt hàng {0} chưa có giá bán. Vui lòng nhập đơn giá lớn hơn 0 trước khi lưu hóa đơn."
+				).format(row.item_code)
+			)
+		if flt(row.qty) <= 0 or row.warehouse != sales_wh:
+			frappe.throw(
+				_("Mặt hàng {0} phải có số lượng lớn hơn 0 và xuất từ kho {1}.").format(
+					row.item_code, sales_wh
+				)
+			)
+		if not frappe.db.exists("Item", {"name": row.item_code, "disabled": 0}):
+			frappe.throw(_("Mặt hàng {0} không tồn tại hoặc đã bị vô hiệu hóa.").format(row.item_code))
+		qty = flt(row.qty) * (flt(row.conversion_factor) or 1)
+		totals[row.item_code] = totals.get(row.item_code, 0) + qty
+		if row.batch_no:
+			key = (row.item_code, row.batch_no)
+			batch_totals[key] = batch_totals.get(key, 0) + qty
+	for code, needed in totals.items():
+		available, _batch, _expiry = _find_fefo_batch(code, sales_wh)
+		if needed > flt(available) + 1e-6:
+			frappe.throw(
+				_(
+					"Không đủ tồn bán được cho {0} tại {1}: cần {2}, hiện có {3} (đã trừ giữ chỗ). Hãy bổ sung/chuyển kho hợp lệ hoặc giảm số lượng."
+				).format(code, sales_wh, needed, flt(available))
+			)
+	for (code, batch), needed in batch_totals.items():
+		available = flt(
+			get_batch_qty(
+				batch_no=batch,
+				item_code=code,
+				warehouse=sales_wh,
+				for_stock_levels=True,
+				ignore_reserved_stock=False,
+			)
+		)
+		if needed > available + 1e-6:
+			frappe.throw(
+				_(
+					"Lô {0} của {1} tại {2} không đủ tồn: cần {3}, hiện có {4}. Hãy chọn lô đã phát hành còn tồn."
+				).format(batch, code, sales_wh, needed, available)
+			)
+
+
 @frappe.whitelist()
+def get_sales_invoice(name: str):
+	_require_authenticated()
+	doc = frappe.get_doc("Sales Invoice", name)
+	doc.check_permission("read")
+	return doc.as_dict()
+
+
+@frappe.whitelist(methods=["POST"])
+def save_sales_invoice(name: str, items: str | list):
+	"""Review draft prices, then save/submit normally; payment is a separate action."""
+	_require_authenticated()
+	doc = frappe.get_doc("Sales Invoice", name)
+	doc.check_permission("write")
+	doc.check_permission("submit")
+	if cint(doc.docstatus) != 0 or cint(doc.is_return):
+		frappe.throw(_("Chỉ lưu được hóa đơn bán hàng chưa ghi sổ."))
+	rows = _parse_json(items, [])
+	by_name = {row.get("name"): row for row in rows}
+	if len(by_name) != len(rows) or set(by_name) != {row.name for row in doc.items}:
+		frappe.throw(_("Các dòng hóa đơn đã thay đổi. Vui lòng mở lại hóa đơn."))
+	for row in doc.items:
+		row.rate = flt(by_name[row.name].get("rate"))
+	_validate_invoice_for_sale(doc)
+	doc.save()
+	doc.submit()
+	return {"name": doc.name, "docstatus": doc.docstatus, "status": doc.status}
+
+
+@frappe.whitelist(methods=["POST"])
 def submit_sales_invoice(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Sales Invoice", name)
 	doc.check_permission("submit")
+	_validate_invoice_for_sale(doc)
 	doc.submit()
 	return {"name": doc.name, "docstatus": doc.docstatus}
+
+
+def _receipt_account_type(mode_of_payment):
+	mode = frappe.db.get_value("Mode of Payment", mode_of_payment, ["type", "enabled"], as_dict=True)
+	if not mode or not cint(mode.enabled):
+		frappe.throw(_("Phương thức thanh toán không tồn tại hoặc đã bị vô hiệu hóa."))
+	if mode.type not in ("Cash", "Bank"):
+		frappe.throw(_("Portal chỉ nhận tiền mặt hoặc chuyển khoản ngân hàng."))
+	return mode.type
 
 
 def _resolve_receipt_account(company, currency, mode_of_payment, paid_to=""):
 	"""Resolve and validate the cash/bank receipt account for a payment."""
 	requested = (paid_to or "").strip()
+	account_type = _receipt_account_type(mode_of_payment)
 	if requested:
 		if not frappe.db.exists("Account", requested):
 			frappe.throw(_("Tài khoản nhận tiền {0} không tồn tại.").format(requested))
 		row = frappe.db.get_value(
 			"Account",
 			requested,
-			["company", "account_currency", "is_group", "disabled"],
+			["company", "account_currency", "is_group", "disabled", "account_type"],
 			as_dict=True,
 		)
 		if row.company != company:
@@ -1980,6 +2252,10 @@ def _resolve_receipt_account(company, currency, mode_of_payment, paid_to=""):
 			frappe.throw(_("Tài khoản nhận tiền phải là tài khoản chi tiết, không phải tài khoản tổng."))
 		if cint(row.get("disabled")):
 			frappe.throw(_("Tài khoản nhận tiền đã bị vô hiệu hóa."))
+		if row.account_type != account_type:
+			frappe.throw(
+				_("Tài khoản nhận tiền không đúng loại tiền mặt/ngân hàng của phương thức thanh toán.")
+			)
 		if currency and row.account_currency and row.account_currency != currency:
 			frappe.throw(
 				_("Tài khoản nhận tiền bằng {0} không khớp tiền tệ hóa đơn ({1}).").format(
@@ -1987,53 +2263,58 @@ def _resolve_receipt_account(company, currency, mode_of_payment, paid_to=""):
 				)
 			)
 		return requested
-	company_defaults = frappe.db.get_value(
-		"Company", company, ["default_cash_account", "default_bank_account"], as_dict=True
+	mapped = frappe.db.get_value(
+		"Mode of Payment Account",
+		{"parent": mode_of_payment, "parenttype": "Mode of Payment", "company": company},
+		"default_account",
 	)
-	candidates = []
-	if company_defaults:
-		preferred = (
-			company_defaults.get("default_cash_account")
-			if (mode_of_payment or "Cash").strip().casefold() == "cash"
-			else company_defaults.get("default_bank_account")
-		)
-		candidates = [
-			preferred,
-			company_defaults.get("default_cash_account"),
-			company_defaults.get("default_bank_account"),
-		]
-	for candidate in candidates:
-		if candidate and frappe.db.exists("Account", candidate):
-			row = frappe.db.get_value(
-				"Account", candidate, ["company", "account_currency", "is_group"], as_dict=True
-			)
-			if (
-				row
-				and row.company == company
-				and not cint(row.is_group)
-				and (not currency or row.account_currency == currency)
-			):
-				return candidate
-	found = frappe.get_all(
-		"Account",
-		filters={
-			"company": company,
-			"is_group": 0,
-			"disabled": 0,
-			"account_type": ["in", ["Cash", "Bank"]],
-			"account_currency": currency,
-		},
-		pluck="name",
-		order_by="account_type asc, name asc",
-		limit=1,
+	default = mapped or frappe.db.get_value(
+		"Company", company, "default_cash_account" if account_type == "Cash" else "default_bank_account"
 	)
-	if found:
-		return found[0]
+	if default:
+		return _resolve_receipt_account(company, currency, mode_of_payment, default)
 	frappe.throw(
 		_(
-			"Chưa cấu hình tài khoản tiền mặt/ngân hàng nhận thanh toán cho công ty này. Quản lý vui lòng thiết lập tài khoản nhận tiền."
+			"Chưa cấu hình tài khoản nhận tiền. Mở Mode of Payment → Accounts, chọn công ty và tài khoản mặc định; hoặc cấu hình tài khoản tiền mặt/ngân hàng mặc định trong Company."
 		)
 	)
+
+
+def _portal_payment_methods(company, currency):
+	"""Two counter choices, using actual enabled modes and validated account mappings."""
+	modes = frappe.get_all(
+		"Mode of Payment",
+		filters={"enabled": 1, "type": ["in", ["Cash", "Bank"]]},
+		fields=["name", "type"],
+		order_by="name asc",
+		limit=0,
+	)
+	choices = []
+	for kind, preferred, label in (("Cash", "Cash", "Tiền mặt"), ("Bank", "Bank Draft", "Chuyển khoản")):
+		matching = [row for row in modes if row.type == kind]
+		matching.sort(key=lambda row: row.name != preferred)
+		choice = None
+		for row in matching:
+			candidate = {
+				"mode_of_payment": row.name,
+				"label": label,
+				"account_type": kind,
+				"account": "",
+				"error": "",
+			}
+			try:
+				candidate["account"] = _resolve_receipt_account(company, currency, row.name)
+			except frappe.ValidationError as exc:
+				candidate["error"] = str(exc)
+				# This is an options read, not a failed payment request.
+				frappe.clear_messages()
+			choice = choice or candidate
+			if candidate["account"]:
+				choice = candidate
+				break
+		if choice:
+			choices.append(choice)
+	return choices
 
 
 @frappe.whitelist()
@@ -2042,23 +2323,7 @@ def get_invoice_payment_options(invoice: str):
 	_require_authenticated()
 	inv = frappe.get_doc("Sales Invoice", invoice)
 	inv.check_permission("read")
-	accounts = frappe.get_all(
-		"Account",
-		filters={
-			"company": inv.company,
-			"is_group": 0,
-			"disabled": 0,
-			"account_type": ["in", ["Cash", "Bank"]],
-			"account_currency": inv.currency,
-		},
-		fields=["name", "account_name", "account_type", "account_currency"],
-		order_by="account_type asc, account_name asc",
-		limit=100,
-	)
-	modes = (
-		frappe.get_all("Mode of Payment", filters={"enabled": 1}, pluck="name", order_by="name asc", limit=50)
-		or []
-	)
+	methods = _portal_payment_methods(inv.company, inv.currency)
 	outstanding = flt(inv.outstanding_amount)
 	return {
 		"invoice": inv.name,
@@ -2067,9 +2332,15 @@ def get_invoice_payment_options(invoice: str):
 		"currency": inv.currency,
 		"outstanding_amount": outstanding,
 		"grand_total": flt(inv.grand_total),
-		"can_pay": cint(inv.docstatus) == 1 and not cint(inv.is_return) and outstanding > 0,
-		"modes_of_payment": modes or ["Cash"],
-		"accounts": accounts,
+		"can_pay": _can_record_invoice_payment()
+		and cint(inv.docstatus) == 1
+		and not cint(inv.is_return)
+		and outstanding > 0,
+		"payment_methods": methods,
+		"modes_of_payment": [m["mode_of_payment"] for m in methods],
+		"accounts": [
+			{"name": m["account"], "account_type": m["account_type"]} for m in methods if m["account"]
+		],
 	}
 
 
@@ -2082,12 +2353,15 @@ def record_sales_invoice_payment(
 	posting_date: str = "",
 	remarks: str = "",
 	request_id: str = "",
+	reference_no: str = "",
+	reference_date: str = "",
 ):
 	"""Record a (full or partial) receipt against a submitted Sales Invoice
 	via a standard ERPNext Payment Entry (#95). Invoice status/outstanding
 	are always ERPNext-computed after submit; never set manually here."""
 	_require_authenticated()
 	frappe.has_permission("Payment Entry", "create", throw=True)
+	frappe.has_permission("Payment Entry", "submit", throw=True)
 	inv = frappe.get_doc("Sales Invoice", invoice)
 	inv.check_permission("read")
 	if cint(inv.docstatus) == 0:
@@ -2098,7 +2372,7 @@ def record_sales_invoice_payment(
 	if outstanding <= 0:
 		frappe.throw(_("Hóa đơn {0} đã được thanh toán đủ, không còn số tiền phải thu.").format(inv.name))
 	amt = flt(amount)
-	if amt <= 0:
+	if not isfinite(amt) or amt <= 0:
 		frappe.throw(_("Số tiền thanh toán phải lớn hơn 0."))
 	if amt > outstanding + 0.01:
 		frappe.throw(_("Số tiền thanh toán ({0}) vượt quá số còn nợ ({1}).").format(amt, outstanding))
@@ -2129,6 +2403,8 @@ def record_sales_invoice_payment(
 	pe.payment_type = "Receive"
 	pe.mode_of_payment = mode
 	pe.paid_to = receipt_account
+	pe.reference_no = (reference_no or "").strip() or None
+	pe.reference_date = (reference_date or "").strip() or None
 	pe.paid_amount = amt
 	pe.received_amount = amt
 	if (posting_date or "").strip():
@@ -2314,6 +2590,9 @@ def get_pos_catalog():
 		"customers": customers,
 		"customers_total": customers_total,
 		"verified_prescriptions": verified_prescriptions,
+		"payment_methods": _portal_payment_methods(
+			company, frappe.db.get_value("Company", company, "default_currency") or "VND"
+		),
 	}
 
 
@@ -2540,7 +2819,11 @@ def pos_checkout(
 	inv.calculate_taxes_and_totals()
 	if inv.is_pos:
 		pay_amt = flt(inv.rounded_total or inv.grand_total)
-		inv.set("payments", [{"mode_of_payment": mode_of_payment or "Cash", "amount": pay_amt}])
+		account = _resolve_receipt_account(company, currency, mode_of_payment or "Cash")
+		inv.set(
+			"payments",
+			[{"mode_of_payment": mode_of_payment or "Cash", "amount": pay_amt, "account": account}],
+		)
 
 	inv.insert()
 	inv.submit()
