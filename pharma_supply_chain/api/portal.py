@@ -26,7 +26,7 @@ from pharma_supply_chain.api.prescription_ai import (
 	match_drug,
 )
 from pharma_supply_chain.api.selling_guard import assert_prescription_allowed, get_etc_items
-from pharma_supply_chain.api.suppliers import SUPPLIER_MANAGER_ROLES
+from pharma_supply_chain.api.suppliers import SUPPLIER_CREATE_ROLES, SUPPLIER_MANAGER_ROLES
 from pharma_supply_chain.batch_actions import (
 	dispose_restricted_stock as _dispose_restricted_stock,
 )
@@ -229,6 +229,7 @@ def _paginate(
 SELL_ROLES = (
 	"Sales User",
 	"Sales Manager",
+	"Sales Master Manager",
 	"Pharma Pharmacist",
 	"Accounts User",
 	"Accounts Manager",
@@ -239,8 +240,11 @@ SELL_ROLES = (
 def _compute_capabilities(roles):
 	role_set = set(roles or [])
 	is_admin = "System Manager" in role_set
-	can_create_supplier = False
-	if frappe.has_permission("Supplier", "create"):
+	# #112: supplier quick-create is gated by the chốt role matrix
+	# (SUPPLIER_CREATE_ROLES), not only ERPNext DocPerm — Stock User must
+	# see the add-supplier action on Purchase Receipts alike.
+	can_create_supplier = bool(set(SUPPLIER_CREATE_ROLES).intersection(role_set))
+	if not can_create_supplier and frappe.has_permission("Supplier", "create"):
 		can_create_supplier = True
 	can_manage_customers = False
 	if set(CUSTOMER_UPDATE_ROLES).intersection(role_set):
@@ -273,7 +277,9 @@ def _compute_capabilities(roles):
 		),
 		"can_sell": bool(set(SELL_ROLES).intersection(role_set)),
 		"can_cancel_invoice": bool(
-			{"Sales Manager", "Accounts Manager", "System Manager"}.intersection(role_set)
+			{"Sales Manager", "Sales Master Manager", "Accounts Manager", "System Manager"}.intersection(
+				role_set
+			)
 		),
 		"can_record_payment": bool(frappe.has_permission("Payment Entry", "create")),
 		"can_return": bool(set(_get_sales_return_roles()).intersection(role_set)),
@@ -767,6 +773,40 @@ def save_item(payload: str | dict):
 				).insert(ignore_permissions=True)
 
 	return {"item_code": doc.name, "item_name": doc.item_name}
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_catalog_item(name: str):
+	"""Delete a catalog Item with no sellable stock and no referencing
+	transactions (#112). Managers only, same roles as item management."""
+	_require_authenticated()
+	frappe.only_for(["Stock Manager", "Item Manager", "System Manager"])
+	frappe.has_permission("Item", "delete", throw=True)
+	item_code = (name or "").strip()
+	if not item_code or not frappe.db.exists("Item", item_code):
+		frappe.throw(_("Mặt hàng {0} không tồn tại.").format(item_code or "?"))
+	total_qty = flt(
+		frappe.db.sql(
+			"SELECT COALESCE(SUM(actual_qty), 0) FROM `tabBin` WHERE item_code = %s",
+			(item_code,),
+		)[0][0]
+	)
+	if flt(total_qty) != 0:
+		frappe.throw(
+			_(
+				"Không xóa được mặt hàng {0} khi còn tồn kho ({1}). Hãy dùng hàng hết trước hoặc điều chỉnh tồn kho."
+			).format(item_code, flt(total_qty))
+		)
+	doc = frappe.get_doc("Item", item_code)
+	try:
+		doc.delete()
+	except frappe.LinkExistsError:
+		frappe.throw(
+			_(
+				"Không xóa được mặt hàng {0} vì đang được chứng từ khác tham chiếu. Hãy vô hiệu hóa (disable) mặt hàng thay thế."
+			).format(item_code)
+		)
+	return {"name": item_code, "deleted": True}
 
 
 @frappe.whitelist()

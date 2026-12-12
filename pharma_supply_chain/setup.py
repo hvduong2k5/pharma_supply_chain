@@ -402,6 +402,8 @@ def setup_pharma_defaults():
 				("Purchase Manager", ("select", "read", "create", "write")),
 				("Stock Manager", ("select", "read", "create", "write")),
 				("Purchase User", ("select", "read", "create")),
+				# #112: Stock User quick-creates suppliers on Purchase Receipts.
+				("Stock User", ("select", "read", "create")),
 			),
 		),
 		(
@@ -417,6 +419,17 @@ def setup_pharma_defaults():
 			(
 				("Stock Manager", ("select", "read", "create", "write", "delete")),
 				("Item Manager", ("select", "read", "create", "write", "delete")),
+			),
+		),
+		# #112: legacy Custom DocPerms on Prescription (Pharmacist/System
+		# Manager only) override the standard DocPerms and lock out sales
+		# managers, who must be able to view prescriptions read-only.
+		(
+			"Prescription",
+			(
+				("Sales Manager", ("select", "read", "report", "print")),
+				("Sales Master Manager", ("select", "read", "report", "print")),
+				("Sales User", ("select", "read")),
 			),
 		),
 	):
