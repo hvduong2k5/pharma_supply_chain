@@ -201,6 +201,16 @@ def validate_review(doc, previous):
 					and previous.get("workflow_state") != "Matching"
 				):
 					frappe.throw(_("Chọn mã thuốc chỉ ở bước Matching."))
+				if old and row.get("matched_item") != old.get("matched_item"):
+					# #106: changing the dispensed item invalidates any prior
+					# assessment/summary; Safety Review must run again.
+					doc.interaction_check_status = "Not Assessed"
+					doc.ai_interaction_warning = ""
+					doc.ai_summary = ""
+					doc.ai_summary_citations = ""
+					doc.ai_summary_status = ""
+					doc.ai_summary_model = ""
+					doc.ai_summary_trace = ""
 				for field in ("needs_review", "field_confidence", "page", "bbox"):
 					if (row.get(field) or "") != (old.get(field) or "" if old else ""):
 						frappe.throw(_("Không được sửa metadata confidence/trang."))
@@ -598,15 +608,35 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 					row.extracted_drug_name,
 					match_result["candidates"],
 					selected_code=row.matched_item,
+					warehouse=sales_warehouse,
+					required_qty=flt(row.get("qty")),
 				)
 			)
 			if row.matched_item and sales_warehouse:
-				# Snapshot at Matching time; invoice creation revalidates (#62).
-				avail_qty, fefo_batch, fefo_expiry = ai._find_fefo_batch(row.matched_item, sales_warehouse)
-				row.available_qty = avail_qty
-				row.reserved_qty = ai._get_reserved_qty(row.matched_item, sales_warehouse)
-				row.suggested_batch = fefo_batch
-				row.batch_expiry = fefo_expiry
+				# Snapshot at Matching time; invoice creation revalidates (#62/#104).
+				from pharma_supply_chain.inventory_availability import summarize_availability
+
+				summary = summarize_availability(row.matched_item, sales_warehouse, flt(row.get("qty")))
+				row.available_qty = summary["available_qty"]
+				row.reserved_qty = summary["reserved_qty"]
+				row.suggested_batch = summary["fefo_batch"]
+				row.batch_expiry = summary["fefo_expiry"]
+				row.stock_status = summary["stock_status"]
+				row.shortage_qty = summary["shortage_qty"]
+				if summary.get("has_serial_no"):
+					needed = int(flt(row.get("qty"))) if flt(row.get("qty")) else 0
+					serials = summary.get("available_serials") or []
+					row.serial_no = "\n".join(serials[:needed]) if needed else "\n".join(serials)
+			elif row.matched_item:
+				row.stock_status = "Unknown"
+				row.shortage_qty = 0
+			else:
+				row.available_qty = 0
+				row.reserved_qty = 0
+				row.suggested_batch = None
+				row.batch_expiry = None
+				row.stock_status = "No Match"
+				row.shortage_qty = 0
 			if row.matched_item:
 				snapshot = ai._drug_info_snapshot(ai._fetch_item_row(row.matched_item), row.matched_item)
 				for field, value in snapshot.items():

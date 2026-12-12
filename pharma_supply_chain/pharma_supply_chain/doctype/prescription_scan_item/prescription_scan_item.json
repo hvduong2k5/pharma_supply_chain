@@ -18,6 +18,7 @@
   "matched_item",
   "resolution_status",
   "resolution_reason",
+  "substitution_reason",
   "candidate_items",
   "match_status",
   "match_score",
@@ -30,6 +31,8 @@
   "normalized_ingredients",
   "uom",
   "available_qty",
+  "stock_status",
+  "shortage_qty",
   "reserved_qty",
   "suggested_batch",
   "batch_expiry",
@@ -85,7 +88,13 @@
    "description": "Bắt buộc ghi lý do khi đánh dấu Bỏ qua (Skipped) dòng thuốc không bán."
   },
   {
-   "fieldname": "candidate_items",
+   "fieldname": "substitution_reason",
+    "fieldtype": "Small Text",
+    "label": "Substitution Reason",
+    "description": "Bắt buộc khi dược sĩ chọn mặt hàng cấp phát khác kết quả khớp tự động (Manual) (#107)."
+   },
+   {
+    "fieldname": "candidate_items",
    "fieldtype": "Long Text",
    "label": "Match Candidates (JSON)",
    "read_only": 1,
@@ -146,7 +155,24 @@
    "in_list_view": 1
   },
   {
-   "fieldname": "reserved_qty",
+    "fieldname": "stock_status",
+    "fieldtype": "Select",
+    "label": "Stock Status",
+    "options": "\nIn Stock\nOut of Stock\nInsufficient Qty\nBlocked\nNo Match\nUnknown",
+    "default": "Unknown",
+    "read_only": 1,
+    "in_list_view": 1,
+    "description": "Trạng thái tồn khả dụng của thuốc khớp tại kho bán hàng khi đối chiếu (#104); hóa đơn luôn kiểm lại tồn tại thời điểm ghi sổ."
+   },
+   {
+    "fieldname": "shortage_qty",
+    "fieldtype": "Float",
+    "label": "Shortage Qty",
+    "read_only": 1,
+    "description": "Số lượng thiếu so với số lượng kê khi tồn khả dụng không đủ (#104)."
+   },
+   {
+    "fieldname": "reserved_qty",
    "fieldtype": "Float",
    "label": "Reserved Qty",
    "read_only": 1,

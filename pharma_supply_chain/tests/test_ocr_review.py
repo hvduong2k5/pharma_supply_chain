@@ -315,6 +315,96 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.queue()
 		self.assertEqual(self.doc.ocr_attempt, 2)
 
+	def test_changing_dispensed_item_invalidates_assessment(self):
+		# #106: a pharmacist drug change at Matching clears any prior
+		# assessment/summary so Safety Review must run again.
+		self.queue()
+		self.run_worker()
+		review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		self.doc.reload()
+		code = "ZZQA-R3-INVALIDATE"
+		if not frappe.db.exists("Item", code):
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": code,
+					"item_name": "ZZQA R3 invalidate 10mg",
+					"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
+					"stock_uom": "Viên",
+					"is_stock_item": 1,
+				}
+			).insert(ignore_permissions=True)
+		self.doc.interaction_check_status = "Assessed"
+		self.doc.ai_summary = "stale summary"
+		review.save_internal(self.doc)
+		self.doc.reload()
+		self.doc.items[0].matched_item = code
+		self.doc.save()
+		self.doc.reload()
+		self.assertEqual(self.doc.items[0].matched_item, code)
+		self.assertEqual(self.doc.interaction_check_status, "Not Assessed")
+		self.assertFalse(self.doc.ai_summary)
+
+	def test_substitution_without_reason_is_blocked(self):
+		# #107: Manual (substituted) picks need a recorded reason before
+		# any Prescription/Invoice can be created from the scan.
+		from pharma_supply_chain.api.selling_guard import assert_scan_ready_for_dispense
+
+		self.queue()
+		self.run_worker()
+		review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		self.doc.reload()
+		self.doc.items[0].matched_item = frappe.db.get_value("Item", {}, "name")
+		self.doc.items[0].match_status = "Manual"
+		self.doc.items[0].match_reason = "Pharmacist selected at Matching"
+		self.doc.items[0].substitution_reason = ""
+		review.save_internal(self.doc)
+		self.doc.reload()
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			assert_scan_ready_for_dispense(self.doc, require_verified=False)
+		self.assertIn("Lý do thay thuốc", str(ctx.exception))
+
+	def test_portal_name_edit_confirms_low_confidence_name(self):
+		# #109/#108: the Portal form edit path also confirms the name
+		# (clears needs_review) with an audit entry, for privileged users.
+		from pharma_supply_chain.api.portal import update_prescription_scan
+
+		self.queue()
+		frappe.db.set_value("Prescription Scan", self.doc.name, "patient_name", "")
+		self.doc.reload()
+		with (
+			patch.object(frappe.db, "commit"),
+			patch(
+				"pharma_supply_chain.api.prescription_ai._get_gemini_settings",
+				return_value={"model": "fixture"},
+			),
+			patch(
+				"pharma_supply_chain.api.prescription_ai._call_gemini_vision",
+				return_value={
+					**extraction(),
+					"patient_name": "Nguyễn Thị B",
+					"patient_name_confidence": 0.5,
+					"patient_name_bbox": [0.1, 0.1, 0.4, 0.2],
+				},
+			),
+			patch.dict(frappe.conf, {"gemini_api_key": "fixture-not-a-secret"}),
+		):
+			review.run_ocr(self.doc.name, self.doc.ocr_job_token, "Administrator")
+		self.doc.reload()
+		self.assertEqual(self.doc.patient_name_needs_review, 1)
+		result = update_prescription_scan(
+			self.doc.name,
+			patient_name="Nguyễn Thị Bích",
+			expected_modified=str(self.doc.modified),
+		)
+		self.assertEqual(result.patient_name, "Nguyễn Thị Bích")
+		self.assertFalse(result.patient_name_needs_review)
+		corrections = [
+			entry for entry in json.loads(result.review_audit) if entry["action"] == "patient_name_correction"
+		]
+		self.assertTrue(corrections)
+		self.assertEqual(corrections[-1]["after"]["patient_name"], "Nguyễn Thị Bích")
+
 	def test_public_scan_api_always_enqueues(self):
 		from pharma_supply_chain.api.prescription_ai import scan_prescription
 
@@ -406,26 +496,39 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		from pharma_supply_chain.api.prescription_ai import create_prescription_from_scan
 
 		code = "ZZQA-R3-REVIEW"
-		if not frappe.db.exists("Item", code):
-			frappe.get_doc(
-				{
-					"doctype": "Item",
-					"item_code": code,
-					"item_name": "ZZQA R3 fixture 10mg",
-					"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
-					"stock_uom": "Viên",
-					"is_stock_item": 1,
-				}
-			).insert()
+		pick_code = "ZZQA-R3-PICK"
+		for item_code, item_name in (
+			(code, "ZZQA R3 fixture 10mg"),
+			(pick_code, "ZZQA R3 pick 10mg"),
+		):
+			if not frappe.db.exists("Item", item_code):
+				frappe.get_doc(
+					{
+						"doctype": "Item",
+						"item_code": item_code,
+						"item_name": item_name,
+						"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
+						"stock_uom": "Viên",
+						"is_stock_item": 1,
+					}
+				).insert()
 		self.queue()
 		self.run_worker()
 		with self.assertRaises(frappe.ValidationError):
 			verify_prescription_scan(self.doc.name, 1, str(self.doc.modified))
 		with patch("pharma_supply_chain.api.prescription_ai._resolve_matched_item", return_value=code):
 			result = review.advance_review(self.doc.name, str(self.doc.modified), "Matching")
+		# Pharmacist picks a different item at Matching (recorded Manual).
 		result = update_prescription_scan(
 			self.doc.name,
-			items=[dict(row) for row in result.get("items")],
+			items=[
+				{
+					**dict(row),
+					"matched_item": pick_code,
+					"substitution_reason": "Dược sĩ chọn mã thay thế tại Matching",
+				}
+				for row in result.get("items")
+			],
 			expected_modified=str(result.modified),
 		)
 		self.assertTrue(result.get("items")[0].field_confidence)
@@ -446,6 +549,26 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.doc.patient_name = "Tên không khớp"
 		with self.assertRaises(frappe.ValidationError):
 			self.doc.save()
+		rx_doc = frappe.get_doc("Prescription", rx["prescription"])
+		self.assertEqual(rx_doc.items[0].item_code, pick_code)
+		self.assertEqual(rx_doc.items[0].source_drug_name, "ZZQA Test 10mg")
+		self.assertEqual(rx_doc.items[0].dispense_type, "Substituted")
+		self.assertEqual(rx_doc.items[0].substitution_reason, "Dược sĩ chọn mã thay thế tại Matching")
+		self.assertTrue(rx_doc.items[0].decided_by)
+		self.assertTrue(rx_doc.items[0].decided_on)
+		self.assertTrue(rx_doc.items[0].source_scan_item)
+		audit_comments = frappe.get_all(
+			"Comment",
+			filters={
+				"reference_doctype": "Prescription",
+				"reference_name": rx["prescription"],
+				"content": ["like", "%Thay thuốc%"],
+			},
+			fields=["content"],
+			limit=5,
+		)
+		self.assertTrue(audit_comments)
+		self.assertIn("ZZQA Test 10mg", audit_comments[0].content)
 
 	def test_patient_name_low_confidence_blocks_until_pharmacist_confirms(self):
 		self.queue()

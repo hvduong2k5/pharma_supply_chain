@@ -260,6 +260,15 @@ class PrescriptionScan(Document):
 			{"patient_name": self.patient_name or "", "reason": "desk_edit"},
 		)
 		save_internal(self)
+		# A verifier editing the name on Desk confirms it (#109).
+		if VERIFIER_ROLES.intersection(frappe.get_roles()) and (self.patient_name or "").strip():
+			frappe.db.set_value(
+				"Prescription Scan",
+				self.name,
+				"patient_name_needs_review",
+				0,
+				update_modified=False,
+			)
 
 	def on_update(self):
 		bind_private_file_to_doc(self.source_file, "Prescription Scan", self.name, "prescription_image")

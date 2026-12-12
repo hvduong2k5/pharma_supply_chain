@@ -439,6 +439,97 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			create_sales_invoice(payload)
 
+	def test_summarize_availability_classifications(self):
+		# #104: in-stock / insufficient / out-of-stock / blocked snapshots.
+		from pharma_supply_chain.inventory_availability import summarize_availability
+
+		in_stock = summarize_availability(AVAIL_ITEM, S_WH, 10)
+		self.assertEqual(in_stock["stock_status"], "In Stock")
+		self.assertTrue(in_stock["sellable"])
+		self.assertGreaterEqual(in_stock["available_qty"], 10)
+
+		insufficient = summarize_availability(AVAIL_ITEM, S_WH, 99999)
+		self.assertEqual(insufficient["stock_status"], "Insufficient Qty")
+		self.assertEqual(insufficient["shortage_qty"], 99999 - insufficient["available_qty"])
+
+		out = summarize_availability("ZZ92-NOSTOCK", S_WH, 5)
+		self.assertEqual(out["stock_status"], "Out of Stock")
+		self.assertFalse(out["sellable"])
+
+		hold = summarize_availability("ZZ92-HOLD", S_WH, 5)
+		self.assertEqual(hold["stock_status"], "Blocked")
+		self.assertFalse(hold["sellable"])
+
+		expired = summarize_availability("ZZ92-EXPIRED", S_WH, 5)
+		self.assertEqual(expired["stock_status"], "Blocked")
+
+		restricted = summarize_availability("ZZ92-QONLY", Q_WH, 5)
+		self.assertEqual(restricted["stock_status"], "Blocked")
+
+		serial = summarize_availability(SERIAL_ITEM, S_WH, 99999)
+		self.assertEqual(serial["stock_status"], "Insufficient Qty")
+		self.assertGreater(serial["shortage_qty"], 0)
+
+	def test_rag_suggestions_only_add_sellable_items(self):
+		# #113/#104: RAG-only additions must be currently sellable; catalog
+		# candidates stay visible carrying their stock status.
+		from unittest.mock import patch
+
+		from pharma_supply_chain.knowledge_base import (
+			process_document,
+			review_document,
+			sync_item_document,
+		)
+		from pharma_supply_chain.prescription_rag import get_drug_suggestions
+
+		def _approved_site_doc(code):
+			docname = sync_item_document(code)
+			process_document(docname)
+			if frappe.db.get_value("Pharma Knowledge Document", docname, "status") != "Approved":
+				review_document(docname, "Approved", "ZZ92 availability fixture.")
+			return docname
+
+		avail_doc = _approved_site_doc(AVAIL_ITEM)
+		nostock_doc = _approved_site_doc("ZZ92-NOSTOCK")
+		hits = [
+			{
+				"item_code": AVAIL_ITEM,
+				"document": avail_doc,
+				"score": 0.9,
+				"snippet": "ZZ92 avail snapshot",
+				"citation": {"document": avail_doc, "chunk": "c1"},
+			},
+			{
+				"item_code": "ZZ92-NOSTOCK",
+				"document": nostock_doc,
+				"score": 0.95,
+				"snippet": "ZZ92 nostock snapshot",
+				"citation": {"document": nostock_doc, "chunk": "c2"},
+			},
+		]
+		with patch("pharma_supply_chain.prescription_rag._search", return_value=hits):
+			rag_only = get_drug_suggestions("ZZ92", [], limit=5, warehouse=S_WH, required_qty=1)
+			self.assertEqual([row["item_code"] for row in rag_only], [AVAIL_ITEM])
+			self.assertEqual(rag_only[0]["source"], "RAG")
+			self.assertTrue(rag_only[0]["sellable"])
+
+			catalog_candidate = {
+				"item_code": "ZZ92-NOSTOCK",
+				"item_name": "ZZ92 Nostock Drug 10mg",
+				"score": 90,
+			}
+			merged = get_drug_suggestions(
+				"ZZ92",
+				[catalog_candidate],
+				limit=5,
+				warehouse=S_WH,
+				required_qty=1,
+			)
+			by_code = {row["item_code"]: row for row in merged}
+			self.assertEqual(by_code["ZZ92-NOSTOCK"]["stock_status"], "Out of Stock")
+			self.assertIn(by_code["ZZ92-NOSTOCK"]["source"], ("AI", "AI+RAG"))
+			self.assertEqual(by_code[AVAIL_ITEM]["stock_status"], "In Stock")
+
 	def test_serial_item_search_and_invoice(self):
 		result = search_invoice_items(search="ZZ92 Serial", limit=5)
 		self.assertEqual(result["items"][0]["available_qty"], 3.0)

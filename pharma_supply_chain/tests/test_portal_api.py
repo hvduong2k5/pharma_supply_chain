@@ -637,7 +637,14 @@ class TestPortalAPI(IntegrationTestCase):
 		update_prescription_scan(
 			name=scan_doc["name"],
 			customer=cust["name"],
-			items=[{"extracted_drug_name": "Paracetamol 500mg", "matched_item": ITEM, "qty": 4}],
+			items=[
+				{
+					"extracted_drug_name": "Paracetamol 500mg",
+					"matched_item": ITEM,
+					"qty": 4,
+					"substitution_reason": "Dược sĩ chọn mặt hàng cấp phát tại Matching",
+				}
+			],
 		)
 		verify_prescription_scan(name=scan_doc["name"], verified=1)
 
@@ -648,11 +655,15 @@ class TestPortalAPI(IntegrationTestCase):
 			cust["name"],
 		)
 
-	def test_create_prescription_scan_requires_patient_name(self):
+	def test_create_prescription_scan_allows_empty_patient_name(self):
+		# #109: sessions are created without a typed patient name; OCR
+		# fills it after the scan and the pharmacist confirms it then.
 		frappe.set_user("Administrator")
-		with self.assertRaises(frappe.ValidationError) as ctx:
-			create_prescription_scan(patient_name="  ", prescription_image="", consent_given=1)
-		self.assertIn("Họ tên bệnh nhân", str(ctx.exception))
+		fdoc = create_test_file(owner="Administrator")
+		created = create_prescription_scan(
+			patient_name="  ", prescription_image=fdoc.file_url, consent_given=1
+		)
+		self.assertFalse(created.get("patient_name"))
 
 	def test_release_non_batch_and_serial_items_from_quarantine(self):
 		mask_code = "TPA-MASK-MED"

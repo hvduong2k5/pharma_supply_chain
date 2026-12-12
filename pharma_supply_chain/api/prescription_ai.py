@@ -16,7 +16,7 @@ import frappe
 import requests
 from erpnext.stock.doctype.batch.batch import get_batch_qty
 from frappe import _
-from frappe.utils import cint, flt, getdate, today
+from frappe.utils import cint, flt, getdate, now_datetime, today
 
 from pharma_supply_chain.api.selling_guard import (
 	assert_prescription_allowed,
@@ -1732,6 +1732,53 @@ def _format_skipped_rows_summary(skipped_rows) -> str:
 	return "; ".join(parts)
 
 
+def _row_is_substituted(row):
+	"""True when a pharmacist pick differs from the deterministic auto-match.
+
+	Only picks recorded as pharmacist selections count: system-resolved
+	rows (legacy explicit-code path) recorded as Manual are 'Matched',
+	as are pharmacist picks landing on the auto-matched item (#107).
+	"""
+	if (row.get("match_status") or "").strip() != "Manual":
+		return False
+	if "Pharmacist selected" not in (row.get("match_reason") or ""):
+		return False
+	matched_code = (row.get("matched_item") or "").strip()
+	if not matched_code:
+		return False
+	try:
+		auto_code = match_drug(row.get("extracted_drug_name") or "", limit=5).get("matched_item")
+	except Exception:
+		return True
+	return auto_code != matched_code
+
+
+def _row_dispense_type(row):
+	"""Matched vs Substituted for #107 traceability."""
+	return "Substituted" if _row_is_substituted(row) else "Matched"
+
+
+def _row_substitution_reason(row):
+	return (row.get("substitution_reason") or row.get("resolution_reason") or "").strip()
+
+
+def _substitution_audit_lines(rows):
+	"""Human-readable prescribed -> dispensed trace lines for audit comments."""
+	lines = []
+	for row in rows or []:
+		if _row_dispense_type(row) != "Substituted":
+			continue
+		source_name = (row.get("extracted_drug_name") or "").strip() or _("Unknown Drug")
+		lines.append(
+			_("{0} → {1}: {2}").format(
+				source_name,
+				row.get("matched_item") or "?",
+				_row_substitution_reason(row) or _("(thiếu lý do)"),
+			)
+		)
+	return lines
+
+
 def _create_prescription_record(scan_doc, partial_sale_reason: str | None = None):
 	with _scan_transition_lock(scan_doc.name) as locked_row:
 		existing_rx = _current_read_prescription(
@@ -1759,6 +1806,8 @@ def _create_prescription_record(scan_doc, partial_sale_reason: str | None = None
 		matched_rows, skipped_rows = assert_scan_ready_for_dispense(scan_doc, require_verified=True)
 
 		rx_items = []
+		decided_by = (scan_doc.get("verified_by") or "").strip() or (frappe.session.user or "Administrator")
+		decided_on = now_datetime()
 		for row in matched_rows:
 			uom = row.uom or frappe.db.get_value("Item", row.matched_item, "stock_uom")
 			rx_items.append(
@@ -1767,6 +1816,14 @@ def _create_prescription_record(scan_doc, partial_sale_reason: str | None = None
 					"prescribed_qty": flt(row.qty) or 1,
 					"uom": uom,
 					"instructions": row.dosage_instruction or "",
+					# #107 trace: prescribed (OCR) drug kept beside the
+					# pharmacist-approved dispensed item + decision audit.
+					"source_drug_name": row.extracted_drug_name or "",
+					"source_scan_item": row.name or "",
+					"dispense_type": _row_dispense_type(row),
+					"substitution_reason": _row_substitution_reason(row) or None,
+					"decided_by": decided_by,
+					"decided_on": decided_on,
 				}
 			)
 
@@ -1812,6 +1869,19 @@ def _create_prescription_record(scan_doc, partial_sale_reason: str | None = None
 				"[Bán một phần / Bỏ qua dòng] Tạo đơn thuốc {0} từ phiên quét {1} (người thực hiện: {2}). "
 				"Dòng bỏ qua: {3}. Lý do: {4}"
 			).format(rx.name, scan_doc.name, actor, skip_summary, effective_partial_reason)
+			add_audit_comment("Prescription", rx.name, audit_msg)
+			add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
+
+		substitution_lines = _substitution_audit_lines(matched_rows)
+		if substitution_lines:
+			audit_msg = _(
+				"[Thay thuốc] Lập Đơn thuốc {0} từ phiên quét {1} — người quyết định cấp phát: {2}. {3}"
+			).format(
+				rx.name,
+				scan_doc.name,
+				decided_by,
+				"; ".join(substitution_lines),
+			)
 			add_audit_comment("Prescription", rx.name, audit_msg)
 			add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
 
@@ -2127,6 +2197,22 @@ def create_sales_invoice_from_scan(docname: str, partial_sale_reason: str = ""):
 					frappe.db.set_value(
 						"Prescription", rx.name, "partial_dispense_reason", effective_partial_reason
 					)
+				add_audit_comment("Prescription", rx.name, audit_msg)
+
+		substitution_lines = _substitution_audit_lines(matched_rows)
+		if substitution_lines:
+			actor = (scan_doc.get("verified_by") or "").strip() or (frappe.session.user or "Administrator")
+			audit_msg = _(
+				"[Thay thuốc] Lập Hóa đơn {0} từ phiên quét {1} — người quyết định cấp phát: {2}. {3}"
+			).format(
+				inv.name,
+				scan_doc.name,
+				actor,
+				"; ".join(substitution_lines),
+			)
+			add_audit_comment("Sales Invoice", inv.name, audit_msg)
+			add_audit_comment("Prescription Scan", scan_doc.name, audit_msg)
+			if rx:
 				add_audit_comment("Prescription", rx.name, audit_msg)
 
 		return {

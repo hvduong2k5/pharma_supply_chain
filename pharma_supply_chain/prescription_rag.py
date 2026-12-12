@@ -17,10 +17,56 @@ def _search(query, limit=10):
 	return search_knowledge(query, limit=limit)
 
 
-def get_drug_suggestions(term, candidates=None, selected_code=None, limit=5):
-	"""Merge catalog matches with retrieved Site Item records, without auto-selecting."""
+def _availability_summary(code, warehouse, required_qty, cache):
+	if not warehouse:
+		return None
+	if code not in cache:
+		try:
+			from pharma_supply_chain.inventory_availability import summarize_availability
+
+			cache[code] = summarize_availability(code, warehouse, required_qty)
+		except Exception:
+			frappe.logger("pharma_prescription_rag").warning(
+				"Availability lookup unavailable for candidate %s", code
+			)
+			cache[code] = None
+	return cache[code]
+
+
+def _attach_availability(value, code, warehouse, required_qty, cache):
+	summary = _availability_summary(code, warehouse, required_qty, cache)
+	if summary:
+		value.update(
+			{
+				"available_qty": summary["available_qty"],
+				"reserved_qty": summary["reserved_qty"],
+				"physical_qty": summary["physical_qty"],
+				"fefo_batch": summary["fefo_batch"],
+				"fefo_expiry": summary["fefo_expiry"],
+				"serial_available_count": summary["serial_available_count"],
+				"stock_status": summary["stock_status"],
+				"shortage_qty": summary["shortage_qty"],
+				"sellable": summary["sellable"],
+				"blocked_reasons": summary["blocked_reasons"],
+				"warehouse": summary["warehouse"],
+			}
+		)
+	else:
+		value.update({"stock_status": "Unknown", "sellable": None})
+	return value
+
+
+def get_drug_suggestions(term, candidates=None, selected_code=None, limit=5, warehouse=None, required_qty=0):
+	"""Merge catalog matches with retrieved Site Item records, without auto-selecting.
+
+	When a warehouse is given, every candidate carries an availability
+	snapshot (#104/#113). RAG-only additions must be currently sellable;
+	catalog candidates stay visible with their stock status so the
+	pharmacist can see e.g. an exact match that is out of stock.
+	"""
 	from pharma_supply_chain.api import prescription_ai as ai
 
+	availability_cache = {}
 	result_by_code = {}
 	for candidate in candidates or []:
 		code = (candidate.get("item_code") or "").strip()
@@ -28,7 +74,7 @@ def get_drug_suggestions(term, candidates=None, selected_code=None, limit=5):
 			continue
 		value = dict(candidate)
 		value.update({"source": "AI", "source_label": "AI · đối chiếu danh mục"})
-		result_by_code[code] = value
+		result_by_code[code] = _attach_availability(value, code, warehouse, required_qty, availability_cache)
 
 	try:
 		for hit in _search((term or "").strip(), limit=min(max(int(limit or 5) * 3, 5), 20)):
@@ -48,8 +94,18 @@ def get_drug_suggestions(term, candidates=None, selected_code=None, limit=5):
 			item = ai._fetch_item_row(code)
 			if not item or not ai._is_sellable_row(item):
 				continue
-			value = result_by_code.get(code) or ai._candidate_dict(
-				item, int(float(hit.get("score") or 0) * 100), "rag", []
+			if warehouse and code not in result_by_code:
+				# RAG may only *add* currently sellable items (#113/#104);
+				# catalog candidates remain visible with their stock status.
+				summary = _availability_summary(code, warehouse, required_qty, availability_cache)
+				if not summary or not summary.get("sellable"):
+					continue
+			value = result_by_code.get(code) or _attach_availability(
+				ai._candidate_dict(item, int(float(hit.get("score") or 0) * 100), "rag", []),
+				code,
+				warehouse,
+				required_qty,
+				availability_cache,
 			)
 			was_ai_match = value.get("source") in ("AI", "AI+RAG")
 			value.update(
@@ -70,8 +126,12 @@ def get_drug_suggestions(term, candidates=None, selected_code=None, limit=5):
 	if selected_code and selected_code not in result_by_code:
 		item = ai._fetch_item_row(selected_code)
 		if item and ai._is_sellable_row(item):
-			result_by_code[selected_code] = ai._candidate_dict(
-				item, 100, "selected", ["Thuốc đang được dược sĩ chọn"]
+			result_by_code[selected_code] = _attach_availability(
+				ai._candidate_dict(item, 100, "selected", ["Thuốc đang được dược sĩ chọn"]),
+				selected_code,
+				warehouse,
+				required_qty,
+				availability_cache,
 			)
 			result_by_code[selected_code].update({"source": "Manual", "source_label": "Đang được chọn"})
 

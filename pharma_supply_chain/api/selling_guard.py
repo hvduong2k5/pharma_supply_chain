@@ -79,6 +79,8 @@ def assert_scan_ready_for_dispense(scan_doc, *, require_verified: bool = True):
 	skipped_rows = []
 	unresolved_names = []
 	missing_skip_reason = []
+	missing_substitution_reason = []
+	substitution_cache = {}
 	invalid_items = []
 
 	for row in rows:
@@ -95,6 +97,25 @@ def assert_scan_ready_for_dispense(scan_doc, *, require_verified: bool = True):
 				invalid_items.append(f"{drug_label} ({matched_code})")
 			else:
 				matched_rows.append(row)
+				# #107: a pharmacist substitution (Manual pick) must carry
+				# its reason so the trace from prescribed to dispensed drug
+				# is auditable on the Prescription/Invoice.
+				if (row.get("match_status") or "").strip() == "Manual" and not (
+					(row.get("substitution_reason") or "").strip() or reason
+				):
+					# Only pharmacist picks differing from the deterministic
+					# auto-match are substitutions (#107); system-resolved
+					# Manual rows stay 'Matched'.
+					cache_key = (drug_label, matched_code, row.get("match_reason") or "")
+					if cache_key not in substitution_cache:
+						try:
+							from pharma_supply_chain.api.prescription_ai import _row_is_substituted
+
+							substitution_cache[cache_key] = _row_is_substituted(row)
+						except Exception:
+							substitution_cache[cache_key] = True
+					if substitution_cache[cache_key]:
+						missing_substitution_reason.append(f"{drug_label} → {matched_code}")
 			continue
 
 		if status == "Skipped":
@@ -111,6 +132,14 @@ def assert_scan_ready_for_dispense(scan_doc, *, require_verified: bool = True):
 				scan_doc.name, ", ".join(invalid_items)
 			),
 			title=_("Mã thuốc không hợp lệ"),
+		)
+
+	if missing_substitution_reason:
+		frappe.throw(
+			_("Dòng thuốc thay thế trên phiên quét {0} bắt buộc ghi Lý do thay thuốc: {1}.").format(
+				scan_doc.name, "; ".join(missing_substitution_reason)
+			),
+			title=_("Thiếu lý do thay thuốc"),
 		)
 
 	if missing_skip_reason:
