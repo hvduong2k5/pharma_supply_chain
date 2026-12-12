@@ -8,7 +8,22 @@
 	window.PharmaOCRReview = function (root, doc, call, updated, canReview) {
 		root.replaceChildren();
 		const state = doc.workflow_state || "Pending";
-		root.append(element("h3", `OCR / Human review — ${state}`));
+		const stateLabels = {
+			Pending: "Chờ quét",
+			Queued: "Đang chờ xử lý",
+			"OCR Running": "Đang nhận dạng đơn",
+			"OCR Review": "Kiểm tra nội dung đơn",
+			Matching: "Đối chiếu thuốc",
+			"Safety Review": "Rà soát an toàn",
+			Ready: "Sẵn sàng xác minh",
+			Failed: "Quét lỗi",
+			Cancelled: "Đã hủy",
+			Rejected: "Đã từ chối",
+			Invoiced: "Đã lập hóa đơn",
+		};
+		root.append(
+			element("h3", `Nhận dạng và kiểm tra đơn thuốc — ${stateLabels[state] || state}`)
+		);
 		const error = element("p");
 		error.style.color = "#b42318";
 		root.append(error);
@@ -21,7 +36,8 @@
 				});
 				updated(result);
 			} catch (err) {
-				error.textContent = err.message || "Không thể lưu review; tải lại phiên quét.";
+				error.textContent =
+					err.message || "Không thể lưu kết quả kiểm tra; tải lại phiên quét.";
 			}
 		}
 		function button(label, fn) {
@@ -38,8 +54,9 @@
 		}
 		if (["Pending", "Failed"].includes(state) && !doc.ocr_result_json) {
 			root.append(
-				button(state === "Failed" ? "Retry OCR" : "Xếp hàng OCR", () =>
-					action("start_ocr", {})
+				button(
+					state === "Failed" ? "Thử nhận dạng lại" : "Đưa vào hàng chờ nhận dạng",
+					() => action("start_ocr", {})
 				)
 			);
 		}
@@ -56,7 +73,7 @@
 			].includes(state)
 		) {
 			root.append(
-				button("Hủy OCR", () => {
+				button("Hủy nhận dạng", () => {
 					const reason = window.prompt("Lý do hủy");
 					return reason
 						? action("advance_review", { target: "Cancelled", reason })
@@ -80,12 +97,12 @@
 		}[state];
 		if (canReview && next) {
 			root.append(
-				button(`Tiếp tục → ${next}`, () => {
+				button(`Tiếp tục → ${stateLabels[next] || next}`, () => {
 					const reason =
 						window.prompt(
 							next === "Ready"
-								? "Xác nhận đã rà soát lâm sàng thủ công (interaction engine: Not Assessed) và ghi nhận quyết định"
-								: "Ghi chú review"
+								? "Xác nhận đã rà soát lâm sàng thủ công (kiểm tra tương tác chưa được đánh giá) và ghi nhận quyết định"
+								: "Ghi chú kiểm tra"
 						) || "";
 					return action("advance_review", { target: next, reason });
 				})
@@ -93,7 +110,7 @@
 		}
 		if (canReview && ["Matching", "Safety Review", "Ready"].includes(state)) {
 			root.append(
-				button("Quay lại sửa OCR", () =>
+				button("Quay lại sửa nội dung nhận dạng", () =>
 					action("advance_review", { target: "OCR Review" })
 				)
 			);
@@ -121,7 +138,7 @@
 		root.append(
 			element(
 				"p",
-				`Model: ${doc.ocr_model_version}; prompt: ${doc.ocr_prompt_version}; schema: ${doc.ocr_data_version}`
+				`Mô hình: ${doc.ocr_model_version}; phiên bản chỉ dẫn: ${doc.ocr_prompt_version}; cấu trúc dữ liệu: ${doc.ocr_data_version}`
 			)
 		);
 		const pageSelect = element("select");
@@ -147,7 +164,7 @@
 					preview.append(
 						element(
 							"p",
-							"BBox chuẩn hóa hiển thị trong từng dòng; trình xem PDF dùng trang gốc, không giả lập crop."
+							"Tọa độ vùng nhận dạng chuẩn hóa hiển thị trong từng dòng; trình xem PDF dùng trang gốc, không giả lập cắt ảnh."
 						)
 					);
 				} else {
@@ -181,7 +198,9 @@
 			raw.style.cssText = "white-space:pre-wrap;max-height:220px;overflow:auto";
 			preview.append(raw);
 			if (page.text_layer)
-				preview.append(element("pre", `PDF text-layer (untrusted):\n${page.text_layer}`));
+				preview.append(
+					element("pre", `Lớp văn bản PDF (chưa xác thực):\n${page.text_layer}`)
+				);
 		}
 		pageSelect.onchange = renderPage;
 		renderPage();
@@ -191,15 +210,17 @@
 			card.append(
 				element(
 					"legend",
-					`Dòng ${row.idx} — Trang ${row.page || "?"} — ${
-						row.reviewed ? "Đã review" : "Chưa review"
+					`Dòng ${row.idx} — trang ${row.page || "?"} — ${
+						row.reviewed ? "đã kiểm tra" : "chưa kiểm tra"
 					}`
 				)
 			);
 			card.append(
 				element(
 					"p",
-					`Confidence: ${row.field_confidence || "null"}; BBox: ${row.bbox || "null"}`
+					`Độ tin cậy: ${row.field_confidence || "chưa có"}; tọa độ vùng nhận dạng: ${
+						row.bbox || "chưa có"
+					}`
 				)
 			);
 			const inputs = {};
@@ -229,7 +250,7 @@
 			card.append(label);
 			if (canReview && state === "OCR Review") {
 				card.append(
-					button("Lưu review dòng", () =>
+					button("Lưu kết quả kiểm tra dòng", () =>
 						action("review_line", {
 							row_name: row.name,
 							values: {

@@ -24,8 +24,8 @@
 		btn.id = "pharma-overview-home-btn";
 		btn.type = "button";
 		btn.className = "btn btn-xs pharma-home-btn";
-		btn.title = __("Quay về Tổng quan Dược phẩm");
-		btn.innerHTML = `<span>← ${__("Tổng quan Dược phẩm")}</span>`;
+		btn.title = __("Quay về tổng quan dược phẩm");
+		btn.innerHTML = `<span>← ${__("Tổng quan dược phẩm")}</span>`;
 		btn.addEventListener("click", () => {
 			if (frappe.set_route) {
 				frappe.set_route("Workspaces", "Pharma Overview");

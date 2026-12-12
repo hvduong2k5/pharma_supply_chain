@@ -2,11 +2,14 @@
 Payment Entry) regression tests. Fixtures reuse test_prescription_ai helpers.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, today
 
 from pharma_supply_chain.api.portal import (
+	_compute_capabilities,
 	cancel_sales_invoice,
 	create_sales_invoice,
 	get_invoice_payment_options,
@@ -17,7 +20,6 @@ from pharma_supply_chain.api.portal import (
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.test_prescription_ai import (
 	COMPANY,
-	CUSTOMER,
 	Q_WH,
 	R_WH,
 	S_WH,
@@ -27,6 +29,7 @@ from pharma_supply_chain.tests.test_prescription_ai import (
 )
 
 AVAIL_ITEM = "ZZ95-AVAIL"
+CUSTOMER = "ZZ95 Payment Customer"
 SERIAL_ITEM = "ZZ95-SERIAL"
 CHECK_ITEM = "ZZ95-CHECK"
 
@@ -409,3 +412,61 @@ class TestPosAvailabilityAndPayment(IntegrationTestCase):
 				record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to=self._cash_account())
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_pharmacist_only_role_can_record_partial_and_full_receipts(self):
+		user = "zz95_pharmacist_only@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": user,
+					"first_name": "ZZ95 Pharmacist",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Pharma Pharmacist"}],
+				}
+			).insert(ignore_permissions=True)
+		inv = self._make_invoice()
+		account = self._cash_account()
+		frappe.set_user(user)
+		self.assertNotIn("Accounts User", frappe.get_roles())
+		self.assertTrue(_compute_capabilities(frappe.get_roles())["can_record_payment"])
+		self.assertTrue(get_invoice_payment_options(inv.name)["can_pay"])
+		self.assertFalse(frappe.has_permission("Payment Entry", "cancel"))
+		self.assertFalse(frappe.has_permission("Payment Entry", "delete"))
+		partial = record_sales_invoice_payment(
+			invoice=inv.name, amount=1500, paid_to=account, request_id="zz95-pharmacist-partial"
+		)
+		self.assertEqual(flt(partial["outstanding_amount"]), 2500)
+		with self.assertRaises(frappe.ValidationError):
+			record_sales_invoice_payment(
+				invoice=inv.name, amount=1500, paid_to=account, request_id="zz95-pharmacist-partial"
+			)
+		full = record_sales_invoice_payment(invoice=inv.name, amount=2500, paid_to=account)
+		self.assertEqual(flt(full["outstanding_amount"]), 0)
+		self.assertEqual(full["status"], "Paid")
+		for result in (partial, full):
+			pe = frappe.get_doc("Payment Entry", result["payment_entry"])
+			self.assertEqual(pe.docstatus, 1)
+			self.assertEqual(pe.payment_type, "Receive")
+			self.assertEqual(pe.owner, user)
+		self.assertFalse(get_invoice_payment_options(inv.name)["can_pay"])
+
+	def test_create_without_submit_permission_cannot_start_a_payment(self):
+		inv = self._make_invoice()
+		account = self._cash_account()
+		original_permission = frappe.has_permission
+
+		def permission(doctype, ptype="read", *args, **kwargs):
+			if doctype == "Payment Entry" and ptype == "submit":
+				if kwargs.get("throw"):
+					raise frappe.PermissionError
+				return False
+			return original_permission(doctype, ptype, *args, **kwargs)
+
+		before = frappe.db.count("Payment Entry")
+		with patch("pharma_supply_chain.api.portal.frappe.has_permission", side_effect=permission):
+			self.assertFalse(_compute_capabilities(frappe.get_roles())["can_record_payment"])
+			self.assertFalse(get_invoice_payment_options(inv.name)["can_pay"])
+			with self.assertRaises(frappe.PermissionError):
+				record_sales_invoice_payment(invoice=inv.name, amount=100, paid_to=account)
+		self.assertEqual(frappe.db.count("Payment Entry"), before)

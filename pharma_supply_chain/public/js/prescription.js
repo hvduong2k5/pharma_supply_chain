@@ -10,13 +10,13 @@ frappe.ui.form.on("Prescription", {
 		if (!frm.is_new()) {
 			if (status === "Draft" || status === "Pending Verification") {
 				frm.set_intro(
-					__("Đơn thuốc đang chờ Dược sĩ kiểm tra và xác minh trước khi cấp phát."),
+					__("Đơn thuốc đang chờ dược sĩ kiểm tra và xác minh trước khi cấp phát."),
 					"orange"
 				);
 			} else if (status === "Verified") {
 				frm.set_intro(
 					__(
-						"Đơn thuốc đã được xác minh bởi Dược sĩ. Có thể liên kết vào Hóa đơn bán hàng (Sales Invoice)."
+						"Đơn thuốc đã được xác minh bởi dược sĩ. Có thể liên kết vào hóa đơn bán hàng."
 					),
 					"blue"
 				);

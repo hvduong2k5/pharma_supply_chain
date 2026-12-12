@@ -9,7 +9,7 @@ function show_quarantine_stock(frm) {
 			const indicator = avail > 0 ? "blue" : "orange";
 			frm.set_intro(
 				__(
-					"Tồn khả dụng tại Kho Cách Ly cho lô {0}: {1} (theo Stock UOM). Khi Submit sẽ tự động tạo Stock Entry chuyển sang Kho Bán Hàng.",
+					"Tồn khả dụng tại kho cách ly cho lô {0}: {1} (theo đơn vị tính tồn kho). Khi ghi sổ sẽ tự động tạo phiếu chuyển kho sang kho bán hàng.",
 					[frappe.utils.escape_html(frm.doc.batch_no), avail]
 				),
 				indicator
@@ -25,7 +25,7 @@ frappe.ui.form.on("Pharma Batch Release", {
 	refresh(frm) {
 		if (frm.doc.docstatus === 1 && frm.doc.transfer) {
 			frm.set_intro(
-				__("Đã duyệt nhả lô và tự động tạo phiếu điều chuyển kho {0}.", [
+				__("Đã duyệt lưu hành và tự động tạo phiếu điều chuyển kho {0}.", [
 					frappe.utils.escape_html(frm.doc.transfer),
 				]),
 				"green"

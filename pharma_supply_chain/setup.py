@@ -364,6 +364,15 @@ def setup_pharma_defaults():
 
 	for target_dt, role_grants in (
 		(
+			"Payment Entry",
+			(("Pharma Pharmacist", ("select", "read", "create", "write", "submit")),),
+		),
+		(
+			"Account",
+			# ERPNext's standard receipt builder checks read access to cash/bank accounts.
+			(("Pharma Pharmacist", ("select", "read")),),
+		),
+		(
 			"Sales Invoice",
 			(
 				("Pharma Pharmacist", ("select", "read", "create", "write", "submit", "print")),
@@ -438,6 +447,16 @@ def setup_pharma_defaults():
 
 			for role, ptypes in role_grants:
 				if not frappe.db.exists("Role", role):
+					continue
+				if target_dt in ("Payment Entry", "Account"):
+					# Repair partial grants on existing sites as well as new installs.
+					# No cancellation/deletion or Accounts User role is granted.
+					if not frappe.db.exists(
+						"Custom DocPerm", {"parent": target_dt, "role": role, "permlevel": 0}
+					):
+						add_permission(target_dt, role, 0, ptype="read")
+					for ptype in ptypes:
+						update_permission_property(target_dt, role, 0, ptype, 1)
 					continue
 				check_key = "delete" if "delete" in ptypes else ("write" if "write" in ptypes else "create")
 				if not frappe.db.exists(

@@ -37,7 +37,7 @@ frappe.ui.form.on("Prescription Scan", {
 		if (status === "Pending") {
 			frm.set_intro(
 				__(
-					"Nhấn 'Quét đơn AI' để trích xuất tên thuốc và gợi ý lô FEFO. Kiểm tra tương tác giữ ở trạng thái Not Assessed — Dược sĩ bắt buộc rà soát lâm sàng trước khi xác minh."
+					"Nhấn 'Quét đơn AI' để trích xuất tên thuốc và gợi ý lô FEFO. Kiểm tra tương tác chưa được đánh giá — dược sĩ bắt buộc rà soát lâm sàng trước khi xác minh."
 				),
 				"blue"
 			);
@@ -60,18 +60,18 @@ frappe.ui.form.on("Prescription Scan", {
 			const mockBanner = isMock
 				? " " +
 				  __(
-						"⚠️ Chế độ giả lập (Mock Fallback) — dữ liệu mẫu, không phải AI thực; vui lòng đối chiếu ảnh đơn gốc trước khi xác minh."
+						"⚠️ Chế độ giả lập — dữ liệu mẫu, không phải AI thực; vui lòng đối chiếu ảnh đơn gốc trước khi xác minh."
 				  )
 				: "";
 			const interactionNotice =
 				" " +
 				__(
-					"Kiểm tra tương tác thuốc: Chưa được đánh giá (Not Assessed) — Dược sĩ bắt buộc rà soát lâm sàng."
+					"Kiểm tra tương tác thuốc: Chưa được đánh giá — dược sĩ bắt buộc rà soát lâm sàng."
 				);
 			if (frm.doc.verified_by_pharmacist) {
 				frm.set_intro(
 					__(
-						"Đã quét đơn{0} và Dược sĩ đã xác nhận. Có thể tạo Đơn thuốc hoặc Hóa đơn bán.",
+						"Đã quét đơn{0} và dược sĩ đã xác nhận. Có thể tạo đơn thuốc hoặc hóa đơn bán.",
 						[mode]
 					) +
 						interactionNotice +
@@ -81,7 +81,7 @@ frappe.ui.form.on("Prescription Scan", {
 			} else {
 				frm.set_intro(
 					__(
-						"Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc hoặc Hóa đơn bán.",
+						"Đã quét đơn{0}. Dược sĩ cần rà soát, tích 'Đã xác minh bởi dược sĩ' và lưu trước khi tạo đơn thuốc hoặc hóa đơn bán.",
 						[mode]
 					) +
 						interactionNotice +
@@ -92,14 +92,14 @@ frappe.ui.form.on("Prescription Scan", {
 		} else if (status === "Invoice Draft") {
 			frm.set_intro(
 				__(
-					"Đã tạo Hóa đơn nháp {0} (chưa trừ kho / chưa ghi sổ). Vui lòng mở hóa đơn để Submit hoặc hủy liên kết nháp.",
+					"Đã tạo hóa đơn nháp {0} (chưa trừ kho / chưa ghi sổ). Vui lòng mở hóa đơn để ghi sổ hoặc hủy liên kết nháp.",
 					[frappe.utils.escape_html(frm.doc.sales_invoice || "")]
 				),
 				"orange"
 			);
 		} else if (status === "Invoiced") {
 			frm.set_intro(
-				__("Đã hoàn tất lập Hóa đơn bán {0} từ kết quả quét AI.", [
+				__("Đã hoàn tất lập hóa đơn bán {0} từ kết quả quét AI.", [
 					frappe.utils.escape_html(frm.doc.sales_invoice || ""),
 				]),
 				"green"
@@ -187,11 +187,11 @@ frappe.ui.form.on("Prescription Scan", {
 		}
 
 		if (frm.doc.scan_status === "Scanned" && !frm.doc.prescription) {
-			frm.add_custom_button(__("Tạo Đơn thuốc (Prescription)"), () => {
+			frm.add_custom_button(__("Tạo đơn thuốc"), () => {
 				if (!frm.doc.verified_by_pharmacist) {
 					frappe.msgprint(
 						__(
-							"Vui lòng tích 'Verified by Pharmacist' và Lưu trước khi tạo Đơn thuốc."
+							"Vui lòng tích 'Đã xác minh bởi dược sĩ' và lưu trước khi tạo đơn thuốc."
 						)
 					);
 					return;
@@ -206,7 +206,7 @@ frappe.ui.form.on("Prescription Scan", {
 					callback(r) {
 						if (r.message && r.message.prescription) {
 							frappe.show_alert({
-								message: __("Đã tạo Đơn thuốc {0}", [r.message.prescription]),
+								message: __("Đã tạo đơn thuốc {0}", [r.message.prescription]),
 								indicator: "green",
 							});
 							frm.reload_doc();
@@ -217,11 +217,11 @@ frappe.ui.form.on("Prescription Scan", {
 		}
 
 		if (frm.doc.scan_status === "Scanned" && !frm.doc.sales_invoice) {
-			const inv_btn = frm.add_custom_button(__("Tạo Hóa Đơn Nháp"), () => {
+			const inv_btn = frm.add_custom_button(__("Tạo hóa đơn nháp"), () => {
 				if (!frm.doc.verified_by_pharmacist) {
 					frappe.msgprint(
 						__(
-							"Dược sĩ phải tích 'Verified by Pharmacist' và Lưu trước khi tạo Hóa đơn bán!"
+							"Dược sĩ phải tích 'Đã xác minh bởi dược sĩ' và lưu trước khi tạo hóa đơn bán!"
 						)
 					);
 					return;
@@ -236,7 +236,7 @@ frappe.ui.form.on("Prescription Scan", {
 					callback(r) {
 						if (r.message && r.message.sales_invoice) {
 							frappe.show_alert({
-								message: __("Đã tạo Hóa đơn nháp {0} — cần Submit để trừ kho.", [
+								message: __("Đã tạo hóa đơn nháp {0} — cần ghi sổ để trừ kho.", [
 									r.message.sales_invoice,
 								]),
 								indicator: "green",
@@ -250,7 +250,7 @@ frappe.ui.form.on("Prescription Scan", {
 		}
 
 		if (frm.doc.scan_status === "Invoice Draft" && frm.doc.sales_invoice) {
-			const open_btn = frm.add_custom_button(__("Mở hóa đơn để Submit"), () => {
+			const open_btn = frm.add_custom_button(__("Mở hóa đơn để ghi sổ"), () => {
 				frappe.set_route("Form", "Sales Invoice", frm.doc.sales_invoice);
 			});
 			open_btn.addClass("btn-primary");

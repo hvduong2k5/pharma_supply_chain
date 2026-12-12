@@ -5,6 +5,8 @@ Fixtures reuse the shared helpers from test_prescription_ai (#52) so item
 and settings state is forced back to known values regardless of site data.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, flt, now_datetime, today
@@ -17,7 +19,6 @@ from pharma_supply_chain.api.portal import (
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.test_prescription_ai import (
 	COMPANY,
-	CUSTOMER,
 	Q_WH,
 	R_WH,
 	S_WH,
@@ -27,6 +28,7 @@ from pharma_supply_chain.tests.test_prescription_ai import (
 )
 
 OTHER_COMPANY = "ZZ92 Other Company"
+CUSTOMER = "ZZ92 Invoice Picker Customer"
 AVAIL_ITEM = "ZZ92-AVAIL"
 SERIAL_ITEM = "ZZ92-SERIAL"
 
@@ -396,12 +398,36 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 	def test_search_pagination_beyond_first_100_items(self):
 		page0 = search_invoice_items(search="ZZ92 PG", limit=20, start=0)
 		self.assertEqual(len(page0["items"]), 20)
+		self.assertTrue(page0["has_next"])
 		page5 = search_invoice_items(search="ZZ92 PG", limit=20, start=100)
 		self.assertEqual(len(page5["items"]), 5)
 		self.assertFalse(page5["has_next"])
 		self.assertFalse(
 			{row["item_code"] for row in page0["items"]} & {row["item_code"] for row in page5["items"]}
 		)
+
+	def test_search_does_not_hide_stock_after_500_unavailable_candidates(self):
+		def candidate_page(*, start, **kwargs):
+			rows = []
+			for index in range(start, min(start + 100, 502)):
+				rows.append(
+					{
+						"item_code": f"ZZ92-MOCK-{index}",
+						"item_name": "Search candidate",
+						"stock_uom": "Viên",
+						"available_qty": 5 if index >= 500 else 0,
+					}
+				)
+			return {"items": rows, "has_next": start + 100 < 502}
+
+		with patch("pharma_supply_chain.api.portal.list_items", side_effect=candidate_page) as listing:
+			first = search_invoice_items(limit=1)
+			self.assertEqual(first["items"][0]["item_code"], "ZZ92-MOCK-500")
+			self.assertTrue(first["has_next"])
+			last = search_invoice_items(limit=1, start=1)
+			self.assertEqual(last["items"][0]["item_code"], "ZZ92-MOCK-501")
+			self.assertFalse(last["has_next"])
+			self.assertTrue(all(call.kwargs["active_only"] == 1 for call in listing.call_args_list))
 
 	def test_disabled_item_with_stock_is_excluded_from_search(self):
 		_ensure_item_forced("ZZ92-DISABLED", item_name="ZZ92 Disabled Drug", ingredient="zz92-disabled")

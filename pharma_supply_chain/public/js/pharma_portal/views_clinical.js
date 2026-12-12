@@ -178,16 +178,16 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Đơn thuốc</div>
-						<h1 class="pp-page-title">Quản lý Đơn thuốc (Prescription)</h1>
-						<div class="pp-page-subtitle">Lưu trữ đơn thuốc đính kèm riêng tư (Private File) và xác minh lâm sàng trước khi xuất thuốc kê đơn (ETC)</div>
+						<div class="pp-page-crumb">Bán hàng &amp; lâm sàng › Đơn thuốc</div>
+						<h1 class="pp-page-title">Quản lý đơn thuốc</h1>
+						<div class="pp-page-subtitle">Lưu trữ đơn thuốc đính kèm riêng tư và xác minh lâm sàng trước khi xuất thuốc kê đơn (ETC)</div>
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn" onclick="PharmaPortal.navigate('ai-scan')">⌖ Quét đơn bằng AI</button>
 						${
 							caps.can_verify_rx
 								? `<button class="pp-btn pp-btn-primary" id="rx-toggle-new">${
-										showCreate ? "Đóng biểu mẫu" : "+ Tạo Đơn thuốc mới"
+										showCreate ? "Đóng biểu mẫu" : "+ Tạo đơn thuốc mới"
 								  }</button>`
 								: ""
 						}
@@ -199,14 +199,14 @@
 						? `
 				<div class="pp-panel">
 					<div class="pp-panel-header">
-						<h2 class="pp-panel-title">Tiếp nhận Đơn thuốc mới</h2>
-						<span class="pp-pill pp-pill-info">Tệp đính kèm bắt buộc lưu ở chế độ Private</span>
+						<h2 class="pp-panel-title">Tiếp nhận đơn thuốc mới</h2>
+						<span class="pp-pill pp-pill-info">Tệp đính kèm bắt buộc lưu ở chế độ riêng tư</span>
 					</div>
 					<div class="pp-panel-body">
 						<div id="rx-form-err"></div>
 						<div class="pp-form-grid-3" style="margin-bottom:14px;">
 							<div class="pp-field">
-								<label class="pp-label">Bác sĩ kê đơn / Cơ sở y tế</label>
+								<label class="pp-label">Bác sĩ kê đơn / cơ sở y tế</label>
 								<input type="text" id="rx-prescriber" class="pp-input" placeholder="BS. Trần Minh — BV Đa khoa" />
 							</div>
 							<div class="pp-field">
@@ -224,7 +224,7 @@
 										? `🔒 Đã tải lên riêng tư: <code>${PP.escape(
 												uploadedAttachment
 										  )}</code>`
-										: "Bắt buộc trước khi Xác minh (Verified) — tệp tự động đặt is_private = 1"
+										: "Bắt buộc trước khi xác minh — tệp tự động lưu ở chế độ riêng tư"
 								}</span>
 							</div>
 						</div>
@@ -232,7 +232,7 @@
 						<div class="pp-field" style="margin-bottom:16px;">
 							<label class="pp-check-row">
 								<input type="checkbox" id="rx-consent-given" />
-								<span>Bệnh nhân/khách hàng đã đồng ý tiếp nhận và xử lý đơn thuốc (Consent — bắt buộc khi xác minh) <span class="pp-req">*</span></span>
+								<span>Bệnh nhân/khách hàng đã đồng ý tiếp nhận và xử lý đơn thuốc (bắt buộc khi xác minh) <span class="pp-req">*</span></span>
 							</label>
 						</div>
 
@@ -284,7 +284,7 @@
 
 						<div style="display:flex;justify-content:flex-end;gap:8px;">
 							<button type="button" class="pp-btn" id="rx-cancel-btn">Hủy</button>
-							<button type="button" class="pp-btn pp-btn-primary" id="rx-save-btn">Lưu Đơn thuốc</button>
+							<button type="button" class="pp-btn pp-btn-primary" id="rx-save-btn">Lưu đơn thuốc</button>
 						</div>
 					</div>
 				</div>`
@@ -311,7 +311,7 @@
 								<tr>
 									<th>Mã đơn</th>
 									<th>Ngày kê</th>
-									<th>Bệnh nhân / Bác sĩ</th>
+									<th>Bệnh nhân / bác sĩ</th>
 									<th>Chi tiết thuốc kê</th>
 									<th>Tệp đơn gốc</th>
 									<th>Trạng thái</th>
@@ -623,7 +623,7 @@
 		container.innerHTML = `
 			<div class="pp-page-header">
 				<div>
-					<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Đơn thuốc › Chi tiết</div>
+					<div class="pp-page-crumb">Bán hàng &amp; lâm sàng › Đơn thuốc › Chi tiết</div>
 					<h1 class="pp-page-title">Đơn thuốc <span class="pp-mono">${PP.escape(rx.name)}</span></h1>
 					<div class="pp-page-subtitle">${PP.statusPill(rx.status)}</div>
 				</div>
@@ -648,7 +648,7 @@
 							: ""
 					)}
 					${infoRow(
-						"Đồng ý bệnh nhân (Consent)",
+						"Sự đồng ý của bệnh nhân",
 						rx.consent_given
 							? `<span class="pp-pill pp-pill-verified">✓ Đã xác nhận</span>`
 							: `<span class="pp-pill pp-pill-quarantine">Chưa xác nhận</span>`
@@ -845,7 +845,7 @@
 				selectedObj: null,
 			};
 			PP.openModal({
-				title: "Tạo phiên Quét đơn thuốc AI mới",
+				title: "Tạo phiên quét đơn thuốc AI mới",
 				bodyHtml: `
 					<div id="scan-new-err"></div>
 					<div style="display:flex;flex-direction:column;gap:13px;">
@@ -855,7 +855,7 @@
 						</div>
 						<div class="pp-field">
 							<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-								<label class="pp-label">Khách hàng (để lập Hóa đơn bán)</label>
+								<label class="pp-label">Khách hàng (để lập hóa đơn bán)</label>
 								<button type="button" class="pp-btn pp-btn-sm" id="scan-new-add-cust">＋ Khách mới</button>
 							</div>
 							<input type="search" id="scan-new-cust-search" class="pp-input" placeholder="Tìm tên, SĐT hoặc MST..." value="" />
@@ -878,7 +878,7 @@
 						<div class="pp-field">
 							<label class="pp-check-row">
 								<input type="checkbox" id="scan-new-consent" />
-								<span>Bệnh nhân/khách hàng đã đồng ý tiếp nhận và xử lý tệp đơn thuốc (Consent) <span class="pp-req">*</span></span>
+								<span>Bệnh nhân/khách hàng đã đồng ý tiếp nhận và xử lý tệp đơn thuốc <span class="pp-req">*</span></span>
 							</label>
 							<input type="text" id="scan-new-consent-note" class="pp-input" placeholder="Ghi chú xác nhận đồng ý (tùy chọn)..." />
 						</div>
@@ -886,7 +886,7 @@
 				`,
 				footerHtml: `
 					<button class="pp-btn" onclick="PharmaPortal.closeModal()">Hủy</button>
-					<button class="pp-btn pp-btn-primary" id="scan-new-submit">Tạo &amp; Mở phiên quét</button>
+					<button class="pp-btn pp-btn-primary" id="scan-new-submit">Tạo &amp; mở phiên quét</button>
 				`,
 				onMount() {
 					PP.bindCustomerPicker({
@@ -1010,9 +1010,9 @@
 			container.innerHTML = `
 				<div class="pp-page-header">
 					<div>
-						<div class="pp-page-crumb">Bán hàng &amp; Lâm sàng › Quét đơn thuốc AI</div>
-						<h1 class="pp-page-title">Quét đơn thuốc AI &amp; Gợi ý lô FEFO</h1>
-						<div class="pp-page-subtitle">OCR trích xuất đơn thuốc; AI đối chiếu danh mục và RAG tìm gợi ý có nguồn. Cảnh báo tương tác chính thức đến từ quy tắc đã duyệt; Dược sĩ xác nhận trước khi lập đơn hoặc hóa đơn.</div>
+						<div class="pp-page-crumb">Bán hàng &amp; lâm sàng › Quét đơn thuốc AI</div>
+						<h1 class="pp-page-title">Quét đơn thuốc AI &amp; gợi ý lô FEFO</h1>
+						<div class="pp-page-subtitle">OCR trích xuất đơn thuốc; AI đối chiếu danh mục và RAG tìm gợi ý có nguồn. Cảnh báo tương tác chính thức đến từ quy tắc đã duyệt; dược sĩ xác nhận trước khi lập đơn hoặc hóa đơn.</div>
 					</div>
 					<div class="pp-toolbar">
 						<button class="pp-btn pp-btn-primary" id="scan-btn-new">+ Tạo phiên quét đơn mới</button>
@@ -1074,7 +1074,9 @@
 											: ""
 									}
 									<span class="pp-pill pp-pill-neutral">Tương tác: ${PP.escape(
-										activeDoc.interaction_check_status || "Not Assessed"
+										PP.statusLabel(
+											activeDoc.interaction_check_status || "Not Assessed"
+										)
 									)}</span>
 								</div>
 								<div class="pp-toolbar">
@@ -1087,14 +1089,14 @@
 								${
 									activeDoc.ai_mode && String(activeDoc.ai_mode).includes("Mock")
 										? `<div class="pp-alert pp-alert-warning" style="margin-bottom:14px;">
-											<strong>⚠️ Chế độ giả lập (Mock Fallback):</strong> Kết quả trích xuất là dữ liệu mẫu (chưa gọi Gemini AI thực). Dược sĩ vui lòng đối chiếu ảnh đơn thuốc gốc trước khi xác minh.
+											<strong>⚠️ Chế độ giả lập:</strong> Kết quả trích xuất là dữ liệu mẫu (chưa gọi Gemini AI thực). Dược sĩ vui lòng đối chiếu ảnh đơn thuốc gốc trước khi xác minh.
 										</div>`
 										: ""
 								}
 
 								<div class="pp-form-grid" style="margin-bottom:14px;">
 									<div class="pp-field">
-										<label class="pp-label">Họ tên bệnh nhân (OCR tự điền)</label>
+										<label class="pp-label">Họ tên bệnh nhân</label>
 										<input type="text" id="scan-patient-name" class="pp-input" value="${PP.escape(
 											activeDoc.patient_name || ""
 										)}" ${canEditPatientName ? "" : "disabled"} />
@@ -1120,7 +1122,7 @@
 										)}</div>
 									</div>
 									<div class="pp-field">
-										<label class="pp-label">Tệp đơn thuốc riêng tư (Private JPG/PNG/PDF)</label>
+										<label class="pp-label">Tệp đơn thuốc riêng tư (JPG/PNG/PDF)</label>
 										<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
 											<input type="file" id="scan-replace-img" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" class="pp-input" />
 											${
@@ -1151,12 +1153,12 @@
 											: ""
 								  }${
 										activeDoc.consent_given
-											? ` • ✓ Đã ghi nhận Consent${
+											? ` • ✓ Đã ghi nhận sự đồng ý của bệnh nhân${
 													activeDoc.consent_by
 														? ` (${PP.escape(activeDoc.consent_by)})`
 														: ""
 											  }`
-											: ` • ⚠️ Chưa có Consent`
+											: ` • ⚠️ Chưa có sự đồng ý của bệnh nhân`
 								  }
 										</div>
 									</div>
@@ -1166,12 +1168,14 @@
 									activeDoc.ai_interaction_warning
 										? `<div style="margin-bottom:16px;border-radius:6px;overflow:hidden;">${activeDoc.ai_interaction_warning}</div>`
 										: `<div style="margin-bottom:16px;padding:10px 12px;border-left:4px solid #64748b;background:#f8fafc;color:#334155;border-radius:6px;">
-											<strong>Kiểm tra tương tác thuốc: Chưa khả dụng / Chưa được đánh giá (${PP.escape(
-												activeDoc.interaction_check_status ||
-													"Not Assessed"
+											<strong>Kiểm tra tương tác thuốc: Chưa khả dụng / chưa được đánh giá (${PP.escape(
+												PP.statusLabel(
+													activeDoc.interaction_check_status ||
+														"Not Assessed"
+												)
 											)})</strong>
-											<div style="margin-top:4px;font-size:12px;">
-												Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt; hệ thống không dùng kết quả AI/mock làm cảnh báo tương tác. Không có cảnh báo không đồng nghĩa với an toàn — Dược sĩ bắt buộc tự rà soát lâm sàng.
+											<div style="margin-top:4px;font-size:var(--pp-text-sm);">
+												Bộ quy tắc tương tác lâm sàng tất định chưa được kích hoạt; hệ thống không dùng kết quả AI/giả lập làm cảnh báo tương tác. Không có cảnh báo không đồng nghĩa với an toàn — dược sĩ bắt buộc tự rà soát lâm sàng.
 											</div>
 										</div>`
 								}
@@ -1294,7 +1298,7 @@
 										? `<div class="pp-alert pp-alert-warning" style="margin-bottom:14px;">
 											Hóa đơn <strong>${PP.escape(
 												activeDoc.sales_invoice
-											)}</strong> đang ở trạng thái <strong>NHÁP (Draft)</strong> — chưa trừ tồn kho và chưa ghi doanh thu. Vui lòng mở hóa đơn để Submit hoặc hủy liên kết nháp.
+											)}</strong> đang ở trạng thái <strong>nháp</strong> — chưa trừ tồn kho và chưa ghi doanh thu. Vui lòng mở hóa đơn để ghi sổ hoặc hủy liên kết nháp.
 										</div>`
 										: ""
 								}
@@ -1312,10 +1316,10 @@
 								}
 
 								<div style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
-									<label class="pp-label">Danh sách thuốc nhận diện &amp; Lô FEFO gợi ý tại Kho Bán Hàng</label>
+									<label class="pp-label">Danh sách thuốc nhận diện &amp; lô FEFO gợi ý tại kho bán hàng</label>
 									<span class="pp-help">${
 										activeDoc.prescription
-											? "Đã khóa theo Đơn thuốc — hãy cập nhật trực tiếp trên Đơn thuốc nếu cần điều chỉnh"
+											? "Đã khóa theo đơn thuốc — hãy cập nhật trực tiếp trên đơn thuốc nếu cần điều chỉnh"
 											: "Có thể chỉnh lại mã thuốc khớp hoặc số lượng trước khi lưu xác minh"
 									}</span>
 								</div>
@@ -1327,8 +1331,8 @@
 												<th>Khớp mã thuốc hệ thống</th>
 												<th style="width:90px;">SL</th>
 												<th>Liều dùng trích xuất</th>
-												<th>Gợi ý lô FEFO &amp; Tồn bán</th>
-												<th style="width:160px;">Serial No</th>
+												<th>Gợi ý lô FEFO &amp; tồn bán</th>
+												<th style="width:160px;">Số sê-ri</th>
 												<th>Phân loại</th>
 											</tr>
 										</thead>
@@ -1433,7 +1437,7 @@
 														${
 															candidateList.length
 																? '<div style="margin-top:6px;">' +
-																  '<label class="pp-help" style="display:block;margin-bottom:4px;">Gợi ý AI/RAG — Dược sĩ chọn kết quả để khớp:</label>' +
+																  '<label class="pp-help" style="display:block;margin-bottom:4px;">Gợi ý AI/RAG — dược sĩ chọn kết quả để khớp:</label>' +
 																  '<select class="pp-input scan-rag-pick" ' +
 																  (canChooseSuggestion
 																		? ""
@@ -1498,15 +1502,15 @@
 														}${
 																	!row.matched_item
 																		? `<div style="margin-top:6px;">
-																	<label class="pp-check-row" style="font-size:12px;">
+																	<label class="pp-check-row" style="font-size:var(--pp-text-sm);">
 																		<input type="checkbox" class="scan-in-skip" ${isSkipped ? "checked" : ""} ${
 																				activeDoc.prescription
 																					? "disabled"
 																					: ""
 																		  } />
-																		<span>Bỏ qua dòng này (Skipped)</span>
+																		<span>Bỏ qua dòng này</span>
 																	</label>
-																	<input type="text" class="pp-input scan-in-skip-reason" style="margin-top:4px;font-size:12px;" placeholder="Lý do bỏ qua (bắt buộc nếu chọn Bỏ qua)..." ${
+																	<input type="text" class="pp-input scan-in-skip-reason" style="margin-top:4px;font-size:var(--pp-text-sm);" placeholder="Lý do bỏ qua (bắt buộc nếu chọn bỏ qua)..." ${
 																		activeDoc.prescription
 																			? "disabled"
 																			: ""
@@ -1619,11 +1623,11 @@
 														${
 															row.matched_item
 																? row.is_prescription_drug
-																	? `<span class="pp-pill pp-pill-recalled">ETC (Kê đơn)</span>`
+																	? `<span class="pp-pill pp-pill-recalled">ETC</span>`
 																	: `<span class="pp-pill pp-pill-teal">OTC</span>`
 																: isSkipped
-																? `<span class="pp-pill pp-pill-neutral">Đã bỏ qua (Skipped)</span>`
-																: `<span class="pp-pill pp-pill-quarantine">Chưa xử lý (Unresolved)</span>`
+																? `<span class="pp-pill pp-pill-neutral">Đã bỏ qua</span>`
+																: `<span class="pp-pill pp-pill-quarantine">Chưa xử lý</span>`
 														}
 													</td>
 												</tr>`;
@@ -1650,7 +1654,7 @@
 									<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
 										<div>
 											<div style="font-weight:600;margin-bottom:4px;">
-												Trạng thái xác minh chuyên môn của Dược sĩ:
+												Trạng thái xác minh chuyên môn của dược sĩ:
 												${
 													activeDoc.verified_by_pharmacist
 														? `<span class="pp-pill pp-pill-verified">✓ Đã xác minh</span>`
@@ -1666,8 +1670,8 @@
 													  )}</div>`
 													: `<div class="pp-help">${
 															caps.can_verify_rx
-																? "Dược sĩ đối chiếu ảnh đơn gốc và tự rà soát lâm sàng (kiểm tra tương tác đang ở trạng thái Not Assessed), sau đó nhấn Xác minh phiên quét trước khi tạo chứng từ."
-																: "Chỉ Dược sĩ (Pharma Pharmacist) mới có quyền xác minh phiên quét đơn thuốc."
+																? "Dược sĩ đối chiếu ảnh đơn gốc và tự rà soát lâm sàng (kiểm tra tương tác chưa được đánh giá), sau đó nhấn xác minh phiên quét trước khi tạo chứng từ."
+																: "Chỉ dược sĩ mới có quyền xác minh phiên quét đơn thuốc."
 													  }</div>`
 											}
 										</div>
@@ -1715,7 +1719,7 @@
 												activeDoc.sales_invoice
 													? `<a href="#sales-invoices/${PP.escape(
 															activeDoc.sales_invoice
-													  )}" class="pp-btn pp-btn-primary">↗ Mở hóa đơn để Submit</a>
+													  )}" class="pp-btn pp-btn-primary">↗ Mở hóa đơn để ghi sổ</a>
 													   <button type="button" class="pp-btn" id="scan-unlink-draft">✕ Hủy liên kết nháp</button>`
 													: caps.can_verify_rx
 													? `${
@@ -1744,7 +1748,7 @@
 																		)
 																			? ""
 																			: "disabled"
-																  }>✚ Tạo Đơn thuốc</button>`
+																  }>✚ Tạo đơn thuốc</button>`
 																: ""
 													  }
 													   ${
@@ -1776,7 +1780,7 @@
 																  }>▤ Tạo hóa đơn nháp →</button>`
 																: ""
 														}`
-													: `<span class="pp-help">Chỉ Dược sĩ mới được lập Đơn thuốc / Hóa đơn từ phiên quét AI.</span>`
+													: `<span class="pp-help">Chỉ dược sĩ mới được lập đơn thuốc / hóa đơn từ phiên quét AI.</span>`
 											}
 											${
 												(activeDoc.items || []).some(
@@ -1787,7 +1791,7 @@
 															(row.resolution_reason || "").trim()
 														)
 												)
-													? `<div class="pp-help" style="color:#991b1b;">⚠️ Còn dòng thuốc chưa xử lý — hãy chọn mã thuốc hoặc đánh dấu Bỏ qua (Skipped) kèm lý do rồi Lưu trước khi tạo Đơn thuốc / Hóa đơn.</div>`
+													? `<div class="pp-help" style="color:#991b1b;">⚠️ Còn dòng thuốc chưa xử lý — hãy chọn mã thuốc hoặc đánh dấu bỏ qua kèm lý do rồi lưu trước khi tạo đơn thuốc / hóa đơn.</div>`
 													: ""
 											}
 										</div>
@@ -2055,7 +2059,7 @@
 					await saveCurrentEdits();
 					if (wasVerified && !activeDoc.verified_by_pharmacist) {
 						PP.toast(
-							"Đã lưu chỉnh sửa — trạng thái xác minh của Dược sĩ đã tự động hủy để rà soát lại."
+							"Đã lưu chỉnh sửa — trạng thái xác minh của dược sĩ đã tự động hủy để rà soát lại."
 						);
 					} else {
 						PP.toast("Đã lưu chỉnh sửa nội dung phiên quét.");
@@ -2144,7 +2148,7 @@
 								partial_sale_reason: partialReason,
 							}
 						);
-						PP.toast(`Đã tạo chứng từ Đơn thuốc ${res.prescription}.`);
+						PP.toast(`Đã tạo chứng từ đơn thuốc ${res.prescription}.`);
 						await PP.refreshBootstrap();
 						activeDoc = await PP.call(
 							"pharma_supply_chain.api.portal.get_prescription_scan",
@@ -2168,7 +2172,7 @@
 							document.getElementById("scan-customer").value) ||
 						"";
 					if (!selectedCust) {
-						msgBox.innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn hoặc tạo mới <strong>Khách hàng</strong> trước khi lập Hóa đơn bán.</div>`;
+						msgBox.innerHTML = `<div class="pp-alert pp-alert-error">Vui lòng chọn hoặc tạo mới <strong>khách hàng</strong> trước khi lập hóa đơn bán.</div>`;
 						const searchEl = document.getElementById("scan-cust-search");
 						if (searchEl) searchEl.focus();
 						return;
@@ -2188,8 +2192,8 @@
 						);
 						PP.toast(
 							res.docstatus === 1
-								? `Đã tạo và Submit hóa đơn ${res.sales_invoice}!`
-								: `Đã tạo Hóa đơn nháp ${res.sales_invoice} — vui lòng mở hóa đơn để Submit và trừ kho.`
+								? `Đã tạo và ghi sổ hóa đơn ${res.sales_invoice}!`
+								: `Đã tạo hóa đơn nháp ${res.sales_invoice} — vui lòng mở hóa đơn để ghi sổ và trừ kho.`
 						);
 						await PP.refreshBootstrap();
 						PP.navigate("sales-invoices", res.sales_invoice);
