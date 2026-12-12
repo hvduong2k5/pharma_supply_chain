@@ -1008,3 +1008,36 @@ textarea {
 		grid-column: span 1;
 	}
 }
+
+/* AI prescription scan workflow tabs */
+.scan-workflow-tabs {
+	width: 100%;
+	margin: 0 0 14px;
+	flex-wrap: wrap;
+}
+.scan-workflow-tabs .pp-tab {
+	flex: 1 1 150px;
+	padding: 8px 10px;
+	white-space: normal;
+}
+.scan-workflow-tabs .pp-tab:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.scan-stage-panel[hidden] {
+	display: none !important;
+}
+.scan-ocr-run-slot {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+	margin-bottom: 12px;
+}
+@media (max-width: 620px) {
+	.scan-workflow-tabs .pp-tab {
+		flex-basis: calc(50% - 4px);
+	}
+}
+.rxr-suggest-title{font-size:12px;font-weight:700;color:#36516f;margin:8px 0 5px}.rxr-suggest-note{margin-top:7px;padding:8px 10px;background:#f5f8fc;border:1px solid #dbe4ee;border-radius:5px;line-height:1.5}.rxr-suggest-note>div{margin-top:3px}

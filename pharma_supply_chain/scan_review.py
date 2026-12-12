@@ -32,6 +32,7 @@ STATES = {
 }
 REVIEW_FIELDS = (
 	"extracted_drug_name",
+	"review_selected_item",
 	"qty",
 	"dosage_instruction",
 	"reviewed",
@@ -93,6 +94,33 @@ def row_signature(doc):
 	return [{key: row.get(key) for key in REVIEW_FIELDS} for row in doc.get("items") or []]
 
 
+def _normalize_patient_name(value):
+	return " ".join(str(value or "").split()).casefold()
+
+
+def patient_name_requires_review(doc):
+	if cint(doc.get("patient_name_needs_review")):
+		return True
+	try:
+		ocr_result = json.loads(doc.get("ocr_result_json") or "{}")
+		extracted_name = (ocr_result or {}).get("patient_name")
+	except (TypeError, ValueError):
+		extracted_name = None
+	current_name = (doc.get("patient_name") or "").strip()
+	if not extracted_name or _normalize_patient_name(extracted_name) == _normalize_patient_name(current_name):
+		return False
+	try:
+		audit_entries = json.loads(doc.get("review_audit") or "[]")
+	except (TypeError, ValueError):
+		audit_entries = []
+	return not any(
+		entry.get("action") == "patient_name_correction"
+		and (entry.get("after") or {}).get("patient_name") == current_name
+		for entry in audit_entries
+		if isinstance(entry, dict)
+	)
+
+
 def apply_ocr_patient_name(doc, result):
 	"""Fill patient name from OCR when empty; record confidence/page/bbox (#109)."""
 	patient_name = (result or {}).get("patient_name")
@@ -103,8 +131,10 @@ def apply_ocr_patient_name(doc, result):
 	doc.patient_name_page = result.get("patient_name_page")
 	bbox = result.get("patient_name_bbox")
 	doc.patient_name_bbox = dumps(bbox) if bbox is not None else None
-	doc.patient_name_needs_review = 1 if confidence is None or flt(confidence) < 0.7 else 0
-	if not (doc.get("patient_name") or "").strip():
+	existing_name = (doc.get("patient_name") or "").strip()
+	name_mismatch = bool(existing_name and _normalize_patient_name(existing_name) != _normalize_patient_name(patient_name))
+	doc.patient_name_needs_review = 1 if confidence is None or flt(confidence) < 0.7 or name_mismatch else 0
+	if not existing_name:
 		doc.patient_name = patient_name
 
 
@@ -112,9 +142,9 @@ def hard_errors(doc, *, matching=False) -> list[str]:
 	errors = []
 	if matching and not (doc.get("patient_name") or "").strip():
 		errors.append("Chưa đọc được tên bệnh nhân; Dược sĩ nhập tên sau OCR trước khi tiếp tục.")
-	if cint(doc.get("patient_name_needs_review")):
+	if patient_name_requires_review(doc):
 		errors.append(
-			"Tên bệnh nhân OCR độ tin cậy thấp/chưa xác nhận; sửa hoặc xác nhận tên trước khi tiếp tục."
+			"Tên bệnh nhân OCR độ tin cậy thấp hoặc khác tên đang dùng; Dược sĩ cần sửa/xác nhận trước khi tiếp tục."
 		)
 	if not doc.get("items"):
 		errors.append("Không có dòng thuốc; cần nhập tay và đối chiếu đơn gốc.")
@@ -174,9 +204,11 @@ def validate_review(doc, previous):
 				for field in ("needs_review", "field_confidence", "page", "bbox"):
 					if (row.get(field) or "") != (old.get(field) or "" if old else ""):
 						frappe.throw(_("Không được sửa metadata confidence/trang."))
+				if (row.get("review_selected_item") or "") != (old.get("review_selected_item") or "" if old else ""):
+					frappe.throw(_("Dùng giao diện review OCR để chọn mặt hàng."), frappe.PermissionError)
 				if row.get("reviewed") and (not old or not old.get("reviewed")):
 					frappe.throw(_("Dùng API review để xác nhận dòng thuốc."))
-				if old and any(
+				if not INTERNAL.get() and old and any(
 					row.get(k) != old.get(k) for k in ("extracted_drug_name", "qty", "dosage_instruction")
 				):
 					row.reviewed = 0
@@ -343,6 +375,16 @@ def run_ocr(name: str, job_token: str, actor: str):
 		doc.ocr_result_json = dumps(result)
 		doc.set("items", [])
 		for row in result["items"]:
+			try:
+				match_result = ai.match_drug(row.get("extracted_drug_name") or "", limit=5)
+				candidates = get_drug_suggestions(
+					row.get("extracted_drug_name") or "", match_result["candidates"], selected_code=None
+				)
+			except Exception:
+				# Catalog suggestions are optional during OCR; a matching service error
+				# must not discard a successful text extraction.
+				match_result = {"status": "No Match", "score": 0, "reason": "", "candidates": []}
+				candidates = []
 			doc.append(
 				"items",
 				{
@@ -351,6 +393,10 @@ def run_ocr(name: str, job_token: str, actor: str):
 					"field_confidence": dumps(row["field_confidence"]),
 					"bbox": dumps(row["bbox"]),
 					"matched_item": None,
+					"candidate_items": dumps(candidates) if candidates else "",
+					"match_status": match_result.get("status") or "No Match",
+					"match_score": cint(match_result.get("score")),
+					"match_reason": match_result.get("reason") or "",
 					"resolution_status": "Unresolved",
 				},
 			)
@@ -390,8 +436,8 @@ def expire_stale_jobs():
 def review_line(name: str, expected_modified: str, row_name: str, values: str | dict):
 	frappe.only_for(["Pharma Pharmacist", "System Manager"])
 	doc = locked_doc(name, expected_modified)
-	if doc.get("workflow_state") != "OCR Review":
-		frappe.throw(_("Chỉ sửa OCR ở bước OCR Review."))
+	if doc.get("workflow_state") not in ("OCR Review", "Matching"):
+		frappe.throw(_("Chỉ sửa OCR ở bước Kiểm tra OCR hoặc Đối chiếu thuốc."))
 	values = json.loads(values) if isinstance(values, str) else values
 	if not isinstance(values, dict) or set(values) - {
 		"extracted_drug_name",
@@ -399,12 +445,26 @@ def review_line(name: str, expected_modified: str, row_name: str, values: str | 
 		"dosage_instruction",
 		"unreadable",
 		"review_reason",
+		"selected_item",
 	}:
 		frappe.throw(_("Trường review không hợp lệ."))
 	row = next((row for row in doc.items if row.name == row_name), None)
 	if row is None:
 		frappe.throw(_("Dòng thuốc không tồn tại."))
+	previous_drug_name = row.get("extracted_drug_name") or ""
+	if "selected_item" in values:
+		raw_selected_item = values.get("selected_item")
+		if raw_selected_item is not None and not isinstance(raw_selected_item, str):
+			frappe.throw(_("Mặt hàng đã chọn không hợp lệ."))
+		selected_item = (raw_selected_item or "").strip()
+		if selected_item:
+			disabled = frappe.db.get_value("Item", selected_item, "disabled")
+			if disabled is None or cint(disabled):
+				frappe.throw(_("Mặt hàng đã chọn không tồn tại hoặc đã bị vô hiệu hóa."))
+		row.review_selected_item = selected_item or None
 	for key, value in values.items():
+		if key == "selected_item":
+			continue
 		if key in ("extracted_drug_name", "dosage_instruction", "review_reason") and (
 			value is not None and (not isinstance(value, str) or len(value) > 2000)
 		):
@@ -424,28 +484,57 @@ def review_line(name: str, expected_modified: str, row_name: str, values: str | 
 	if not (row.get("review_reason") or "").strip():
 		frappe.throw(_("Ghi lý do sửa/xác nhận/không đọc được."))
 	row.reviewed = 0 if cint(row.get("unreadable")) else 1
-	row.matched_item = None
+	if (row.get("extracted_drug_name") or "") != previous_drug_name:
+		row.matched_item = None
+		row.review_selected_item = None
+		row.resolution_status = "Unresolved"
+		row.resolution_reason = None
+		row.match_status = "No Match"
+		row.match_score = 0
+		row.match_reason = None
+		row.suggested_batch = None
+		row.batch_expiry = None
+		row.available_qty = 0
+	elif doc.get("workflow_state") == "Matching":
+		selected_item = row.get("review_selected_item")
+		row.matched_item = selected_item or None
+		row.resolution_status = "Matched" if selected_item else "Unresolved"
+		row.resolution_reason = None
+		row.match_status = "Manual" if selected_item else "No Match"
+		row.match_score = 100 if selected_item else 0
+		row.match_reason = "Dược sĩ chọn mặt hàng trong bước review OCR" if selected_item else None
 	save_internal(doc)
 	return doc.as_dict()
 
 
 @frappe.whitelist(methods=["POST"])
-def update_patient_name(name: str, expected_modified: str, patient_name: str, reason: str):
+def update_patient_name(
+	name: str, expected_modified: str, patient_name: str, reason: str = "", confirmed: int = 0
+):
 	frappe.only_for(["Pharma Pharmacist", "System Manager"])
 	doc = locked_doc(name, expected_modified)
 	value = (patient_name or "").strip()
 	if not value or len(value) > 140:
 		frappe.throw(_("Tên bệnh nhân không hợp lệ."))
-	if not (reason or "").strip():
-		frappe.throw(_("Cần lý do sửa/xác nhận tên bệnh nhân."))
+	if not (reason or "").strip() and not cint(confirmed):
+		frappe.throw(_("Dược sĩ cần đánh dấu xác nhận đã đối chiếu tên bệnh nhân."))
 	before_name = doc.get("patient_name") or ""
+	if value != before_name and (doc.get("prescription") or doc.get("sales_invoice")):
+		frappe.throw(
+			_("Phiên quét đã liên kết đơn thuốc/hóa đơn; không thể sửa tên bệnh nhân. Tạo phiên mới nếu cần."),
+			frappe.PermissionError,
+		)
 	doc.patient_name = value
 	doc.patient_name_needs_review = 0
 	audit(
 		doc,
 		"patient_name_correction",
 		{"patient_name": before_name},
-		{"patient_name": value, "reason": reason.strip()},
+		{
+			"patient_name": value,
+			"reason": (reason or "").strip() or "Dược sĩ xác nhận đã đối chiếu tên bệnh nhân với đơn gốc.",
+			"confirmed": bool(cint(confirmed)),
+		},
 	)
 	save_internal(doc)
 	return doc.as_dict()
@@ -478,8 +567,18 @@ def advance_review(name: str, expected_modified: str, target: str, reason: str =
 			# The legacy resolver stays in the loop for explicit-code rows; a
 			# validated code differing from the engine result is Manual.
 			match_result = ai.match_drug(row.extracted_drug_name, limit=5)
-			resolved_code = ai._resolve_matched_item(row.as_dict()) or match_result["matched_item"]
-			if resolved_code and resolved_code == match_result["matched_item"]:
+			selected_code = row.get("review_selected_item")
+			if selected_code:
+				disabled = frappe.db.get_value("Item", selected_code, "disabled")
+				if disabled is None or cint(disabled):
+					frappe.throw(_("Mặt hàng đã chọn trong review OCR không còn khả dụng."))
+			resolved_code = selected_code or ai._resolve_matched_item(row.as_dict()) or match_result["matched_item"]
+			if selected_code:
+				row.matched_item = selected_code
+				row.match_status = "Manual"
+				row.match_score = 100
+				row.match_reason = "Dược sĩ chọn mặt hàng trong bước review OCR"
+			elif resolved_code and resolved_code == match_result["matched_item"]:
 				row.matched_item = resolved_code
 				row.match_status = match_result["status"]
 				row.match_score = match_result["score"]

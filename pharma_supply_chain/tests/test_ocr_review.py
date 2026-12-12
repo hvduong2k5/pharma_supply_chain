@@ -369,6 +369,38 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.doc.save()
 
+	def test_ocr_review_selection_is_used_during_matching(self):
+		code = "ZZQA-R3-OCR-PICK"
+		if not frappe.db.exists("Item", code):
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": code,
+					"item_name": "ZZQA R3 OCR picker fixture",
+					"item_group": frappe.db.get_value("Item Group", {"is_group": 0}, "name"),
+					"stock_uom": "Nos",
+					"is_stock_item": 1,
+				}
+			).insert(ignore_permissions=True)
+		self.queue()
+		self.run_worker()
+		result = review.review_line(
+			self.doc.name,
+			str(self.doc.modified),
+			self.doc.items[0].name,
+			{
+				"extracted_drug_name": "ZZQA OCR selected fixture",
+				"qty": 5,
+				"dosage_instruction": "Uống theo đơn",
+				"review_reason": "Dược sĩ chọn từ danh mục",
+				"selected_item": code,
+			},
+		)
+		self.assertEqual(result["items"][0]["review_selected_item"], code)
+		result = review.advance_review(self.doc.name, str(result.modified), "Matching")
+		self.assertEqual(result["items"][0]["matched_item"], code)
+		self.assertEqual(result["items"][0]["match_status"], "Manual")
+
 	def test_full_human_review_to_verified_and_prescribed(self):
 		from pharma_supply_chain.api.portal import update_prescription_scan, verify_prescription_scan
 		from pharma_supply_chain.api.prescription_ai import create_prescription_from_scan
@@ -407,6 +439,13 @@ class TestOCRReviewFlow(IntegrationTestCase):
 		self.assertTrue(rx["prescription"])
 		self.doc.reload()
 		self.assertEqual(self.doc.workflow_state, "Prescribed")
+		with self.assertRaises(frappe.PermissionError):
+			review.update_patient_name(
+				self.doc.name, str(self.doc.modified), "Tên không khớp", "Kiểm tra khóa sau khi lập đơn"
+			)
+		self.doc.patient_name = "Tên không khớp"
+		with self.assertRaises(frappe.ValidationError):
+			self.doc.save()
 
 	def test_patient_name_low_confidence_blocks_until_pharmacist_confirms(self):
 		self.queue()

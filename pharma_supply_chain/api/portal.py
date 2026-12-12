@@ -1528,7 +1528,24 @@ def get_prescription_scan(name: str):
 	_require_authenticated()
 	doc = frappe.get_doc("Prescription Scan", name)
 	doc.check_permission("read")
-	return doc.as_dict()
+	data = doc.as_dict()
+	# Refresh stock for display from the selected OCR-stage item; skipped rows remain unassigned.
+	if doc.get("workflow_state") == "Matching":
+		sales_wh = _get_settings_dict().get("sales_warehouse")
+		if sales_wh:
+			for row in data.get("items") or []:
+				item_code = row.get("matched_item") or row.get("review_selected_item")
+				if not item_code or not frappe.db.exists("Item", item_code):
+					continue
+				available, batch, expiry = _find_fefo_batch(item_code, sales_wh)
+				meta = frappe.db.get_value("Item", item_code, ["has_serial_no", "stock_uom"], as_dict=True)
+				if cint(meta.has_serial_no):
+					available = flt(_count_available_serials(item_code, sales_wh))
+				row["available_qty"] = flt(available)
+				row["suggested_batch"] = batch
+				row["batch_expiry"] = expiry
+				row["uom"] = row.get("uom") or meta.stock_uom
+	return data
 
 
 @frappe.whitelist()
@@ -1653,23 +1670,33 @@ def update_prescription_scan(
 			if doc.get("ocr_attempt") and not original:
 				frappe.throw(_("Thiếu định danh dòng OCR; tải lại phiên quét."))
 			matched = (r.get("matched_item") or "").strip() or None
+			res_status = (
+				"Skipped"
+				if (r.get("resolution_status") or "").strip() == "Skipped"
+				else ("Matched" if matched else "Unresolved")
+			)
+			# Keep the pharmacist's OCR-stage choice for display/stock context when
+			# the row is skipped; it must not become a dispensed matched item.
+			stock_item = matched
+			if res_status == "Skipped" and original:
+				stock_item = original.get("review_selected_item") or original.get("matched_item") or None
 			uom = r.get("uom")
 			qty = flt(r.get("qty")) if doc.get("ocr_attempt") else (flt(r.get("qty")) or 1)
 			avail, fefo_batch, fefo_exp = 0.0, None, None
 			is_etc = 0
 			serial_no_str = ""
-			if matched and frappe.db.exists("Item", matched):
+			if stock_item and frappe.db.exists("Item", stock_item):
 				meta = frappe.db.get_value(
 					"Item",
-					matched,
+					stock_item,
 					["stock_uom", "pharma_is_prescription_drug", "has_batch_no", "has_serial_no"],
 					as_dict=True,
 				)
 				uom = uom or meta.stock_uom
 				is_etc = cint(meta.pharma_is_prescription_drug)
 				if sales_wh:
-					avail, fefo_batch, fefo_exp = _find_fefo_batch(matched, sales_wh)
-				if cint(meta.has_serial_no):
+					avail, fefo_batch, fefo_exp = _find_fefo_batch(stock_item, sales_wh)
+				if matched and cint(meta.has_serial_no):
 					needed_serials = _validate_serial_qty(matched, qty)
 					manual_serials = _parse_serial_list(r.get("serial_no"))
 					if manual_serials:
@@ -1681,11 +1708,6 @@ def update_prescription_scan(
 						)
 					if not cint(meta.has_batch_no) and sales_wh:
 						avail = float(_count_available_serials(matched, sales_wh))
-			res_status = (
-				"Matched"
-				if matched
-				else ("Skipped" if (r.get("resolution_status") or "").strip() == "Skipped" else "Unresolved")
-			)
 			extracted_name = r.get("extracted_drug_name") or matched or _("Unknown Drug")
 			match_result = match_drug(extracted_name, limit=5)
 			match_candidates = match_result["candidates"]
@@ -1722,6 +1744,7 @@ def update_prescription_scan(
 								"reviewed",
 								"unreadable",
 								"review_reason",
+								"review_selected_item",
 								"match_status",
 								"match_score",
 								"match_reason",

@@ -11,6 +11,7 @@
   "reviewed",
   "unreadable",
   "review_reason",
+  "review_selected_item",
   "extracted_drug_name",
   "dosage_instruction",
   "qty",
@@ -43,6 +44,7 @@
   {"fieldname": "reviewed", "fieldtype": "Check", "label": "Human Reviewed", "read_only": 1},
   {"fieldname": "unreadable", "fieldtype": "Check", "label": "Unreadable"},
   {"fieldname": "review_reason", "fieldtype": "Small Text", "label": "Correction / Unreadable Reason"},
+  {"fieldname": "review_selected_item", "fieldtype": "Link", "label": "Selected Item During OCR Review", "options": "Item", "read_only": 1},
   {
    "fieldname": "extracted_drug_name",
    "fieldtype": "Data",
