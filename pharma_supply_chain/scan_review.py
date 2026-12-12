@@ -161,6 +161,26 @@ def hard_errors(doc, *, matching=False) -> list[str]:
 			errors.append(f"Dòng {index}: cần xác nhận trường confidence thấp/thiếu.")
 		if matching and (not row.get("matched_item") and row.get("resolution_status") != "Skipped"):
 			errors.append(f"Dòng {index}: chưa xác định thuốc.")
+		if matching and row.get("resolution_status") != "Skipped" and row.get("matched_item"):
+			sales_warehouse = (
+				frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+				if frappe.db.exists("DocType", "Pharmacy Settings")
+				else None
+			)
+			if not sales_warehouse:
+				errors.append(f"Dòng {index}: chưa cấu hình kho bán để kiểm tra tồn khả dụng.")
+			else:
+				from pharma_supply_chain.inventory_availability import summarize_availability
+
+				available = flt(
+					summarize_availability(row.get("matched_item"), sales_warehouse).get("available_qty")
+				)
+				qty = flt(row.get("qty"))
+				if qty >= available:
+					errors.append(
+						f"Dòng {index}: số lượng yêu cầu ({qty:g}) phải nhỏ hơn tồn khả dụng ({available:g}) "
+						"hoặc đánh dấu bỏ qua dòng thuốc."
+					)
 	return errors
 
 
