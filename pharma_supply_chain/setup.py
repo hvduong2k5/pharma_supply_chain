@@ -328,6 +328,12 @@ def setup_pharma_defaults():
 			ignore_permissions=True
 		)
 
+	# Pharmacist, storekeeper and stock manager land in the /pharma portal
+	# (Role.home_page wins over the hooks fallback; hooks.role_home_page mirrors it).
+	for role_name in ("Pharma Pharmacist", "Stock User", "Stock Manager"):
+		if frappe.db.exists("Role", role_name) and not frappe.db.get_value("Role", role_name, "home_page"):
+			frappe.db.set_value("Role", role_name, "home_page", "/pharma", update_modified=False)
+
 	role_profiles = {
 		"Pharma Storekeeper": ["Stock User", "Purchase User"],
 		"Pharma Pharmacist Profile": ["Pharma Pharmacist", "Sales User"],

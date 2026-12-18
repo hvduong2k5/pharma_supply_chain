@@ -158,9 +158,13 @@ fixtures = [
 # home_page = "login"
 
 # website user home page (by Role)
-# role_home_page = {
-# 	"Role": "home_page"
-# }
+# Pharmacist, storekeeper and stock manager work in the /pharma portal only;
+# Desk stays for administrators (System Manager) and support.
+role_home_page = {
+	"Pharma Pharmacist": "/pharma",
+	"Stock User": "/pharma",
+	"Stock Manager": "/pharma",
+}
 
 # Generators
 # ----------
