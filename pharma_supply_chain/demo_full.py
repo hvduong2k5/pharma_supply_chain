@@ -233,14 +233,17 @@ def _ensure_items():
 
 
 def _apply_pharma_user_ux(user_doc):
-	"""Set Pharma Overview as default workspace and hide unused ERPNext modules."""
+	"""Send demo roles to /pharma (Role.home_page) and hide unused ERPNext modules.
+
+	The per-user default_workspace used to pin these accounts to the Desk
+	workspace, which overrides Role.home_page in get_home_page(); roles now
+	carry home_page=/pharma instead (hooks.role_home_page)."""
 	user_meta = frappe.get_meta("User")
 	changed = False
 
-	if user_meta.has_field("default_workspace") and frappe.db.exists("Workspace", "Pharma Overview"):
-		if user_doc.get("default_workspace") != "Pharma Overview":
-			user_doc.default_workspace = "Pharma Overview"
-			changed = True
+	if user_meta.has_field("default_workspace") and user_doc.get("default_workspace"):
+		user_doc.default_workspace = None
+		changed = True
 
 	allowed_modules = {
 		"Pharma Supply Chain",
