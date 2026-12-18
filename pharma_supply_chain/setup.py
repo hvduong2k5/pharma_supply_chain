@@ -334,6 +334,25 @@ def setup_pharma_defaults():
 		if frappe.db.exists("Role", role_name) and not frappe.db.get_value("Role", role_name, "home_page"):
 			frappe.db.set_value("Role", role_name, "home_page", "/pharma", update_modified=False)
 
+	# A per-user default_workspace overrides Role.home_page; clear it for
+	# business-role users so the portal landing applies on every site.
+	if frappe.get_meta("User").has_field("default_workspace"):
+		portal_users = frappe.get_all(
+			"Has Role",
+			filters={"role": ["in", ["Pharma Pharmacist", "Stock User", "Stock Manager"]]},
+			fields=["parent", "role"],
+			limit=0,
+		)
+		for row in portal_users:
+			if row.role == "Stock Manager" and not frappe.db.get_value(
+				"Has Role",
+				{"parent": row.parent, "role": "System Manager"},
+				"name",
+			):
+				frappe.db.set_value("User", row.parent, "default_workspace", "", update_modified=False)
+			elif row.role in ("Pharma Pharmacist", "Stock User"):
+				frappe.db.set_value("User", row.parent, "default_workspace", "", update_modified=False)
+
 	role_profiles = {
 		"Pharma Storekeeper": ["Stock User", "Purchase User"],
 		"Pharma Pharmacist Profile": ["Pharma Pharmacist", "Sales User"],
