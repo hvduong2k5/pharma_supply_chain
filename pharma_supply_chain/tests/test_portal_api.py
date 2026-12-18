@@ -38,6 +38,7 @@ from pharma_supply_chain.api.prescription_ai import (
 from pharma_supply_chain.api.prescription_ai import (
 	create_sales_invoice_from_scan,
 )
+from pharma_supply_chain.portal_guard import extend_bootinfo_hide_erpnext_app
 from pharma_supply_chain.setup import ensure_erpnext_prerequisites, install_custom_fields
 from pharma_supply_chain.tests.intake_helpers import create_test_file
 
@@ -165,6 +166,66 @@ class TestPortalAPI(IntegrationTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		super().tearDown()
+
+	def _fake_bootinfo(self):
+		return frappe._dict(
+			app_data=[
+				{
+					"app_name": "frappe",
+					"on_apps_screen": True,
+					"app_route": "/desk/build",
+					"desk_route": "",
+					"dock": [{"title": "Build"}],
+				},
+				{
+					"app_name": "erpnext",
+					"on_apps_screen": True,
+					"app_route": "/desk/home",
+					"desk_route": "",
+					"dock": [{"title": "Stock"}],
+				},
+				{
+					"app_name": "pharma_supply_chain",
+					"on_apps_screen": True,
+					"app_route": "/pharma",
+					"desk_route": "",
+					"dock": [],
+				},
+			],
+			apps_data={
+				"apps": [
+					{"name": "erpnext", "route": "/desk/home"},
+					{"name": "pharma_supply_chain", "route": "/pharma"},
+				],
+				"is_desk_apps": 0,
+			},
+		)
+
+	def test_bootinfo_hides_erpnext_app_for_portal_roles(self):
+		for user in (PHARMACIST, STOREKEEPER, MANAGER):
+			with self.subTest(user=user):
+				frappe.set_user(user)
+				bootinfo = self._fake_bootinfo()
+				extend_bootinfo_hide_erpnext_app(bootinfo)
+				by_name = {entry["app_name"]: entry for entry in bootinfo.app_data}
+				self.assertFalse(by_name["erpnext"]["on_apps_screen"])
+				self.assertFalse(by_name["frappe"]["on_apps_screen"])
+				self.assertEqual(by_name["erpnext"]["dock"], [])
+				self.assertEqual(by_name["erpnext"]["app_route"], "")
+				self.assertTrue(by_name["pharma_supply_chain"]["on_apps_screen"])
+				names = [app["name"] for app in bootinfo.apps_data["apps"]]
+				self.assertNotIn("erpnext", names)
+				self.assertIn("pharma_supply_chain", names)
+
+	def test_bootinfo_keeps_erpnext_app_for_system_manager(self):
+		frappe.set_user("Administrator")
+		bootinfo = self._fake_bootinfo()
+		extend_bootinfo_hide_erpnext_app(bootinfo)
+		by_name = {entry["app_name"]: entry for entry in bootinfo.app_data}
+		self.assertTrue(by_name["erpnext"]["on_apps_screen"])
+		self.assertTrue(by_name["frappe"]["on_apps_screen"])
+		self.assertEqual(by_name["erpnext"]["app_route"], "/desk/home")
+		self.assertIn("erpnext", [app["name"] for app in bootinfo.apps_data["apps"]])
 
 	def test_portal_bootstrap_rbac_flags(self):
 		frappe.set_user(STOREKEEPER)

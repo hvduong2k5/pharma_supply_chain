@@ -169,6 +169,8 @@ fixtures = [
 
 before_request = ["pharma_supply_chain.portal_guard.before_request"]
 
+extend_bootinfo = ["pharma_supply_chain.portal_guard.extend_bootinfo_hide_erpnext_app"]
+
 # website user home page (by Role)
 # Pharmacist, storekeeper and stock manager work in the /pharma portal only;
 # Desk stays for administrators (System Manager) and support.
