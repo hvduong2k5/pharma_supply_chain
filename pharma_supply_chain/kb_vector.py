@@ -26,6 +26,8 @@ import uuid
 import frappe
 from frappe.utils import cint
 
+from pharma_supply_chain.inventory_availability import has_sellable_stock
+
 EMBEDDING_DIM = 256
 EMBEDDING_MODEL = "pharma-hashing-256-v1"
 _CANDIDATE_SCAN_LIMIT = 1000
@@ -123,7 +125,16 @@ class MariaDBVectorAdapter:
 			frappe.get_all(
 				"Pharma Knowledge Document",
 				filters={"name": ["in", sorted(docnames)]},
-				fields=["name", "title", "status", "access_level", "version", "source_checksum", "item_code"],
+				fields=[
+					"name",
+					"title",
+					"status",
+					"access_level",
+					"version",
+					"source_checksum",
+					"item_code",
+					"source_type",
+				],
 				limit=0,
 			)
 			or []
@@ -176,6 +187,7 @@ class MariaDBVectorAdapter:
 					"chunk_id": chunk.name,
 					"document": chunk.document,
 					"document_title": document.title,
+					"source_type": document.source_type,
 					"item_code": chunk.item_code or document.item_code,
 					"chunk_index": cint(chunk.chunk_index),
 					"heading": chunk.heading,
@@ -378,6 +390,7 @@ class QdrantVectorAdapter:
 					"chunk_id": chunk_id,
 					"document": row.document,
 					"document_title": document.title,
+					"source_type": document.source_type,
 					"item_code": row.item_code or document.item_code,
 					"chunk_index": cint(row.chunk_index),
 					"heading": row.heading,
@@ -427,7 +440,25 @@ def search_knowledge(query, limit=5, roles=None):
 	if not query:
 		return []
 	try:
-		return get_vector_adapter().search(query, limit=_bound_limit(limit), roles=roles)
+		limit = _bound_limit(limit)
+		results = get_vector_adapter().search(
+			query, limit=min(limit * 4, _MAX_LIMIT), roles=roles
+		)
+		filtered = []
+		for result in results:
+			if result.get("source_type") == "Site Item":
+				try:
+					if not has_sellable_stock(result.get("item_code")):
+						continue
+				except Exception as exc:
+					frappe.logger("pharma_kb").warning(
+						"Knowledge stock check unavailable (error_type=%s)", type(exc).__name__
+					)
+					continue
+			filtered.append(result)
+			if len(filtered) >= limit:
+				break
+		return filtered
 	except Exception as exc:
 		frappe.logger("pharma_kb").warning(
 			"Knowledge retrieval unavailable (error_type=%s)", type(exc).__name__

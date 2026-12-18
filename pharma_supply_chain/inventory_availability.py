@@ -303,6 +303,15 @@ def summarize_availability(item_code, warehouse=None, required_qty=0):
 	}
 
 
+def has_sellable_stock(item_code):
+	"""Whether an item has any unreserved, saleable stock in the configured sales warehouse."""
+	warehouse = _default_warehouse()
+	if not warehouse:
+		return False
+	summary = summarize_availability(item_code, warehouse=warehouse)
+	return bool(summary.get("sellable")) and flt(summary.get("available_qty")) > 0
+
+
 @frappe.whitelist()
 def get_item_availability(item_code: str, warehouse: str | None = None) -> dict:
 	"""Physical/reserved/available + sellable/blocked batches + FEFO for one item (#62)."""

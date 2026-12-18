@@ -190,6 +190,13 @@ class TestKnowledgeBaseFlow(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
+		self.stock_patches = [
+			patch("pharma_supply_chain.knowledge_base.has_sellable_stock", return_value=True),
+			patch("pharma_supply_chain.kb_vector.has_sellable_stock", return_value=True),
+		]
+		for stock_patch in self.stock_patches:
+			stock_patch.start()
+			self.addCleanup(stock_patch.stop)
 
 	def test_sync_is_idempotent_and_version_bumps_on_change(self):
 		docname = sync_item_document("ZZQA-KB-VERSION")
@@ -396,6 +403,53 @@ class TestKnowledgeBaseFlow(IntegrationTestCase):
 		finally:
 			frappe.db.set_value("Item", "ZZQA-KB-DISABLED", "disabled", 0)
 
+	def test_out_of_stock_item_is_retired_and_reindexed_when_stock_returns(self):
+		docname = _sync_embed_approve(PARA_CODE)
+		with (
+			patch("pharma_supply_chain.knowledge_base.has_sellable_stock", return_value=False),
+			patch("pharma_supply_chain.kb_vector.has_sellable_stock", return_value=False),
+		):
+			self.assertNotIn(
+				PARA_CODE,
+				[
+					row["item_code"]
+					for row in search_knowledge("ZZQA KB Paracetamol 500mg Tablet", limit=5)
+				],
+			)
+			self.assertEqual(sync_item_document(PARA_CODE), docname)
+			self.assertEqual(
+				frappe.db.get_value("Pharma Knowledge Document", docname, "status"), "Retired"
+			)
+
+		self.assertEqual(sync_item_document(PARA_CODE), docname)
+		self.assertEqual(
+			frappe.db.get_value("Pharma Knowledge Document", docname, "status"), "Chunked"
+		)
+		self.assertTrue(
+			all(
+				row.status == "Pending"
+				for row in frappe.get_all(
+					"Pharma Knowledge Chunk",
+					filters={"document": docname},
+					fields=["status"],
+				)
+			)
+		)
+
+	def test_stock_changes_enqueue_item_sync_after_commit(self):
+		from pharma_supply_chain.knowledge_base import enqueue_stock_item_sync
+
+		with patch("pharma_supply_chain.knowledge_base.frappe.enqueue") as enqueue:
+			enqueue_stock_item_sync(frappe._dict(item_code=PARA_CODE))
+
+		enqueue.assert_called_once_with(
+			"pharma_supply_chain.knowledge_base.sync_item_document",
+			queue="default",
+			timeout=300,
+			enqueue_after_commit=True,
+			item_code=PARA_CODE,
+		)
+
 	def test_uploaded_document_governance_and_grounded_answer(self):
 		file_doc = create_test_file(
 			filename="zzqa_kb_note.txt",
@@ -419,6 +473,9 @@ class TestKnowledgeBaseFlow(IntegrationTestCase):
 		review_document(docname, "Approved", "Đã rà soát nội dung.")
 		results = search_knowledge("ZZQA KB bảo quản thuốc mẫu nhiệt độ phòng", limit=5)
 		self.assertIn(docname, [row["document"] for row in results])
+		with patch("pharma_supply_chain.kb_vector.has_sellable_stock", return_value=False):
+			results = search_knowledge("ZZQA KB bảo quản thuốc mẫu nhiệt độ phòng", limit=5)
+			self.assertIn(docname, [row["document"] for row in results])
 
 		answer = answer_with_citations("bảo quản thuốc mẫu ở nhiệt độ nào?")
 		self.assertTrue(answer["supported"], answer)

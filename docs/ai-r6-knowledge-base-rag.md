@@ -6,13 +6,15 @@
 - `Pharma Knowledge Chunk`: đoạn nội dung thuộc document (+ `item_code` nguồn), `content_hash`, `access_level`, trạng thái Pending/Embedded/Stale/Error/Retired, `embedding_model`, `embedding_json` (vector trong MariaDB).
 - Snapshot Item gồm: tên/mã, hoạt chất phẳng + hoạt chất chuẩn hóa đã duyệt (#55), strength, dosage form, manufacturer, registration number, storage condition, cờ ETC, stock UOM (`knowledge_base.build_item_document_text`).
 - Sync idempotent theo checksum: nguồn không đổi giữ nguyên chunk; nguồn đổi thì rebuild chunk, tăng version, document về Chunked/Pending Sync (phải embed + duyệt lại mới truy vấn được). Item disabled/không còn → retire document + chunks.
-- Hook `Item` after_insert/on_update/on_trash enqueue sync sau commit (không bao giờ làm hỏng lưu Item; bỏ qua lúc install/migrate để import catalog hàng loạt không tạo job theo từng item — dùng `reconcile_knowledge_documents` để bắt kịp).
+- Chỉ đồng bộ Item có tồn khả dụng để bán (`available_qty > 0`) trong `Pharmacy Settings.sales_warehouse`; tồn bị giữ chỗ, lô cách ly/hold/recalled/hết hạn và kho bị hạn chế bán không được tính. Khi không còn tồn bán được, tài liệu Item và chunks được retire; khi có tồn trở lại, tài liệu được tạo lại và phải embed/duyệt lại.
+- Hook `Item` after_insert/on_update/on_trash enqueue sync sau commit; thay đổi sổ kho, giữ chỗ hoặc lô cũng enqueue đồng bộ sau commit. Quá trình này không làm hỏng lưu chứng từ và bỏ qua install/migrate để import catalog hàng loạt không tạo job theo từng item — dùng `reconcile_knowledge_documents` để bắt kịp.
 
 ## #67 — Vector adapter và retrieval
 
 - Abstraction `kb_vector.get_vector_adapter()`: mặc định `MariaDBVectorAdapter` (vector JSON trong MariaDB, cosine ở Python, quét có giới hạn 1000 chunk Embedded); `QdrantVectorAdapter` chỉ dùng khi `kb_vector_backend="qdrant"` và đã cài `qdrant-client` (không có thì fallback MariaDB + warning). Embedder mặc định offline `pharma-hashing-256-v1` (signed token hashing 256 chiều, xác định, không gọi dịch vụ ngoài).
 - Index rebuild được hoàn toàn từ MariaDB: `reindex_document` đặt chunk về Pending rồi embed lại từ `content`.
 - Retrieval chỉ trả chunk thỏa: `status=Embedded`, document `Approved`, không Stale/Retired, và đạt access filter — `Restricted` chỉ Pharma Pharmacist/System Manager. Desk có nút Test Retrieval trên form Knowledge Document; API `test_knowledge_retrieval(query, limit)`.
+- Retrieval kiểm tra tồn bán được hiện thời lần nữa với các tài liệu `Site Item`, nên tài liệu hết tồn không được trả về kể cả khi job đồng bộ nền chưa chạy xong; tài liệu tải lên không bị lọc theo tồn kho.
 - Lỗi embed từng chunk được ghi `Error` + `error_log`, không làm hỏng cả document; `retry_failed_chunks` chạy lại các chunk Error/Pending.
 - Giới hạn: MariaDB adapter quét tối đa 1000 chunk Embedded (theo creation) — phù hợp pilot; khi vượt ngưỡng cần bật Qdrant. Hashing embedder là baseline offline, chất lượng ngữ nghĩa thấp hơn embedding model thật.
 
