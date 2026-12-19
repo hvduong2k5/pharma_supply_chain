@@ -530,9 +530,12 @@
 				if (selected) {
 					search.value =
 						select.options[select.selectedIndex].dataset.label || selected.item_name;
-					stock.textContent = `Tồn kho: ${Number(selected.available_qty || 0)} ${
-						selected.stock_uom || ""
-					}`;
+					stock.textContent =
+						selected.available_qty === null || selected.available_qty === undefined
+							? "Tồn kho: chưa xác định"
+							: `Tồn kho: ${Number(selected.available_qty)} ${
+									selected.stock_uom || ""
+							  }`;
 				} else {
 					stock.textContent = selectedCode
 						? "Mặt hàng hiện không còn trong danh sách có tồn kho; tìm mặt hàng khác."
