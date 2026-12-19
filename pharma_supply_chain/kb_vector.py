@@ -441,9 +441,7 @@ def search_knowledge(query, limit=5, roles=None):
 		return []
 	try:
 		limit = _bound_limit(limit)
-		results = get_vector_adapter().search(
-			query, limit=min(limit * 4, _MAX_LIMIT), roles=roles
-		)
+		results = get_vector_adapter().search(query, limit=min(limit * 4, _MAX_LIMIT), roles=roles)
 		filtered = []
 		for result in results:
 			if result.get("source_type") == "Site Item":

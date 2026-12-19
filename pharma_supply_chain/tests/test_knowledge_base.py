@@ -411,20 +411,13 @@ class TestKnowledgeBaseFlow(IntegrationTestCase):
 		):
 			self.assertNotIn(
 				PARA_CODE,
-				[
-					row["item_code"]
-					for row in search_knowledge("ZZQA KB Paracetamol 500mg Tablet", limit=5)
-				],
+				[row["item_code"] for row in search_knowledge("ZZQA KB Paracetamol 500mg Tablet", limit=5)],
 			)
 			self.assertEqual(sync_item_document(PARA_CODE), docname)
-			self.assertEqual(
-				frappe.db.get_value("Pharma Knowledge Document", docname, "status"), "Retired"
-			)
+			self.assertEqual(frappe.db.get_value("Pharma Knowledge Document", docname, "status"), "Retired")
 
 		self.assertEqual(sync_item_document(PARA_CODE), docname)
-		self.assertEqual(
-			frappe.db.get_value("Pharma Knowledge Document", docname, "status"), "Chunked"
-		)
+		self.assertEqual(frappe.db.get_value("Pharma Knowledge Document", docname, "status"), "Chunked")
 		self.assertTrue(
 			all(
 				row.status == "Pending"

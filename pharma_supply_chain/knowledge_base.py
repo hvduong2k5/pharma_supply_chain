@@ -314,9 +314,7 @@ def enqueue_stock_item_sync(doc, method=None):
 			item_code=item_code,
 		)
 	except Exception:
-		frappe.logger("pharma_kb").warning(
-			"Knowledge stock sync enqueue failed for item %s", item_code
-		)
+		frappe.logger("pharma_kb").warning("Knowledge stock sync enqueue failed for item %s", item_code)
 
 
 def embed_document(document_name):
