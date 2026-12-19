@@ -541,6 +541,10 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 	def test_rag_suggestions_only_add_sellable_items(self):
 		# #113/#104: RAG-only additions must be currently sellable; catalog
 		# candidates stay visible carrying their stock status.
+		# #136c4a4: unindexed, out-of-stock Items no longer get a Knowledge
+		# Document at all, so their sync returns None and there is nothing to
+		# embed or approve — the RAG-hit filtering below therefore uses a
+		# stand-in document name (the mocked _search bypasses retrieval).
 		from unittest.mock import patch
 
 		from pharma_supply_chain.knowledge_base import (
@@ -552,6 +556,8 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 
 		def _approved_site_doc(code):
 			docname = sync_item_document(code)
+			if not docname:
+				return None
 			process_document(docname)
 			if frappe.db.get_value("Pharma Knowledge Document", docname, "status") != "Approved":
 				review_document(docname, "Approved", "ZZ92 availability fixture.")
@@ -559,6 +565,7 @@ class TestInvoiceWarehouseAndPicker(IntegrationTestCase):
 
 		avail_doc = _approved_site_doc(AVAIL_ITEM)
 		nostock_doc = _approved_site_doc("ZZ92-NOSTOCK")
+		self.assertIsNone(nostock_doc, "Out-of-stock items must not be indexed into the Knowledge Base")
 		hits = [
 			{
 				"item_code": AVAIL_ITEM,

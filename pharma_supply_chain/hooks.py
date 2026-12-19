@@ -78,8 +78,18 @@ doc_events = {
 		"validate": "pharma_supply_chain.quality.validate_purchase_receipt",
 		"before_submit": "pharma_supply_chain.quality.validate_purchase_receipt",
 	},
-	"Batch": {"validate": "pharma_supply_chain.quality.protect_batch"},
+	"Batch": {
+		"validate": "pharma_supply_chain.quality.protect_batch",
+		"on_update": "pharma_supply_chain.knowledge_base.enqueue_stock_item_sync",
+	},
 	"Stock Entry": {"before_submit": "pharma_supply_chain.quality.protect_transfer"},
+	"Stock Ledger Entry": {
+		"on_submit": "pharma_supply_chain.knowledge_base.enqueue_stock_item_sync",
+	},
+	"Stock Reservation Entry": {
+		"on_submit": "pharma_supply_chain.knowledge_base.enqueue_stock_item_sync",
+		"on_cancel": "pharma_supply_chain.knowledge_base.enqueue_stock_item_sync",
+	},
 	"Serial and Batch Bundle": {"validate": "pharma_supply_chain.batch_controls.validate_bundle"},
 }
 
@@ -157,10 +167,18 @@ fixtures = [
 # application home page (will override Website Settings)
 # home_page = "login"
 
+before_request = ["pharma_supply_chain.portal_guard.before_request"]
+
+extend_bootinfo = ["pharma_supply_chain.portal_guard.extend_bootinfo_hide_erpnext_app"]
+
 # website user home page (by Role)
-# role_home_page = {
-# 	"Role": "home_page"
-# }
+# Pharmacist, storekeeper and stock manager work in the /pharma portal only;
+# Desk stays for administrators (System Manager) and support.
+role_home_page = {
+	"Pharma Pharmacist": "/pharma",
+	"Stock User": "/pharma",
+	"Stock Manager": "/pharma",
+}
 
 # Generators
 # ----------

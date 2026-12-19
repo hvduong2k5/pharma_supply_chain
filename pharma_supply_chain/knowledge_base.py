@@ -4,7 +4,8 @@ Site Item documents are snapshots of catalog data owned by this site;
 uploaded documents are private files governed by metadata and review.
 Sync is idempotent by SHA-256 checksum: unchanged sources keep their
 chunks, changed sources rebuild chunks and return to Pending/Chunked
-until re-embedded and (re-)approved. Disabled Items retire their chunks.
+until re-embedded and (re-)approved. Disabled or out-of-stock Items
+retire their chunks.
 """
 
 import hashlib
@@ -18,6 +19,7 @@ from frappe.utils import cint
 
 from pharma_supply_chain.api.prescription_ai import _safe_site_file_path
 from pharma_supply_chain.intake import bind_private_file_to_doc
+from pharma_supply_chain.inventory_availability import has_sellable_stock
 from pharma_supply_chain.kb_vector import get_vector_adapter, search_knowledge
 
 REVIEW_ROLES = ("System Manager", "Pharma Pharmacist")
@@ -173,9 +175,10 @@ def retire_document(document_name, reason=""):
 
 
 def sync_item_document(item_code):
-	"""Idempotently sync one Item into Knowledge Document + chunks (#66).
+	"""Idempotently sync one in-stock Item into Knowledge Document + chunks (#66).
 
-	Returns the document name, or None when the Item does not exist.
+	Returns the document name when it exists or was previously indexed. Returns
+	None for a missing Item or an unindexed Item with no sellable stock.
 	Changed content rebuilds chunks and moves the document back to
 	Chunked/Pending Sync (re-embedding and re-approval required).
 	"""
@@ -192,6 +195,10 @@ def sync_item_document(item_code):
 	if cint(item.get("disabled")):
 		if existing:
 			retire_document(existing, "source item disabled")
+		return existing
+	if not has_sellable_stock(item_code):
+		if existing:
+			retire_document(existing, "item has no sellable stock")
 		return existing
 
 	text = build_item_document_text(item)
@@ -289,6 +296,25 @@ def enqueue_item_sync_from_doc(doc, method=None):
 		frappe.logger("pharma_kb").warning(
 			"Knowledge sync enqueue failed for item %s", getattr(doc, "name", "?")
 		)
+
+
+def enqueue_stock_item_sync(doc, method=None):
+	"""Refresh an Item snapshot after stock, reservation, or batch changes."""
+	if frappe.flags.in_install or frappe.flags.in_migrate:
+		return
+	item_code = getattr(doc, "item_code", None) or getattr(doc, "item", None)
+	if not item_code:
+		return
+	try:
+		frappe.enqueue(
+			"pharma_supply_chain.knowledge_base.sync_item_document",
+			queue="default",
+			timeout=300,
+			enqueue_after_commit=True,
+			item_code=item_code,
+		)
+	except Exception:
+		frappe.logger("pharma_kb").warning("Knowledge stock sync enqueue failed for item %s", item_code)
 
 
 def embed_document(document_name):

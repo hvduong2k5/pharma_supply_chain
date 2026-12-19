@@ -430,8 +430,17 @@ def run_ocr(name: str, job_token: str, actor: str):
 		for row in result["items"]:
 			try:
 				match_result = ai.match_drug(row.get("extracted_drug_name") or "", limit=5)
+				sales_warehouse = (
+					frappe.db.get_single_value("Pharmacy Settings", "sales_warehouse")
+					if frappe.db.exists("DocType", "Pharmacy Settings")
+					else None
+				)
 				candidates = get_drug_suggestions(
-					row.get("extracted_drug_name") or "", match_result["candidates"], selected_code=None
+					row.get("extracted_drug_name") or "",
+					match_result["candidates"],
+					selected_code=None,
+					warehouse=sales_warehouse,
+					required_qty=flt(row.get("qty")),
 				)
 			except Exception:
 				# Catalog suggestions are optional during OCR; a matching service error
